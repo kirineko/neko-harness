@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { isChordError, type Link } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import {
@@ -11,11 +10,11 @@ import {
 	readOrCreateMobileAdminToken,
 } from "@neko-harness/gateway/host-client";
 import type { GatewayHandle } from "./gateway-spawn.ts";
-import { checkLocalOrigin, readGuardedJson, writeJson } from "./local-guard.ts";
 
 /**
- * /api/mobile/* 同源代理（design D5）：浏览器只接触本页 CSRF token，admin-token 仅存在于本进程，
+ * /api/mobile/* 同源代理的网关调用方（design D5）：浏览器只接触本页 CSRF token，admin-token 仅存在于本进程，
  * 经 Unix socket（POSIX）或本机 WS（Windows）以服务端专用客户端调用 neko.mobile-admin v1。
+ * HTTP 路由与守卫统一在 local-api.ts（同时服务回环 HTTP 与桌面 neko-app://app）。
  */
 
 export class GatewayUnsupportedError extends Error {
@@ -151,104 +150,6 @@ export type MobileAdminProxyContext = {
 	readonly caller: MobileAdminCaller;
 	readonly allowedHosts: readonly string[];
 };
-
-const WRITE_ROUTES: Readonly<Record<string, string>> = {
-	"/api/mobile/enable": "enable",
-	"/api/mobile/disable": "disable",
-	"/api/mobile/pairing": "createPairing",
-	"/api/mobile/pairing/cancel": "cancelPairing",
-	"/api/mobile/revoke": "revoke",
-	"/api/mobile/certificate/regenerate": "regenerateCertificate",
-};
-
-const READ_ROUTES: Readonly<Record<string, string>> = {
-	"/api/mobile/state": "status",
-};
-
-/**
- * 处理一条 /api/mobile/* 请求；非本前缀返回 false 交还原路由。
- * 检查顺序（全部在副作用前）：回环 peer → Host → Origin/Sec-Fetch-Site → 写方法 CSRF/JSON/体上限。
- */
-export async function handleMobileAdminRequest(
-	request: IncomingMessage,
-	response: ServerResponse,
-	context: MobileAdminProxyContext,
-): Promise<boolean> {
-	const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-	const isSession = pathname === "/api/mobile/session";
-	const readMethod = READ_ROUTES[pathname];
-	const writeMethod = WRITE_ROUTES[pathname];
-	if (!isSession && readMethod === undefined && writeMethod === undefined) {
-		if (pathname === "/api/mobile" || pathname.startsWith("/api/mobile/")) {
-			writeJson(response, 404, { code: "not_found", message: "unknown mobile admin route" });
-			return true;
-		}
-		return false;
-	}
-
-	if (!checkLocalOrigin(request, response, context.allowedHosts, "mobile admin is only available from this computer"))
-		return true;
-
-	if (isSession) {
-		if (request.method !== "GET") {
-			writeJson(response, 404, { code: "not_found", message: "unknown mobile admin route" });
-			return true;
-		}
-		let supported = true;
-		try {
-			await context.caller("status", null);
-		} catch (error) {
-			if (error instanceof GatewayUnsupportedError) supported = false;
-			else return respondWithCaller(response, Promise.reject(error));
-		}
-		writeJson(response, 200, { csrf: context.csrf, supported });
-		return true;
-	}
-
-	if (readMethod !== undefined) {
-		if (request.method !== "GET") {
-			writeJson(response, 404, { code: "not_found", message: "unknown mobile admin route" });
-			return true;
-		}
-		return respondWithCaller(response, context.caller(readMethod, null));
-	}
-
-	if (request.method !== "POST") {
-		writeJson(response, 404, { code: "not_found", message: "unknown mobile admin route" });
-		return true;
-	}
-	const guarded = await readGuardedJson(request, response, context.csrf);
-	if (guarded === undefined) return true;
-	const params = guarded.params;
-
-	if (writeMethod === undefined) return false;
-	return respondWithCaller(response, context.caller(writeMethod, params));
-}
-
-async function respondWithCaller(response: ServerResponse, result: Promise<unknown>): Promise<boolean> {
-	try {
-		writeJson(response, 200, (await result) ?? null);
-	} catch (error) {
-		if (error instanceof GatewayUnsupportedError) {
-			writeJson(response, 501, { code: "gateway_unsupported", message: "gateway is too old for mobile admin" });
-			return true;
-		}
-		if (isChordError(error)) {
-			writeJson(response, 502, { code: error.code, message: error.message });
-			return true;
-		}
-		if (error instanceof MobileAdminTimeoutError) {
-			writeJson(response, 504, { code: "gateway_timeout", message: error.message });
-			return true;
-		}
-		if (error instanceof MobileAdminAbortedError) {
-			writeJson(response, 503, { code: "shutting_down", message: error.message });
-			return true;
-		}
-		throw error;
-	}
-	return true;
-}
 
 export function createMobileAdminContext(options: {
 	readonly gateway: GatewayHandle;

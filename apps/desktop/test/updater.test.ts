@@ -130,7 +130,7 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 			manifest.platforms["darwin-arm64"].url,
 			manifest.platforms["darwin-arm64"].fallbackUrl,
 		]);
-		expect(events).toEqual(["preflight", "stop-gateway", "apply", "quit"]);
+		expect(events).toEqual(["preflight", "apply", "stop-gateway", "quit"]);
 		expect(existsSync(appliedFile)).toBe(true);
 		expect(snapshots.some((s) => s.phase === "downloading" && s.downloadedBytes > 0)).toBe(true);
 		expect(snapshots.some((s) => s.phase === "installing")).toBe(true);
@@ -192,6 +192,7 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 
 		await updater.checkForUpdates();
 		await expect(updater.startUpdate()).rejects.toThrow(/Ed25519/);
+		expect(updater.getState().errorCode).toBe("signature-invalid");
 		expect(stopped).toBe(false);
 		expect(quit).toBe(false);
 		expect(updater.getState().phase).toBe("error");
@@ -241,6 +242,7 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 
 		await updater.checkForUpdates();
 		await expect(updater.startUpdate()).rejects.toThrow(MAC_READONLY_MESSAGE);
+		expect(updater.getState().errorCode).toBe("mac-readonly");
 		expect(downloaded).toBe(false);
 
 		// Focus throttle avoids re-checking before 30m
@@ -283,6 +285,176 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		expect(checks).toBe(2);
 	});
 
+	it("keeps the gateway running when the platform script cannot start, and still quits when stopping the gateway fails", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-updater-order-"));
+		tempDirs.push(dir);
+		const keys = generateEd25519KeyPair();
+		const bytes = Buffer.from("bundle");
+		const signature = signUpdatePayload({
+			version: "0.6.0",
+			platform: "darwin-arm64",
+			sha512Hex: createHash("sha512").update(bytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		const fetchImpl: typeof fetch = async (input) =>
+			String(input).endsWith("latest.json")
+				? new Response(
+						JSON.stringify({
+							version: "0.6.0",
+							platforms: { "darwin-arm64": { url: "https://gh.example/b.tar.gz", signature } },
+						}),
+					)
+				: makeStreamResponse(bytes);
+		const events: string[] = [];
+		const make = (apply: () => Promise<void>, stop: () => Promise<void>) =>
+			new DesktopUpdater({
+				currentVersion: "0.5.9",
+				enabled: true,
+				platformKey: "darwin-arm64",
+				publicKeyBase64: keys.publicKeyBase64,
+				manifestEndpoints: ["https://gh.example/latest.json"],
+				tempDir: dir,
+				fetchImpl,
+				preflightPlatform: async () => {},
+				applyPlatformUpdate: apply,
+				stopOwnedGateway: stop,
+				quitApp: () => events.push("quit"),
+			});
+
+		const failingApply = make(
+			async () => {
+				throw new Error("spawn failed");
+			},
+			async () => {
+				events.push("stop");
+			},
+		);
+		await expect(failingApply.startUpdate()).rejects.toThrow("spawn failed");
+		expect(events).toEqual([]);
+		expect(failingApply.getState()).toMatchObject({ phase: "error", errorCode: "install-failed" });
+
+		const failingStop = make(
+			async () => {
+				events.push("apply");
+			},
+			async () => {
+				events.push("stop");
+				throw new Error("gateway did not stop");
+			},
+		);
+		await failingStop.startUpdate();
+		expect(events).toEqual(["apply", "stop", "quit"]);
+	});
+
+	it("reports download failures with an error code instead of crashing, and aborts stalled downloads", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-updater-dl-"));
+		tempDirs.push(dir);
+		const manifest = JSON.stringify({
+			version: "0.6.0",
+			platforms: { "win32-x64": { url: "https://gh.example/setup.exe", signature: "sig" } },
+		});
+		const stalled = new DesktopUpdater({
+			currentVersion: "0.5.9",
+			enabled: true,
+			platformKey: "win32-x64",
+			manifestEndpoints: ["https://gh.example/latest.json"],
+			tempDir: dir,
+			downloadIdleTimeoutMs: 50,
+			fetchImpl: async (input, init) => {
+				if (String(input).endsWith("latest.json")) return new Response(manifest);
+				const signal = (init as RequestInit).signal;
+				const body = new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new Uint8Array([1, 2, 3]));
+						signal?.addEventListener("abort", () => controller.error(signal.reason));
+					},
+				});
+				return new Response(body);
+			},
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await expect(stalled.startUpdate()).rejects.toThrow(/No download progress/);
+		expect(stalled.getState()).toMatchObject({ phase: "error", errorCode: "download-failed" });
+		expect(await readdir(dir)).toEqual([]);
+
+		// A destination that cannot be written (here: the temp dir disappears) must reject, not emit an unhandled error.
+		const missing = join(dir, "gone");
+		const unwritable = new DesktopUpdater({
+			currentVersion: "0.5.9",
+			enabled: true,
+			platformKey: "win32-x64",
+			manifestEndpoints: ["https://gh.example/latest.json"],
+			tempDir: missing,
+			fetchImpl: async (input) => {
+				if (String(input).endsWith("latest.json")) return new Response(manifest);
+				await rm(missing, { recursive: true, force: true });
+				return makeStreamResponse(Buffer.from("payload"));
+			},
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await expect(unwritable.startUpdate()).rejects.toThrow(/Failed to download update package/);
+		expect(unwritable.getState().errorCode).toBe("download-failed");
+	});
+
+	it("deduplicates concurrent startUpdate calls during initial check and preserves manifest-unavailable errorCode", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-updater-race-"));
+		tempDirs.push(dir);
+		const keys = generateEd25519KeyPair();
+		const bytes = Buffer.from("bundle-once");
+		const signature = signUpdatePayload({
+			version: "0.6.0",
+			platform: "win32-x64",
+			sha512Hex: createHash("sha512").update(bytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		let downloads = 0;
+		let applies = 0;
+		const concurrent = new DesktopUpdater({
+			currentVersion: "0.5.9",
+			enabled: true,
+			platformKey: "win32-x64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://gh.example/latest.json"],
+			tempDir: dir,
+			fetchImpl: async (input) => {
+				if (String(input).endsWith("latest.json")) {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+					return new Response(
+						JSON.stringify({
+							version: "0.6.0",
+							platforms: { "win32-x64": { url: "https://gh.example/setup.exe", signature } },
+						}),
+					);
+				}
+				downloads++;
+				return makeStreamResponse(bytes);
+			},
+			applyPlatformUpdate: async () => {
+				applies++;
+			},
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await Promise.all([concurrent.startUpdate(), concurrent.startUpdate()]);
+		expect(downloads).toBe(1);
+		expect(applies).toBe(1);
+
+		const offline = new DesktopUpdater({
+			currentVersion: "0.5.9",
+			enabled: true,
+			platformKey: "win32-x64",
+			manifestEndpoints: ["https://gh.example/latest.json"],
+			tempDir: dir,
+			fetchImpl: async () => new Response("down", { status: 503 }),
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await expect(offline.startUpdate()).rejects.toThrow(/HTTP 503/);
+		expect(offline.getState().errorCode).toBe("manifest-unavailable");
+	});
+
 	it("generates safe macOS replace script and Windows NSIS /S /D= detached relaunch script", () => {
 		const macScript = buildMacReplaceScript({
 			pid: 4242,
@@ -293,17 +465,18 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		expect(macScript).toContain("TARGET_PID=4242");
 		expect(macScript).toContain("/usr/bin/open -n");
 		expect(macScript).toContain(".neko-backup.4242");
+		// Every failure branch after the app was moved away reopens whatever sits at APP_PATH.
+		const rollback = macScript.slice(macScript.indexOf('if ! mv "$NEW_APP"'));
+		expect(rollback.indexOf("/usr/bin/open -n")).toBeLessThan(rollback.indexOf("exit 1"));
 
-		const winScript = buildWindowsNsisUpdateScript({
-			pid: 8888,
-			installerPath: "C:\\Temp\\neko-harness_0.6.0_x64-setup.exe",
-			installDir: "D:\\Custom Apps\\neko harness\\",
-			exePath: "D:\\Custom Apps\\neko harness\\neko harness.exe",
-			scriptPath: "C:\\Temp\\neko-harness-0.6.0-updater-1234.cmd",
-		});
-		expect(winScript).toContain('"C:\\Temp\\neko-harness_0.6.0_x64-setup.exe" /S /D=D:\\Custom Apps\\neko harness');
-		expect(winScript).toContain('start "" "D:\\Custom Apps\\neko harness\\neko harness.exe"');
-		expect(winScript).toContain('del /F /Q "C:\\Temp\\neko-harness-0.6.0-updater-1234.cmd"');
+		const winScript = buildWindowsNsisUpdateScript();
+		// cmd.exe decodes batch files with the OEM code page, so the script must stay ASCII and take paths from env.
+		expect(/^[\x20-\x7e\r\n]*$/.test(winScript)).toBe(true);
+		expect(winScript).toContain('"!NEKO_UPDATE_INSTALLER!" /S /D=!NEKO_UPDATE_INSTALL_DIR!');
+		expect(winScript).toContain('start "" "!NEKO_UPDATE_EXE!"');
+		expect(winScript).toContain("EnableDelayedExpansion");
+		expect(winScript.indexOf("endlocal")).toBeGreaterThan(winScript.indexOf(":cleanup"));
+		expect(winScript.indexOf("endlocal")).toBeLessThan(winScript.indexOf('"%~f0"'));
 	});
 
 	it("cleans up stale (>24h) updater temp files while preserving recent and unrelated files", async () => {

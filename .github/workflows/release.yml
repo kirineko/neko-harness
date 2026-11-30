@@ -180,6 +180,7 @@ jobs:
       OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
       OSS_REGION: ${{ secrets.OSS_REGION }}
       NEKO_OSS_BASE_URL: ${{ secrets.NEKO_OSS_BASE_URL }}
+      HAS_OSS_CREDENTIALS: ${{ secrets.ALIYUN_ACCESS_KEY_ID != '' && secrets.ALIYUN_ACCESS_KEY_SECRET != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v4
@@ -187,9 +188,13 @@ jobs:
         with:
           node-version: '24.x'
           cache: pnpm
+      # 应用里写入的 OSS 地址必须真的会被上传，否则旧的 OSS latest.json 会让桌面端一直看不到新版本。
+      - name: Check OSS configuration
+        run: node scripts/check-desktop-oss-config.ts
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @neko-harness/desktop exec install-electron
       - run: pnpm build:release
+      # 私钥只在签名步骤经 step env 传入，不写进 GITHUB_ENV（否则打包等后续步骤都能读到）。
       - name: Prepare updater signing key
         env:
           SECRET_PRIVATE_KEY: ${{ secrets.NEKO_UPDATER_PRIVATE_KEY }}
@@ -200,13 +205,11 @@ jobs:
               exit 1
             fi
             echo "NEKO_DESKTOP_RELEASE=1" >> "$GITHUB_ENV"
-            echo "NEKO_UPDATER_PRIVATE_KEY=$SECRET_PRIVATE_KEY" >> "$GITHUB_ENV"
             PUB=$(node -e 'import("./apps/desktop/src/updater-key.ts").then((m) => process.stdout.write(m.DEFAULT_UPDATER_PUBLIC_KEY))')
             echo "VERIFY_PUBLIC_KEY=$PUB" >> "$GITHUB_ENV"
           else
             echo "NEKO_DESKTOP_RELEASE=0" >> "$GITHUB_ENV"
             if [ -n "$SECRET_PRIVATE_KEY" ]; then
-              echo "NEKO_UPDATER_PRIVATE_KEY=$SECRET_PRIVATE_KEY" >> "$GITHUB_ENV"
               PUB=$(node -e 'import("./apps/desktop/src/updater-key.ts").then((m) => process.stdout.write(m.DEFAULT_UPDATER_PUBLIC_KEY))')
               echo "VERIFY_PUBLIC_KEY=$PUB" >> "$GITHUB_ENV"
             else
@@ -216,7 +219,7 @@ jobs:
                 import { generateEd25519KeyPair } from "./apps/desktop/src/updater-crypto.ts";
                 const kp = generateEd25519KeyPair();
                 console.log("::add-mask::" + kp.privateKeyBase64);
-                appendFileSync(process.env.GITHUB_ENV, "NEKO_UPDATER_PRIVATE_KEY=" + kp.privateKeyBase64 + "\n");
+                appendFileSync(process.env.GITHUB_ENV, "NEKO_UPDATER_EPHEMERAL_PRIVATE_KEY=" + kp.privateKeyBase64 + "\n");
                 appendFileSync(process.env.GITHUB_ENV, "NEKO_UPDATER_PUBLIC_KEY=" + kp.publicKeyBase64 + "\n");
                 appendFileSync(process.env.GITHUB_ENV, "VERIFY_PUBLIC_KEY=" + kp.publicKeyBase64 + "\n");
               '
@@ -225,7 +228,10 @@ jobs:
       - name: Package desktop application
         run: node scripts/package-desktop.ts
       - name: Sign desktop update bundle
+        env:
+          SECRET_PRIVATE_KEY: ${{ secrets.NEKO_UPDATER_PRIVATE_KEY }}
         run: |
+          export NEKO_UPDATER_PRIVATE_KEY="${SECRET_PRIVATE_KEY:-${NEKO_UPDATER_EPHEMERAL_PRIVATE_KEY:-}}"
           if [ "$PLATFORM_KEY" = "darwin-arm64" ]; then
             BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64.app.tar.gz"
           else
@@ -297,6 +303,7 @@ jobs:
       OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
       OSS_REGION: ${{ secrets.OSS_REGION }}
       NEKO_OSS_BASE_URL: ${{ secrets.NEKO_OSS_BASE_URL }}
+      HAS_OSS_CREDENTIALS: ${{ secrets.ALIYUN_ACCESS_KEY_ID != '' && secrets.ALIYUN_ACCESS_KEY_SECRET != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -321,6 +328,8 @@ jobs:
         with:
           name: desktop-win32-x64
           path: desktop-release
+      - name: Check OSS configuration
+        run: node scripts/check-desktop-oss-config.ts
       - name: Generate desktop latest.json
         run: |
           TAG="v$VERSION"
@@ -332,7 +341,7 @@ jobs:
             --artifact "darwin-arm64=desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz:desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz.sig" \
             --artifact "win32-x64=desktop-release/neko-harness_${VERSION}_x64-setup.exe:desktop-release/neko-harness_${VERSION}_x64-setup.exe.sig"
       - name: Upload desktop assets to Aliyun OSS (if configured)
-        if: env.ALIYUN_ACCESS_KEY_ID != '' && env.ALIYUN_ACCESS_KEY_SECRET != '' && env.OSS_BUCKET != '' && env.OSS_REGION != ''
+        if: env.HAS_OSS_CREDENTIALS == 'true' && env.OSS_BUCKET != '' && env.OSS_REGION != ''
         run: |
           curl -fsSL https://gosspublic.alicdn.com/ossutil/v2/2.1.2/ossutil-2.1.2-linux-amd64.zip -o /tmp/ossutil.zip
           unzip -q -o /tmp/ossutil.zip -d /tmp/ossutil

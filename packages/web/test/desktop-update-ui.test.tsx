@@ -64,6 +64,7 @@ describe("desktop update UI integration", () => {
 				downloadedBytes: 0,
 				totalBytes: null,
 				error: null,
+				errorCode: null,
 			}),
 			subscribeUpdateState: () => () => {},
 			checkForUpdates: async () => ({
@@ -75,6 +76,7 @@ describe("desktop update UI integration", () => {
 				downloadedBytes: 0,
 				totalBytes: null,
 				error: null,
+				errorCode: null,
 			}),
 			startUpdate,
 		};
@@ -104,6 +106,7 @@ describe("desktop update UI integration", () => {
 			downloadedBytes: 0,
 			totalBytes: null,
 			error: null,
+			errorCode: null,
 		});
 		const hidden = await mount(<UpdateNotice />);
 		expect(hidden.host.textContent).toBe("");
@@ -119,6 +122,7 @@ describe("desktop update UI integration", () => {
 			downloadedBytes: 0,
 			totalBytes: null,
 			error: null,
+			errorCode: null,
 		});
 		const desktopAvail = await mount(<UpdateNotice />);
 		expect(desktopAvail.host.textContent).toContain("0.6.0");
@@ -177,6 +181,7 @@ describe("desktop update UI integration", () => {
 			downloadedBytes: 50,
 			totalBytes: 100,
 			error: null,
+			errorCode: null,
 		});
 		const mounted = await mount(<UpdateProgressOverlay />);
 		expect(mounted.host.querySelector("[data-update-progress-overlay]")).not.toBeNull();
@@ -194,6 +199,7 @@ describe("desktop update UI integration", () => {
 				downloadedBytes: 1234,
 				totalBytes: null,
 				error: null,
+				errorCode: null,
 			});
 		});
 		expect(mounted.host.textContent).not.toContain("NaN");
@@ -210,6 +216,7 @@ describe("desktop update UI integration", () => {
 				downloadedBytes: 100,
 				totalBytes: 100,
 				error: null,
+				errorCode: null,
 			});
 		});
 		expect(mounted.host.querySelector("[data-update-progress-overlay]")).not.toBeNull();
@@ -225,9 +232,98 @@ describe("desktop update UI integration", () => {
 				downloadedBytes: 50,
 				totalBytes: 100,
 				error: "signature mismatch",
+				errorCode: "signature-invalid",
 			});
 		});
 		expect(mounted.host.querySelector("[data-update-progress-overlay]")).toBeNull();
 		await mounted.unmount();
+	});
+	it("makes the page inert while the overlay is shown and refreshes the saved draft when installing starts", async () => {
+		const host = document.createElement("div");
+		document.body.append(host);
+		const root = createRoot(host);
+		const state = (phase: "idle" | "downloading" | "installing") => ({
+			checkState: "available" as const,
+			currentVersion: "0.5.9",
+			latestVersion: "0.6.0",
+			notes: null,
+			phase,
+			downloadedBytes: 0,
+			totalBytes: null,
+			error: null,
+			errorCode: null,
+		});
+		localStorage.setItem(
+			"neko.upgrade-draft.v1",
+			JSON.stringify({
+				version: 1,
+				serverId: "srv",
+				workspace: "/work",
+				session: "s1",
+				text: "kept",
+				requestId: "r1",
+				savedAt: 1,
+			}),
+		);
+		storeActions.setDesktopUpdate(state("downloading"));
+		// Mirrors main.tsx: the routed page and the overlay are siblings under the root container.
+		await act(async () =>
+			root.render(
+				<>
+					<main data-page />
+					<UpdateProgressOverlay />
+				</>,
+			),
+		);
+		const page = host.querySelector<HTMLElement>("[data-page]")!;
+		expect(page.inert).toBe(true);
+		await act(async () => storeActions.setDesktopUpdate(state("installing")));
+		const refreshed = JSON.parse(localStorage.getItem("neko.upgrade-draft.v1") ?? "null");
+		expect(refreshed.text).toBe("kept");
+		expect(refreshed.savedAt).toBeGreaterThan(Date.now() - 60_000);
+		await act(async () => storeActions.setDesktopUpdate(state("idle")));
+		expect(page.inert).toBeFalsy();
+		await act(async () => root.unmount());
+		localStorage.clear();
+	});
+
+	it("drops the persistent draft and shows a localized reason when the desktop update fails", async () => {
+		const { triggerDesktopUpdate } = await import("../src/client/components/composer.tsx");
+		window.nekoDesktop = {
+			getUpdateState: async () => ({
+				checkState: "available",
+				currentVersion: "0.5.9",
+				latestVersion: "0.6.0",
+				notes: null,
+				phase: "error",
+				downloadedBytes: 0,
+				totalBytes: null,
+				error: "Update package failed Ed25519 signature verification",
+				errorCode: "signature-invalid",
+			}),
+			subscribeUpdateState: () => () => {},
+			checkForUpdates: async () => {
+				throw new Error("unused");
+			},
+			startUpdate: async () => {
+				savedDuringUpdate = localStorage.getItem("neko.upgrade-draft.v1");
+				throw new Error("Error invoking remote method 'neko-desktop:start-update': Error: boom");
+			},
+		};
+		let savedDuringUpdate: string | null = null;
+		storeActions.setWebInfo({
+			serverId: "srv",
+			webVersion: "0.5.9",
+			installedVersion: null,
+			gatewaySpawned: true,
+			launchRoot: "/work",
+		});
+		await triggerDesktopUpdate();
+		expect(savedDuringUpdate).not.toBeNull();
+		expect(localStorage.getItem("neko.upgrade-draft.v1")).toBeNull();
+		const { getState } = await import("../src/client/lib/store.ts");
+		const notice = getState().notice?.text ?? "";
+		expect(notice).toContain("签名校验失败");
+		expect(notice).not.toContain("Error invoking remote method");
 	});
 });

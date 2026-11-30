@@ -1,5 +1,7 @@
+import { useEffect, useRef } from "react";
 import { useT } from "../lib/i18n/index.ts";
 import { useNekoState } from "../lib/store";
+import { refreshDesktopUpgradeDraft } from "./composer";
 
 const RING_RADIUS = 22;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -10,14 +12,43 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  * - downloading 且无 totalBytes：旋转圆环 + 正在下载文案（不显示 NaN%）
  * - installing：旋转圆环 + 正在安装即将重启文案
  * - 其余状态立即卸载，不阻断交互
+ * 显示期间兄弟节点置 inert：草稿在开始更新时已保存，之后的输入不会被带过重启。
  */
 export function UpdateProgressOverlay() {
 	const { desktopUpdate } = useNekoState();
 	const t = useT();
-	if (desktopUpdate === null || (desktopUpdate.phase !== "downloading" && desktopUpdate.phase !== "installing")) {
+	const overlay = useRef<HTMLDivElement>(null);
+	const phase = desktopUpdate?.phase;
+	const active = phase === "downloading" || phase === "installing";
+
+	useEffect(() => {
+		if (!active) return;
+		const node = overlay.current;
+		const siblings = node?.parentElement
+			? [...node.parentElement.children].filter(
+					(child): child is HTMLElement => child instanceof HTMLElement && child !== node,
+				)
+			: [];
+		const inert = siblings.map((child) => child.inert);
+		siblings.forEach((child) => {
+			child.inert = true;
+		});
+		node?.focus();
+		return () => {
+			siblings.forEach((child, index) => {
+				child.inert = inert[index]!;
+			});
+		};
+	}, [active]);
+
+	useEffect(() => {
+		// 草稿有效期从即将重启时起算，下载耗时不计入。
+		if (phase === "installing") refreshDesktopUpgradeDraft();
+	}, [phase]);
+
+	if (desktopUpdate === null || !active) {
 		return null;
 	}
-
 	const hasTotal =
 		desktopUpdate.phase === "downloading" &&
 		desktopUpdate.totalBytes !== null &&
@@ -40,6 +71,8 @@ export function UpdateProgressOverlay() {
 
 	return (
 		<div
+			ref={overlay}
+			tabIndex={-1}
 			role="dialog"
 			aria-modal="true"
 			aria-live="polite"

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { desktopOssConfigProblem } from "../../../scripts/check-desktop-oss-config.ts";
 import { buildLatestManifest, deriveOssBaseUrl } from "../../../scripts/generate-desktop-latest.ts";
 import { signDesktopArtifact } from "../../../scripts/sign-desktop-artifact.ts";
 import {
@@ -139,6 +140,16 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 		);
 		expect(deriveOssBaseUrl({ NEKO_OSS_BASE_URL: "https://dl.example.com/" })).toBe("https://dl.example.com");
 		expect(deriveOssBaseUrl({})).toBeNull();
+
+		// The app may only point at OSS when the release job will actually upload there.
+		expect(desktopOssConfigProblem({})).toBeNull();
+		expect(desktopOssConfigProblem({ OSS_BUCKET: "bucket", OSS_REGION: "region" })).toMatch(/partially configured/);
+		expect(desktopOssConfigProblem({ NEKO_OSS_BASE_URL: "https://dl.example", HAS_OSS_CREDENTIALS: "true" })).toMatch(
+			/partially configured/,
+		);
+		expect(
+			desktopOssConfigProblem({ OSS_BUCKET: "bucket", OSS_REGION: "region", HAS_OSS_CREDENTIALS: "true" }),
+		).toBeNull();
 
 		const manifest = buildLatestManifest({
 			version: "0.6.0",

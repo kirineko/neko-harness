@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,144 +8,129 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rm } from "../../../test/temp-dir.ts";
 import { type NekoGateway, startGateway } from "../../gateway/src/index.ts";
 import { IS_WINDOWS } from "../../gateway/test/helpers.ts";
+import { handleLocalApiRequest, type LocalApiContext, type LocalApiRequest } from "../src/local-api.ts";
 import {
 	GatewayUnsupportedError,
-	handleMobileAdminRequest,
 	MobileAdminAbortedError,
-	type MobileAdminProxyContext,
+	type MobileAdminCaller,
 	MobileAdminTimeoutError,
 } from "../src/mobile-admin.ts";
+import type { OpenService } from "../src/open-target.ts";
 import { type NekoWebServer, startWebServer } from "../src/server.ts";
 
 const CSRF = "C".repeat(43);
 const ALLOWED_HOSTS = ["127.0.0.1:8322", "localhost:8322", "[::1]:8322"] as const;
 
-type Harness = {
-	readonly request: IncomingMessage;
-	readonly response: ServerResponse;
-	readonly calls: Array<{ readonly method: string; readonly params: unknown }>;
-	status(): number;
-	text(): string;
-	headers(): Record<string, string>;
-};
+type Calls = Array<{ readonly method: string; readonly params: unknown }>;
 
-function harness(input: {
+function makeRequest(init: {
 	readonly method?: string;
-	readonly url: string;
+	readonly pathname: string;
 	readonly headers?: Record<string, string>;
 	readonly remoteAddress?: string;
 	readonly body?: string;
-}): Harness {
-	const calls: Array<{ method: string; params: unknown }> = [];
-	const state = { status: 0, text: "", headers: {} as Record<string, string> };
-	const response = {
-		get headersSent() {
-			return state.status !== 0;
-		},
-		writeHead(code: number, headers?: Record<string, string>) {
-			state.status = code;
-			if (headers !== undefined) Object.assign(state.headers, headers);
-			return this;
-		},
-		end(chunk?: string) {
-			state.text += chunk ?? "";
-		},
-	} as unknown as ServerResponse;
-	const request = {
-		method: input.method ?? "GET",
-		url: input.url,
-		headers: input.headers ?? {},
-		socket: { remoteAddress: input.remoteAddress ?? "127.0.0.1" },
-		on(event: string, handler: (chunk?: Buffer) => void) {
-			if (input.body !== undefined && event === "data") handler(Buffer.from(input.body, "utf8"));
-			if (event === "end") handler();
-			return this;
-		},
-	} as unknown as IncomingMessage;
+}): LocalApiRequest {
+	const raw = init.body ?? "";
 	return {
-		request,
-		response,
-		calls,
-		status: () => state.status,
-		text: () => state.text,
-		headers: () => state.headers,
+		method: init.method ?? "GET",
+		pathname: init.pathname,
+		headers: init.headers ?? {},
+		remoteAddress: init.remoteAddress ?? "127.0.0.1",
+		async readBody(limit) {
+			const bytes = Buffer.byteLength(raw, "utf8");
+			return { body: bytes <= limit ? raw : "", oversize: bytes > limit };
+		},
 	};
 }
 
-function context(calls: Harness["calls"], behavior?: "unsupported"): MobileAdminProxyContext {
+const openService: OpenService = {
+	targets: () => [],
+	open: () => Promise.resolve(),
+};
+
+function makeContext(caller: MobileAdminCaller): LocalApiContext {
 	return {
 		csrf: CSRF,
 		allowedHosts: ALLOWED_HOSTS,
-		caller: (method, params) => {
-			calls.push({ method, params });
-			if (behavior === "unsupported") return Promise.reject(new GatewayUnsupportedError());
-			return Promise.resolve({ ok: true, method });
-		},
+		gateway: null,
+		workspaceRoot: "/work",
+		storagePath: "/work/neko.sqlite",
+		mobileCaller: caller,
+		openService,
 	};
 }
 
-const VALID_WRITE = {
-	method: "POST",
-	url: "/api/mobile/enable",
-	headers: {
-		host: "127.0.0.1:8322",
-		origin: "http://127.0.0.1:8322",
-		"content-type": "application/json",
-		"x-neko-csrf": CSRF,
-	},
-	body: JSON.stringify({ address: "192.168.1.20" }),
+function recordingCaller(calls: Calls, behavior?: "unsupported"): MobileAdminCaller {
+	return (method, params) => {
+		calls.push({ method, params });
+		if (behavior === "unsupported") return Promise.reject(new GatewayUnsupportedError());
+		return Promise.resolve({ ok: true, method });
+	};
+}
+
+const VALID_WRITE_HEADERS = {
+	host: "127.0.0.1:8322",
+	origin: "http://127.0.0.1:8322",
+	"content-type": "application/json",
+	"x-neko-csrf": CSRF,
 } as const;
+
+function validWrite(overrides: { remoteAddress?: string; headers?: Record<string, string>; body?: string } = {}) {
+	return makeRequest({
+		method: "POST",
+		pathname: "/api/mobile/enable",
+		headers: { ...VALID_WRITE_HEADERS, ...overrides.headers },
+		...(overrides.remoteAddress !== undefined ? { remoteAddress: overrides.remoteAddress } : {}),
+		body: overrides.body ?? JSON.stringify({ address: "192.168.1.20" }),
+	});
+}
 
 describe("mobile admin proxy checks", () => {
 	it("passes same-origin writes through to the caller with parsed params", async () => {
-		const h = harness(VALID_WRITE);
-		expect(await handleMobileAdminRequest(h.request, h.response, context(h.calls))).toBe(true);
-		expect(h.status()).toBe(200);
-		expect(h.calls).toEqual([{ method: "enable", params: { address: "192.168.1.20" } }]);
-		expect(h.headers()["access-control-allow-origin"]).toBeUndefined();
+		const calls: Calls = [];
+		const res = await handleLocalApiRequest(validWrite(), makeContext(recordingCaller(calls)));
+		expect(res?.status).toBe(200);
+		expect(calls).toEqual([{ method: "enable", params: { address: "192.168.1.20" } }]);
+		expect(res?.headers["access-control-allow-origin"]).toBeUndefined();
 	});
 
 	it("answers 504 for a timed-out gateway call and 503 for one cancelled by shutdown", async () => {
-		const failing = (error: Error): MobileAdminProxyContext => ({
-			csrf: CSRF,
-			allowedHosts: ALLOWED_HOSTS,
-			caller: () => Promise.reject(error),
-		});
-		const timedOut = harness(VALID_WRITE);
-		await handleMobileAdminRequest(
-			timedOut.request,
-			timedOut.response,
-			failing(new MobileAdminTimeoutError("enable", 30_000)),
+		const failing =
+			(error: Error): MobileAdminCaller =>
+			() =>
+				Promise.reject(error);
+		const timedOut = await handleLocalApiRequest(
+			validWrite(),
+			makeContext(failing(new MobileAdminTimeoutError("enable", 30_000))),
 		);
-		expect(timedOut.status()).toBe(504);
-		expect(JSON.parse(timedOut.text()).code).toBe("gateway_timeout");
+		expect(timedOut?.status).toBe(504);
+		expect(JSON.parse(timedOut!.body).code).toBe("gateway_timeout");
 
-		const cancelled = harness(VALID_WRITE);
-		await handleMobileAdminRequest(cancelled.request, cancelled.response, failing(new MobileAdminAbortedError()));
-		expect(cancelled.status()).toBe(503);
+		const cancelled = await handleLocalApiRequest(validWrite(), makeContext(failing(new MobileAdminAbortedError())));
+		expect(cancelled?.status).toBe(503);
 
-		const session = harness({ method: "GET", url: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } });
-		await handleMobileAdminRequest(
-			session.request,
-			session.response,
-			failing(new MobileAdminTimeoutError("state", 10_000)),
+		const session = await handleLocalApiRequest(
+			makeRequest({ pathname: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } }),
+			makeContext(failing(new MobileAdminTimeoutError("state", 10_000))),
 		);
-		expect(session.status()).toBe(504);
+		expect(session?.status).toBe(504);
 	});
 
 	it("rejects non-loopback peers even when X-Forwarded-For claims loopback", async () => {
-		const calls: Harness["calls"] = [];
-		const cases: ReadonlyArray<Record<string, string>> = [{}, { "x-forwarded-for": "127.0.0.1" }];
-		for (const headers of cases) {
-			const h = harness({ ...VALID_WRITE, remoteAddress: "10.0.0.5", headers: { ...VALID_WRITE.headers, ...headers } });
-			expect(await handleMobileAdminRequest(h.request, h.response, context(calls))).toBe(true);
-			expect(h.status()).toBe(403);
+		const calls: Calls = [];
+		const cases: Record<string, string>[] = [{}, { "x-forwarded-for": "127.0.0.1" }];
+		for (const extra of cases) {
+			const res = await handleLocalApiRequest(
+				validWrite({ remoteAddress: "10.0.0.5", headers: extra }),
+				makeContext(recordingCaller(calls)),
+			);
+			expect(res?.status).toBe(403);
 		}
 		expect(calls).toEqual([]);
 	});
 
 	it("rejects wrong or rebinding-style Host headers before side effects", async () => {
-		const calls: Harness["calls"] = [];
+		const calls: Calls = [];
 		for (const host of [
 			"127.0.0.1:9999",
 			"localhost",
@@ -154,97 +138,102 @@ describe("mobile admin proxy checks", () => {
 			"localhost.attacker.example:8322",
 			"8322",
 		]) {
-			const h = harness({ ...VALID_WRITE, headers: { ...VALID_WRITE.headers, host } });
-			expect(await handleMobileAdminRequest(h.request, h.response, context(calls))).toBe(true);
-			expect(h.status()).toBe(403);
+			const res = await handleLocalApiRequest(validWrite({ headers: { host } }), makeContext(recordingCaller(calls)));
+			expect(res?.status).toBe(403);
 		}
 		expect(calls).toEqual([]);
 	});
 
 	it("rejects cross-origin and cross-site fetch metadata", async () => {
-		const calls: Harness["calls"] = [];
-		for (const headers of [
-			{ ...VALID_WRITE.headers, origin: "http://evil.example" },
-			{ ...VALID_WRITE.headers, origin: "https://127.0.0.1:8322" },
-			{ ...VALID_WRITE.headers, origin: "http://127.0.0.1:8322", "sec-fetch-site": "cross-site" },
-			{ ...VALID_WRITE.headers, "sec-fetch-site": "same-site" },
-		]) {
-			const h = harness({ ...VALID_WRITE, headers });
-			expect(await handleMobileAdminRequest(h.request, h.response, context(calls))).toBe(true);
-			expect(h.status()).toBe(403);
+		const calls: Calls = [];
+		const cases: Record<string, string>[] = [
+			{ origin: "http://evil.example" },
+			{ origin: "https://127.0.0.1:8322" },
+			{ "sec-fetch-site": "cross-site" },
+			{ "sec-fetch-site": "same-site" },
+		];
+		for (const headers of cases) {
+			const res = await handleLocalApiRequest(validWrite({ headers }), makeContext(recordingCaller(calls)));
+			expect(res?.status).toBe(403);
 		}
 		expect(calls).toEqual([]);
 	});
 
 	it("rejects missing, wrong, and malformed CSRF tokens before side effects", async () => {
-		const calls: Harness["calls"] = [];
-		for (const headers of [
-			{ host: "127.0.0.1:8322", origin: "http://127.0.0.1:8322", "content-type": "application/json" },
-			{ ...VALID_WRITE.headers, "x-neko-csrf": "D".repeat(43) },
-			{ ...VALID_WRITE.headers, "x-neko-csrf": "short" },
+		const calls: Calls = [];
+		const missing = makeRequest({
+			method: "POST",
+			pathname: "/api/mobile/enable",
+			headers: {
+				host: VALID_WRITE_HEADERS.host,
+				origin: VALID_WRITE_HEADERS.origin,
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({ address: "192.168.1.20" }),
+		});
+		for (const request of [
+			missing,
+			validWrite({ headers: { "x-neko-csrf": "D".repeat(43) } }),
+			validWrite({ headers: { "x-neko-csrf": "short" } }),
 		]) {
-			const h = harness({ ...VALID_WRITE, headers });
-			expect(await handleMobileAdminRequest(h.request, h.response, context(calls))).toBe(true);
-			expect(h.status()).toBe(403);
+			const res = await handleLocalApiRequest(request, makeContext(recordingCaller(calls)));
+			expect(res?.status).toBe(403);
 		}
 		expect(calls).toEqual([]);
 	});
 
 	it("rejects non-JSON bodies, oversized bodies, and invalid JSON before side effects", async () => {
-		const nonJson = harness({
-			...VALID_WRITE,
-			headers: { ...VALID_WRITE.headers, "content-type": "text/plain" },
-			body: "{}",
-		});
-		expect(await handleMobileAdminRequest(nonJson.request, nonJson.response, context(nonJson.calls))).toBe(true);
-		expect(nonJson.status()).toBe(415);
-
-		const oversized = harness({ ...VALID_WRITE, body: `{"pad":"${"x".repeat(5000)}"}` });
-		expect(await handleMobileAdminRequest(oversized.request, oversized.response, context(oversized.calls))).toBe(true);
-		expect(oversized.status()).toBe(413);
-
-		const invalid = harness({ ...VALID_WRITE, body: "{ not json" });
-		expect(await handleMobileAdminRequest(invalid.request, invalid.response, context(invalid.calls))).toBe(true);
-		expect(invalid.status()).toBe(400);
-		expect(nonJson.calls.length + oversized.calls.length + invalid.calls.length).toBe(0);
+		const calls: Calls = [];
+		const context = makeContext(recordingCaller(calls));
+		const nonJson = await handleLocalApiRequest(
+			validWrite({ headers: { "content-type": "text/plain" }, body: "{}" }),
+			context,
+		);
+		expect(nonJson?.status).toBe(415);
+		const oversized = await handleLocalApiRequest(validWrite({ body: `{"pad":"${"x".repeat(5000)}"}` }), context);
+		expect(oversized?.status).toBe(413);
+		const invalid = await handleLocalApiRequest(validWrite({ body: "{ not json" }), context);
+		expect(invalid?.status).toBe(400);
+		expect(calls).toEqual([]);
 	});
 
 	it("answers session with a csrf token and supported flag", async () => {
-		const h = harness({ url: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } });
-		expect(await handleMobileAdminRequest(h.request, h.response, context(h.calls))).toBe(true);
-		expect(h.status()).toBe(200);
-		expect(JSON.parse(h.text())).toEqual({ csrf: CSRF, supported: true });
+		const res = await handleLocalApiRequest(
+			makeRequest({ pathname: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } }),
+			makeContext(recordingCaller([])),
+		);
+		expect(res?.status).toBe(200);
+		expect(JSON.parse(res!.body)).toEqual({ csrf: CSRF, supported: true });
 	});
 
 	it("maps old gateways to supported=false and 501 gateway_unsupported", async () => {
-		const session = harness({ url: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } });
-		expect(
-			await handleMobileAdminRequest(session.request, session.response, context(session.calls, "unsupported")),
-		).toBe(true);
-		expect(JSON.parse(session.text())).toEqual({ csrf: CSRF, supported: false });
-
-		const state = harness({ url: "/api/mobile/state", headers: { host: "127.0.0.1:8322" } });
-		expect(await handleMobileAdminRequest(state.request, state.response, context(state.calls, "unsupported"))).toBe(
-			true,
+		const session = await handleLocalApiRequest(
+			makeRequest({ pathname: "/api/mobile/session", headers: { host: "127.0.0.1:8322" } }),
+			makeContext(recordingCaller([], "unsupported")),
 		);
-		expect(state.status()).toBe(501);
-		expect((JSON.parse(state.text()) as { code: string }).code).toBe("gateway_unsupported");
+		expect(JSON.parse(session!.body)).toEqual({ csrf: CSRF, supported: false });
 
-		const write = harness(VALID_WRITE);
-		expect(await handleMobileAdminRequest(write.request, write.response, context(write.calls, "unsupported"))).toBe(
-			true,
+		const state = await handleLocalApiRequest(
+			makeRequest({ pathname: "/api/mobile/state", headers: { host: "127.0.0.1:8322" } }),
+			makeContext(recordingCaller([], "unsupported")),
 		);
-		expect(write.status()).toBe(501);
+		expect(state?.status).toBe(501);
+		expect((JSON.parse(state!.body) as { code: string }).code).toBe("gateway_unsupported");
+
+		const write = await handleLocalApiRequest(validWrite(), makeContext(recordingCaller([], "unsupported")));
+		expect(write?.status).toBe(501);
 	});
 
-	it("returns 404 for unknown mobile routes and ignores non-mobile paths", async () => {
-		const unknown = harness({ url: "/api/mobile/whatever", headers: { host: "127.0.0.1:8322" } });
-		expect(await handleMobileAdminRequest(unknown.request, unknown.response, context(unknown.calls))).toBe(true);
-		expect(unknown.status()).toBe(404);
+	it("returns 404 for unknown mobile routes and null for non-API paths", async () => {
+		const context = makeContext(recordingCaller([]));
+		const unknown = await handleLocalApiRequest(
+			makeRequest({ pathname: "/api/mobile/whatever", headers: { host: "127.0.0.1:8322" } }),
+			context,
+		);
+		expect(unknown?.status).toBe(404);
 
-		const other = harness({ url: "/api/info" });
-		expect(await handleMobileAdminRequest(other.request, other.response, context(other.calls))).toBe(false);
-		expect(other.status()).toBe(0);
+		const other = await handleLocalApiRequest(makeRequest({ pathname: "/other" }), context);
+		expect(other).toBeNull();
 	});
 });
 

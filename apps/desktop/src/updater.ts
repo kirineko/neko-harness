@@ -3,7 +3,10 @@ import { createWriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { newer, stableVersion } from "@neko-harness/core/application-version";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { type DesktopUpdateState, newer, stableVersion } from "@neko-harness/core/application-version";
 import {
 	assertMacAppWritable,
 	extractAndVerifyMacAppArchive,
@@ -18,6 +21,7 @@ import {
 	type LatestManifestPlatform,
 	verifyUpdatePayload,
 } from "./updater-crypto.ts";
+import { DesktopUpdateError } from "./updater-errors.ts";
 import { DEFAULT_GITHUB_REPO, getUpdaterOssBaseUrl, getUpdaterPublicKey } from "./updater-key.ts";
 
 /**
@@ -25,28 +29,16 @@ import { DEFAULT_GITHUB_REPO, getUpdaterOssBaseUrl, getUpdaterPublicKey } from "
  * - 启动延迟检查 + 2 小时定时轮询 + 窗口聚焦节流（>= 30 分钟）
  * - OSS 主渠道 -> GitHub Release 备渠道自动回退（清单拉取与包体下载双阶段）
  * - 流式写盘同时算 sha512，再做 Ed25519 公钥验签
- * - 验签通过后先优雅关闭自管网关，再执行平台原子替换并重启
+ * - 验签通过后启动等待本进程退出的平台替换脚本，再优雅关闭自管网关并退出
  */
 
 export const UPDATER_STARTUP_DELAY_MS = 3_000;
 export const UPDATER_POLL_INTERVAL_MS = 2 * 60 * 60 * 1000;
 export const UPDATER_FOCUS_THROTTLE_MS = 30 * 60 * 1000;
 export const UPDATER_FETCH_TIMEOUT_MS = 10_000;
-export const UPDATER_DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+export const UPDATER_DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
 
-export type DesktopUpdateCheckState = "idle" | "checking" | "available" | "up-to-date" | "error";
-export type DesktopUpdatePhase = "idle" | "downloading" | "installing" | "error";
-
-export type DesktopUpdateSnapshot = {
-	readonly checkState: DesktopUpdateCheckState;
-	readonly currentVersion: string;
-	readonly latestVersion: string | null;
-	readonly notes: string | null;
-	readonly phase: DesktopUpdatePhase;
-	readonly downloadedBytes: number;
-	readonly totalBytes: number | null;
-	readonly error: string | null;
-};
+export type DesktopUpdateSnapshot = DesktopUpdateState;
 
 export type DesktopUpdaterOptions = {
 	readonly currentVersion: string;
@@ -54,12 +46,11 @@ export type DesktopUpdaterOptions = {
 	readonly platformKey?: DesktopPlatformKey | null;
 	readonly publicKeyBase64?: string;
 	readonly manifestEndpoints?: readonly string[];
-	readonly ossBaseUrl?: string | null;
-	readonly githubRepo?: string;
 	readonly tempDir?: string;
 	readonly execPath?: string;
 	readonly fetchImpl?: typeof fetch;
 	readonly fetchTimeoutMs?: number;
+	readonly downloadIdleTimeoutMs?: number;
 	readonly now?: () => number;
 	readonly stopOwnedGateway: () => Promise<void>;
 	readonly quitApp: () => void;
@@ -144,8 +135,7 @@ export class DesktopUpdater {
 		this.#options = options;
 		this.#platformKey = options.platformKey !== undefined ? options.platformKey : currentDesktopPlatformKey();
 		this.#publicKey = options.publicKeyBase64 ?? getUpdaterPublicKey();
-		const ossBase = options.ossBaseUrl !== undefined ? options.ossBaseUrl : getUpdaterOssBaseUrl();
-		this.#endpoints = options.manifestEndpoints ?? defaultManifestEndpoints(ossBase, options.githubRepo);
+		this.#endpoints = options.manifestEndpoints ?? defaultManifestEndpoints(getUpdaterOssBaseUrl());
 		this.#fetch = options.fetchImpl ?? fetch;
 		this.#now = options.now ?? (() => Date.now());
 		this.#snapshot = {
@@ -157,6 +147,7 @@ export class DesktopUpdater {
 			downloadedBytes: 0,
 			totalBytes: null,
 			error: null,
+			errorCode: null,
 		};
 	}
 
@@ -233,10 +224,11 @@ export class DesktopUpdater {
 				latestVersion: null,
 				notes: null,
 				error: null,
+				errorCode: null,
 			});
 		}
 
-		this.#setState({ checkState: "checking", error: null });
+		this.#setState({ checkState: "checking", error: null, errorCode: null });
 		const timeoutMs = this.#options.fetchTimeoutMs ?? UPDATER_FETCH_TIMEOUT_MS;
 		let manifest: LatestManifest | null = null;
 		let lastError: string | null = null;
@@ -249,6 +241,7 @@ export class DesktopUpdater {
 					signal: AbortSignal.timeout(timeoutMs),
 				} as RequestInit);
 				if (!response.ok) {
+					await response.body?.cancel().catch(() => {});
 					lastError = `HTTP ${response.status}`;
 					continue;
 				}
@@ -268,6 +261,7 @@ export class DesktopUpdater {
 			return this.#setState({
 				checkState: "error",
 				error: lastError ?? "Failed to fetch update manifest",
+				errorCode: "manifest-unavailable",
 			});
 		}
 
@@ -279,6 +273,7 @@ export class DesktopUpdater {
 				latestVersion: null,
 				notes: null,
 				error: null,
+				errorCode: null,
 			});
 		}
 
@@ -292,6 +287,7 @@ export class DesktopUpdater {
 			latestVersion: manifest.version,
 			notes: manifest.notes || null,
 			error: null,
+			errorCode: null,
 		});
 	}
 
@@ -299,10 +295,19 @@ export class DesktopUpdater {
 		if (this.#updating) return;
 		if (this.#availableEntry === null) {
 			await this.checkForUpdates();
+			if (this.#updating) return;
 		}
 		const target = this.#availableEntry;
 		if (target === null) {
-			throw new Error("当前已是最新版本，没有可安装的桌面更新。");
+			const error =
+				this.#snapshot.checkState === "error"
+					? new DesktopUpdateError(
+							this.#snapshot.errorCode ?? "manifest-unavailable",
+							this.#snapshot.error ?? "Failed to fetch update manifest",
+						)
+					: new DesktopUpdateError("no-update", "No desktop update is available");
+			this.#setState({ phase: "error", error: error.message, errorCode: error.code });
+			throw error;
 		}
 		this.#updating = true;
 		const baseTemp = this.#options.tempDir ?? tmpdir();
@@ -312,17 +317,12 @@ export class DesktopUpdater {
 				? join(baseTemp, `neko-harness_${target.version}_x64-setup.exe`)
 				: join(workDir, `neko-harness_${target.version}_arm64.app.tar.gz`);
 
-		let keepArtifacts = false;
 		try {
 			// 前置平台检查（如 macOS 只读 .dmg 挂载卷拦截）在下载前执行。
 			if (this.#options.preflightPlatform) {
 				await this.#options.preflightPlatform(target.platform);
 			} else if (target.platform === "darwin-arm64") {
-				const appPath = resolveMacAppBundlePath(this.#options.execPath ?? process.execPath);
-				if (appPath === null) {
-					throw new Error("无法定位当前 .app 应用包路径，请手动下载安装包更新。");
-				}
-				await assertMacAppWritable(appPath);
+				await assertMacAppWritable(this.#macAppPath());
 			}
 
 			await mkdir(workDir, { recursive: true });
@@ -332,6 +332,7 @@ export class DesktopUpdater {
 				downloadedBytes: 0,
 				totalBytes: fallbackTotal,
 				error: null,
+				errorCode: null,
 			});
 
 			const candidateUrls = [target.entry.url];
@@ -349,73 +350,70 @@ export class DesktopUpdater {
 				publicKeyBase64: this.#publicKey,
 			});
 			if (!valid) {
-				throw new Error("更新包 Ed25519 签名校验失败，已中止安装并清理临时文件。");
+				throw new DesktopUpdateError("signature-invalid", "Update package failed Ed25519 signature verification");
 			}
 
-			this.#setState({ phase: "installing", error: null });
+			this.#setState({ phase: "installing", error: null, errorCode: null });
 
+			// 平台脚本先等本进程退出再替换，所以先启动脚本、后停网关：启动失败时网关原样保留，不会让窗口失去网关。
 			if (this.#options.applyPlatformUpdate) {
-				await this.#options.stopOwnedGateway();
-				keepArtifacts = true;
 				await this.#options.applyPlatformUpdate({
 					platform: target.platform,
 					version: target.version,
 					downloadedPath: downloadPath,
 					workDir,
 				});
-				this.#options.quitApp();
-				return;
-			}
-
-			if (target.platform === "darwin-arm64") {
-				const appPath = resolveMacAppBundlePath(this.#options.execPath ?? process.execPath);
-				if (appPath === null) {
-					throw new Error("无法定位当前 .app 应用包路径。");
-				}
+			} else if (target.platform === "darwin-arm64") {
 				const extractDir = join(workDir, "extracted");
 				await mkdir(extractDir, { recursive: true });
 				const extractedAppPath = await extractAndVerifyMacAppArchive(downloadPath, extractDir);
-				await this.#options.stopOwnedGateway();
-				keepArtifacts = true;
 				await launchMacReplaceScript({
 					pid: process.pid,
-					appPath,
+					appPath: this.#macAppPath(),
 					extractedAppPath,
 					tempDir: workDir,
 				});
-				this.#options.quitApp();
-				return;
+			} else {
+				await launchWindowsNsisUpdate({
+					version: target.version,
+					pid: process.pid,
+					installerPath: downloadPath,
+					exePath: this.#options.execPath ?? process.execPath,
+					tempDir: baseTemp,
+				});
+				// 只保留临时安装包与 .cmd 脚本，由脚本自删或 24h 清理。
+				await rm(workDir, { recursive: true, force: true }).catch(() => {});
 			}
-
-			// win32-x64
-			await this.#options.stopOwnedGateway();
-			keepArtifacts = true;
-			await launchWindowsNsisUpdate({
-				version: target.version,
-				pid: process.pid,
-				installerPath: downloadPath,
-				exePath: this.#options.execPath ?? process.execPath,
-				tempDir: baseTemp,
-			});
-			// 移除空工作目录，仅保留临时安装包与 .cmd 脚本供安装后自删/24h 清理。
-			await rm(workDir, { recursive: true, force: true }).catch(() => {});
-			this.#options.quitApp();
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const code = error instanceof DesktopUpdateError ? error.code : "install-failed";
 			this.#setState({
 				phase: "error",
-				error: message,
+				error: error instanceof Error ? error.message : String(error),
+				errorCode: code,
 			});
-			throw error;
-		} finally {
 			this.#updating = false;
-			if (!keepArtifacts) {
-				await rm(workDir, { recursive: true, force: true }).catch(() => {});
-				if (target.platform === "win32-x64") {
-					await rm(downloadPath, { force: true }).catch(() => {});
-				}
+			await rm(workDir, { recursive: true, force: true }).catch(() => {});
+			if (target.platform === "win32-x64") {
+				await rm(downloadPath, { force: true }).catch(() => {});
 			}
+			throw error;
 		}
+
+		// 脚本已在等待本进程退出：停网关失败也必须退出，否则更新永远不会执行。
+		try {
+			await this.#options.stopOwnedGateway();
+		} catch (error) {
+			console.error("[updater] failed to stop owned gateway before update", error);
+		}
+		this.#options.quitApp();
+	}
+
+	#macAppPath(): string {
+		const appPath = resolveMacAppBundlePath(this.#options.execPath ?? process.execPath);
+		if (appPath === null) {
+			throw new DesktopUpdateError("mac-app-path", "Cannot locate the running .app bundle");
+		}
+		return appPath;
 	}
 
 	async #downloadWithFallback(
@@ -423,7 +421,7 @@ export class DesktopUpdater {
 		destinationPath: string,
 		fallbackTotalBytes: number | null,
 	): Promise<{ readonly sha512Hex: string; readonly bytes: number }> {
-		let lastError: unknown = new Error("未找到可用的更新包下载地址");
+		let lastError: unknown = null;
 		for (const url of urls) {
 			try {
 				return await this.#streamDownload(url, destinationPath, fallbackTotalBytes);
@@ -432,7 +430,10 @@ export class DesktopUpdater {
 				await rm(destinationPath, { force: true }).catch(() => {});
 			}
 		}
-		throw lastError instanceof Error ? lastError : new Error(String(lastError));
+		const detail = lastError instanceof Error ? lastError.message : String(lastError ?? "no download URL");
+		throw new DesktopUpdateError("download-failed", `Failed to download update package: ${detail}`, {
+			cause: lastError,
+		});
 	}
 
 	async #streamDownload(
@@ -440,63 +441,64 @@ export class DesktopUpdater {
 		destinationPath: string,
 		fallbackTotalBytes: number | null,
 	): Promise<{ readonly sha512Hex: string; readonly bytes: number }> {
-		const response = await this.#fetch(url, {
-			cache: "no-store",
-			headers: { "cache-control": "no-cache" },
-			signal: AbortSignal.timeout(UPDATER_DOWNLOAD_TIMEOUT_MS),
-		} as RequestInit);
-		if (!response.ok || !response.body) {
-			throw new Error(`下载更新包失败（HTTP ${response.status}）`);
-		}
-		const contentLengthHeader = response.headers.get("content-length");
-		const parsedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : Number.NaN;
-		const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : fallbackTotalBytes;
-
-		const hash = createHash("sha512");
-		const fileStream = createWriteStream(destinationPath);
-		const reader = response.body.getReader();
-		let downloadedBytes = 0;
-		let lastEmitAt = 0;
-
-		const emitProgress = (force: boolean): void => {
-			const now = this.#now();
-			if (!force && now - lastEmitAt < 80) return;
-			lastEmitAt = now;
-			this.#setState({
-				phase: "downloading",
-				downloadedBytes,
-				totalBytes,
-			});
+		// 空闲超时而非总时长：慢网络下只要数据仍在流动就不中断。
+		const idleMs = this.#options.downloadIdleTimeoutMs ?? UPDATER_DOWNLOAD_IDLE_TIMEOUT_MS;
+		const controller = new AbortController();
+		let idleTimer: ReturnType<typeof setTimeout> | undefined;
+		const armIdle = (): void => {
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			idleTimer = setTimeout(
+				() => controller.abort(new Error(`No download progress for ${Math.round(idleMs / 1000)}s`)),
+				idleMs,
+			);
 		};
-
-		emitProgress(true);
+		armIdle();
 		try {
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				if (!value || value.byteLength === 0) continue;
-				const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-				hash.update(chunk);
-				downloadedBytes += chunk.byteLength;
-				if (!fileStream.write(chunk)) {
-					await new Promise<void>((resolve, reject) => {
-						fileStream.once("drain", resolve);
-						fileStream.once("error", reject);
-					});
-				}
-				emitProgress(false);
+			const response = await this.#fetch(url, {
+				cache: "no-store",
+				headers: { "cache-control": "no-cache" },
+				signal: controller.signal,
+			} as RequestInit);
+			if (!response.ok || !response.body) {
+				await response.body?.cancel().catch(() => {});
+				throw new Error(`HTTP ${response.status}`);
 			}
-			await new Promise<void>((resolve, reject) => {
-				fileStream.once("error", reject);
-				fileStream.end(() => resolve());
+			const contentLengthHeader = response.headers.get("content-length");
+			const parsedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : Number.NaN;
+			const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : fallbackTotalBytes;
+
+			const hash = createHash("sha512");
+			let downloadedBytes = 0;
+			let lastEmitAt = 0;
+			const emitProgress = (force: boolean): void => {
+				const now = this.#now();
+				if (!force && now - lastEmitAt < 80) return;
+				lastEmitAt = now;
+				this.#setState({ phase: "downloading", downloadedBytes, totalBytes });
+			};
+			emitProgress(true);
+
+			const meter = new Transform({
+				transform(chunk: Buffer, _encoding, callback) {
+					hash.update(chunk);
+					downloadedBytes += chunk.byteLength;
+					armIdle();
+					emitProgress(false);
+					callback(null, chunk);
+				},
 			});
+			await pipeline(
+				Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
+				meter,
+				createWriteStream(destinationPath),
+				{ signal: controller.signal },
+			);
 			emitProgress(true);
 			return { sha512Hex: hash.digest("hex"), bytes: downloadedBytes };
 		} catch (error) {
-			fileStream.destroy();
-			throw error;
+			throw controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
 		} finally {
-			reader.releaseLock();
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
 		}
 	}
 }

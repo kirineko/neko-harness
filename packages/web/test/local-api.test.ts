@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -13,7 +13,7 @@ import {
 	handleLocalApiRequest,
 	type LocalApiRequest,
 } from "../src/local-api.ts";
-import type { OpenService } from "../src/open-target.ts";
+import { OpenError, type OpenService } from "../src/open-target.ts";
 import { resolveStaticFile, STATIC_MIME } from "../src/static-files.ts";
 
 function makeRequest(init: {
@@ -240,6 +240,129 @@ describe("shared local API router, desktop origin guard, and static files", () =
 		expect(opened).toHaveLength(1);
 	});
 
+	it("rejects bad bodies, unknown targets and invalid paths with 4xx without launching", async () => {
+		const workspace = await mkdtemp(join(tmpdir(), "neko-open-bad-"));
+		tempDirs.push(workspace);
+		const file = join(workspace, "f.txt");
+		await writeFile(file, "x");
+		const opened: { target: string; dir: string }[] = [];
+		const context = {
+			csrf: "secret-csrf-token",
+			allowedHosts: ["127.0.0.1:8322"],
+			gateway: null,
+			workspaceRoot: workspace,
+			storagePath: join(workspace, "neko.sqlite"),
+			mobileCaller: null,
+			openService: fakeOpenService(opened),
+		};
+		const goodHeaders = {
+			host: "127.0.0.1:8322",
+			origin: "http://127.0.0.1:8322",
+			"sec-fetch-site": "same-origin",
+			"content-type": "application/json",
+			"x-neko-csrf": "secret-csrf-token",
+		};
+		const post = (body: unknown, headers: Record<string, string> = goodHeaders) =>
+			handleLocalApiRequest(
+				makeRequest({
+					method: "POST",
+					pathname: "/api/open",
+					remoteAddress: "127.0.0.1",
+					headers,
+					body: typeof body === "string" ? body : JSON.stringify(body),
+				}),
+				context,
+			);
+		const check = async (body: unknown, status: number, headers?: Record<string, string>) => {
+			const res = headers === undefined ? await post(body) : await post(body, headers);
+			expect(res?.status).toBe(status);
+		};
+		await check("{nope", 400);
+		await check({ target: "emacs", path: workspace }, 400);
+		await check({ target: "vscode", path: "relative/dir" }, 400);
+		await check({ target: "vscode", path: join(workspace, "missing") }, 400);
+		await check({ target: "vscode", path: file }, 400);
+		await check({ target: "vscode", path: `${workspace}\n` }, 400);
+		await check({ target: "vscode" }, 400);
+		await check({ target: "vscode", path: workspace }, 415, { ...goodHeaders, "content-type": "text/plain" });
+		await check("x".repeat(5000), 413);
+		expect(opened).toEqual([]);
+	});
+
+	it("opens an existing directory, resolving symlinks and special characters, and maps OpenError to 409/502", async () => {
+		const workspace = await mkdtemp(join(tmpdir(), "neko-open-ok-"));
+		tempDirs.push(workspace);
+		const leaf = process.platform === "win32" ? "a b 'c' & $d" : 'a b "c" & $d';
+		const special = join(workspace, leaf);
+		await mkdir(special, { recursive: true });
+		const link = join(workspace, "link");
+		await symlink(special, link, process.platform === "win32" ? "junction" : "dir");
+		const opened: { target: string; dir: string }[] = [];
+		const base = {
+			csrf: "secret-csrf-token",
+			allowedHosts: ["127.0.0.1:8322"],
+			gateway: null,
+			workspaceRoot: workspace,
+			storagePath: join(workspace, "neko.sqlite"),
+			mobileCaller: null,
+		};
+		const goodHeaders = {
+			host: "127.0.0.1:8322",
+			origin: "http://127.0.0.1:8322",
+			"sec-fetch-site": "same-origin",
+			"content-type": "application/json",
+			"x-neko-csrf": "secret-csrf-token",
+		};
+		const post = (body: unknown, openService: OpenService) =>
+			handleLocalApiRequest(
+				makeRequest({
+					method: "POST",
+					pathname: "/api/open",
+					remoteAddress: "127.0.0.1",
+					headers: goodHeaders,
+					body: JSON.stringify(body),
+				}),
+				{ ...base, openService },
+			);
+		for (const path of [special, link]) {
+			const res = await post({ target: "file-manager", path }, fakeOpenService(opened));
+			expect(res?.status).toBe(200);
+		}
+		expect(opened.map((o) => o.target)).toEqual(["file-manager", "file-manager"]);
+		expect(new Set(opened.map((o) => o.dir)).size).toBe(1);
+		expect(opened[0]?.dir.endsWith(leaf)).toBe(true);
+
+		const failing = (error: OpenError): OpenService => ({
+			targets: () => [],
+			open: () => Promise.reject(error),
+		});
+		const unavailable = await post(
+			{ target: "vscode", path: workspace },
+			failing(new OpenError("unavailable", "未找到 VS Code")),
+		);
+		expect(unavailable?.status).toBe(409);
+		expect(JSON.parse(unavailable!.body)).toMatchObject({ code: "unavailable", message: "未找到 VS Code" });
+		const launchFailed = await post(
+			{ target: "vscode", path: workspace },
+			failing(new OpenError("launch_failed", "启动超时")),
+		);
+		expect(launchFailed?.status).toBe(502);
+	});
+
+	it("returns null for non-API paths so the caller can fall through to static files", async () => {
+		const workspace = await mkdtemp(join(tmpdir(), "neko-open-null-"));
+		tempDirs.push(workspace);
+		const res = await handleLocalApiRequest(makeRequest({ pathname: "/index.html" }), {
+			csrf: "secret-csrf-token",
+			allowedHosts: ["127.0.0.1:8322"],
+			gateway: null,
+			workspaceRoot: workspace,
+			storagePath: join(workspace, "neko.sqlite"),
+			mobileCaller: null,
+			openService: fakeOpenService([]),
+		});
+		expect(res).toBeNull();
+	});
 	it("serves static files with complete MIME mappings including .woff and .ttf and blocks traversal", async () => {
 		const staticDir = await mkdtemp(join(tmpdir(), "neko-static-"));
 		tempDirs.push(staticDir);

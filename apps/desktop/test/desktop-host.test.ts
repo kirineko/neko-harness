@@ -266,10 +266,19 @@ describe("desktop host core modules", () => {
 				storagePath: join(dir, "neko.sqlite"),
 				cwd: dir,
 				env: { PATH: "/usr/bin" },
-				bundledGatewayEntry: "/app/resources/runtime/gateway.js",
-				electronBinary: "/app/neko harness",
+				launch: {
+					kind: "bundled",
+					entry: "/app/resources/runtime/gateway.js",
+					electronBinary: "/app/neko harness",
+				},
 				ensureGateway: async (opts) => {
 					expect(opts.env?.ELECTRON_RUN_AS_NODE).toBe("1");
+					// Anything else injected here reaches bash / job / MCP children of the gateway.
+					expect(opts.env).toEqual({ PATH: "/usr/bin", ELECTRON_RUN_AS_NODE: "1" });
+					expect(opts.command?.(["--serve"])).toEqual({
+						binary: "/app/neko harness",
+						args: ["/app/resources/runtime/gateway.js", "--serve"],
+					});
 					expect(process.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
 					throw new ApplicationProtocolError();
 				},
@@ -284,7 +293,14 @@ describe("desktop host core modules", () => {
 				storagePath: join(dir, "neko.sqlite"),
 				cwd: dir,
 				env: { PATH: "/usr/bin" },
-				ensureGateway: async () => {
+				launch: { kind: "source", entry: "/repo/packages/gateway/src/main.ts" },
+				ensureGateway: async (opts) => {
+					// Development must not relaunch Electron (process.execPath) with the desktop main bundle.
+					expect(opts.env).toEqual({ PATH: "/usr/bin" });
+					expect(opts.command?.(["--serve"])).toEqual({
+						binary: "node",
+						args: ["--conditions=neko-source", "/repo/packages/gateway/src/main.ts", "--serve"],
+					});
 					throw new Error("port busy");
 				},
 			});

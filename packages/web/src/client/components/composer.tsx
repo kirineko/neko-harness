@@ -17,7 +17,7 @@ import {
 import { appActions } from "../lib/bootstrap";
 import { commandSuggestions, isCommandQuery } from "../lib/command-suggestions";
 import { fitHeight } from "../lib/composer-height";
-import { getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
+import { desktopUpdateErrorText, getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
 import { localizeCoreError, localizeCoreText } from "../lib/i18n/core-text.ts";
 import { getT, type PlainKey, useT } from "../lib/i18n/index.ts";
 import { type HistoryBrowse, stepHistory } from "../lib/input-history";
@@ -113,10 +113,29 @@ export async function triggerDesktopUpdate(): Promise<void> {
 	if (!saveDraftBeforeUpgrade({ persistent: true, requireWebInfo: false })) return;
 	try {
 		await bridge.startUpdate();
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		storeActions.notice({ level: "error", text: getT()("update.desktopFailed", { error: message }) });
+	} catch {
+		// 没有重启，正文仍在输入框里；留着持久草稿会在之后某次启动时被误恢复。
+		try {
+			removeUpgradeDraft(localStorage);
+		} catch {}
+		// IPC 拒绝的消息带 Electron 前缀且不随界面语言，失败原因以主进程推送的错误码为准。
+		const state = await bridge.getUpdateState().catch(() => null);
+		const t = getT();
+		storeActions.notice({
+			level: "error",
+			text: t("update.desktopFailed", { error: desktopUpdateErrorText(state, t) }),
+		});
 	}
+}
+
+/** 进入安装阶段时用当前正文刷新已保存的桌面草稿，使有效期从即将重启时起算。 */
+export function refreshDesktopUpgradeDraft(): void {
+	try {
+		const saved = readUpgradeDraft(localStorage);
+		if (saved === null) return;
+		const text = drafts.get(saved.session ?? `none:${saved.workspace}`)?.text ?? saved.text;
+		saveUpgradeDraft({ ...saved, text, savedAt: Date.now() }, localStorage);
+	} catch {}
 }
 
 const subscribeDrafts = (listener: () => void) => {

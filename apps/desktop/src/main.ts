@@ -10,12 +10,18 @@ import {
 	type LocalApiContext,
 } from "@neko-harness/web";
 import { app, BrowserWindow, ipcMain, protocol, screen, shell } from "electron";
-import { type DesktopGatewayState, DesktopLifecycleController, startDesktopGateway } from "./gateway-host.ts";
+import {
+	type DesktopGatewayLaunch,
+	type DesktopGatewayState,
+	DesktopLifecycleController,
+	startDesktopGateway,
+} from "./gateway-host.ts";
 import { DESKTOP_IPC } from "./ipc-channels.ts";
 import { installNavigationGuard } from "./navigation-guard.ts";
 import { createNekoAppRequestHandler } from "./protocol-handler.ts";
 import { loadLoginShellEnv } from "./shell-env.ts";
 import { DesktopUpdater } from "./updater.ts";
+import { WINDOWS_UPDATE_ENV } from "./updater-apply.ts";
 import { cleanupStaleUpdateTempFiles } from "./updater-cleanup.ts";
 import {
 	DEFAULT_WINDOW_DIMENSIONS,
@@ -43,7 +49,7 @@ protocol.registerSchemesAsPrivileged([
 
 function resolveRuntimePaths(): {
 	staticDir: string;
-	bundledGatewayEntry?: string;
+	gatewayLaunch: DesktopGatewayLaunch;
 	preloadPath: string;
 	iconPath?: string;
 } {
@@ -52,7 +58,7 @@ function resolveRuntimePaths(): {
 		const iconCandidate = join(process.resourcesPath, "icons", "icon.png");
 		return {
 			staticDir: join(runtimeDir, "client"),
-			bundledGatewayEntry: join(runtimeDir, "gateway.js"),
+			gatewayLaunch: { kind: "bundled", entry: join(runtimeDir, "gateway.js") },
 			preloadPath: join(HERE, "preload.cjs"),
 			...(existsSync(iconCandidate) ? { iconPath: iconCandidate } : {}),
 		};
@@ -62,6 +68,7 @@ function resolveRuntimePaths(): {
 	const preloadCjs = join(HERE, "preload.cjs");
 	return {
 		staticDir: join(repoRoot, "packages/web/dist/client"),
+		gatewayLaunch: { kind: "source", entry: join(repoRoot, "packages/gateway/src/main.ts") },
 		preloadPath: preloadCjs,
 		...(existsSync(iconCandidate) ? { iconPath: iconCandidate } : {}),
 	};
@@ -70,6 +77,8 @@ function resolveRuntimePaths(): {
 let mainWindow: BrowserWindow | null = null;
 
 async function bootstrap(): Promise<void> {
+	// 由 Windows 更新脚本重启时会继承这些变量；不清掉就会一路传给网关和 agent 的子进程。
+	for (const name of Object.values(WINDOWS_UPDATE_ENV)) delete process.env[name];
 	app.setName(APP_NAME);
 	const runtimePaths = resolveRuntimePaths();
 	const storagePath = process.env.NEKO_STORAGE_PATH ?? DEFAULT_STORAGE_PATH;
@@ -81,9 +90,7 @@ async function bootstrap(): Promise<void> {
 		storagePath,
 		cwd: workspaceRoot,
 		env: mergedEnv,
-		...(runtimePaths.bundledGatewayEntry !== undefined
-			? { bundledGatewayEntry: runtimePaths.bundledGatewayEntry }
-			: {}),
+		launch: runtimePaths.gatewayLaunch,
 		onLog: (line) => console.log(`[gateway] ${line}`),
 	});
 
@@ -124,16 +131,8 @@ async function bootstrap(): Promise<void> {
 	const updater = new DesktopUpdater({
 		currentVersion: app.isPackaged ? app.getVersion() : "development",
 		enabled: app.isPackaged,
-		stopOwnedGateway: async () => {
-			updater.stopPolling();
-			localApiContext.mobileCaller?.abortAll?.();
-			if (gatewayState.gateway !== null && gatewayState.gateway.spawned !== null) {
-				await gatewayState.gateway.close();
-			}
-		},
-		quitApp: () => {
-			void lifecycle.prepareForUpdateQuit();
-		},
+		stopOwnedGateway: () => lifecycle.cleanup(),
+		quitApp: () => app.quit(),
 	});
 
 	updater.subscribe((snapshot) => {

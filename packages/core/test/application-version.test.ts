@@ -28,6 +28,7 @@ function desktopState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdat
 		downloadedBytes: 0,
 		totalBytes: null,
 		error: null,
+		errorCode: null,
 		...overrides,
 	};
 }

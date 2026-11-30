@@ -7,7 +7,6 @@ import { installedVersion } from "@neko-harness/core/application-updates";
 import { ApplicationProtocolError, RUNNING_VERSION } from "@neko-harness/core/application-version";
 import { connectNekoGateway, readGatewayPortFile } from "@neko-harness/gateway/host-client";
 import type { GatewayHandle } from "./gateway-spawn.ts";
-import { isLoopback, LOCAL_BODY_LIMIT_BYTES } from "./local-guard.ts";
 import {
 	createMobileAdminCaller,
 	GatewayUnsupportedError,
@@ -24,9 +23,14 @@ import { isOpenTargetId, OpenError, type OpenService } from "./open-target.ts";
 
 export const DESKTOP_APP_ORIGIN = "neko-app://app";
 
+const LOCAL_BODY_LIMIT_BYTES = 4096;
 const MAX_PATH_LENGTH = 4096;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 拒绝路径中的控制字符。
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function isLoopback(address: string): boolean {
+	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
 
 const MOBILE_WRITE_ROUTES: Readonly<Record<string, string>> = {
 	"/api/mobile/enable": "enable",

@@ -37,7 +37,7 @@
 	},
 	"win": {
 		"icon": "build/icons/icon.ico",
-		"signAndEditExecutable": false,
+		"signExecutable": false,
 		"target": [
 			{
 				"target": "nsis",

@@ -33,6 +33,17 @@ export type UpdateAction = "none" | "install" | "restart-service" | "restart-tui
 
 export type DesktopUpdateCheckState = "idle" | "checking" | "available" | "up-to-date" | "error";
 export type DesktopUpdatePhase = "idle" | "downloading" | "installing" | "error";
+export const DESKTOP_UPDATE_ERROR_CODES = [
+	"no-update",
+	"manifest-unavailable",
+	"mac-readonly",
+	"mac-app-path",
+	"download-failed",
+	"archive-invalid",
+	"signature-invalid",
+	"install-failed",
+] as const;
+export type DesktopUpdateErrorCode = (typeof DESKTOP_UPDATE_ERROR_CODES)[number];
 
 export type DesktopUpdateState = {
 	readonly checkState: DesktopUpdateCheckState;
@@ -42,9 +53,10 @@ export type DesktopUpdateState = {
 	readonly phase: DesktopUpdatePhase;
 	readonly downloadedBytes: number;
 	readonly totalBytes: number | null;
+	/** 英文技术细节；用户可见文案由前端按 errorCode 翻译。 */
 	readonly error: string | null;
+	readonly errorCode: DesktopUpdateErrorCode | null;
 };
-
 export type DesktopHostUpdateAction = "none" | "desktop-install" | "restart-service" | "incompatible";
 
 /**

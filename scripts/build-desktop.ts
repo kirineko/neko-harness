@@ -11,19 +11,14 @@ import { manifest } from "./manifest.ts";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 export async function buildDesktop(
-	options: {
-		readonly release?: boolean;
-		readonly publicKeyOverride?: string;
-		readonly ossBaseUrl?: string | null;
-		readonly verifyElectronNode?: boolean;
-	} = {},
+	options: { readonly release?: boolean; readonly verifyElectronNode?: boolean } = {},
 ): Promise<{ readonly mainPath: string; readonly preloadPath: string; readonly publicKey: string }> {
 	const release = options.release ?? process.env.NEKO_DESKTOP_RELEASE === "1";
-	const overrideKey = options.publicKeyOverride ?? process.env.NEKO_UPDATER_PUBLIC_KEY;
 	// 正式 tag 构建忽略 NEKO_UPDATER_PUBLIC_KEY 覆盖，确保内置公钥与源码常量完全一致。
+	const overrideKey = process.env.NEKO_UPDATER_PUBLIC_KEY;
 	const effectivePublicKey =
 		!release && overrideKey && overrideKey.trim() !== "" ? overrideKey.trim() : DEFAULT_UPDATER_PUBLIC_KEY;
-	const ossBaseUrl = options.ossBaseUrl !== undefined ? options.ossBaseUrl : deriveOssBaseUrl(process.env);
+	const ossBaseUrl = deriveOssBaseUrl(process.env);
 
 	if (options.verifyElectronNode) {
 		const req = createRequire(new URL("../apps/desktop/package.json", import.meta.url));

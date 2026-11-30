@@ -15,7 +15,12 @@ const builderConfig = JSON.parse(readFileSyncHelper()) as {
 	asar: boolean;
 	extraResources: { from: string; to: string }[];
 	mac: { identity: string; artifactName: string; target: { target: string; arch: string[] }[] };
-	win: { artifactName: string; target: { target: string; arch: string[] }[] };
+	win: {
+		artifactName: string;
+		signAndEditExecutable?: boolean;
+		signExecutable?: boolean;
+		target: { target: string; arch: string[] }[];
+	};
 	nsis: { oneClick: boolean; perMachine: boolean; allowToChangeInstallationDirectory: boolean; artifactName: string };
 };
 
@@ -45,6 +50,9 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		expect(builderConfig.mac.artifactName).not.toContain(" ");
 		expect(builderConfig.mac.target).toEqual([{ target: "dmg", arch: ["arm64"] }]);
 		expect(builderConfig.win.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+		// false also skips rcedit, leaving the exe with Electron's default icon and version info.
+		expect(builderConfig.win.signAndEditExecutable).not.toBe(false);
+		expect(builderConfig.win.signExecutable).toBe(false);
 		expect(builderConfig.nsis.oneClick).toBe(false);
 		expect(builderConfig.nsis.perMachine).toBe(false);
 		expect(builderConfig.nsis.allowToChangeInstallationDirectory).toBe(true);

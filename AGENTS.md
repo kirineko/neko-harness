@@ -15,6 +15,10 @@ pnpm test:serial           # 文件逐个顺序执行（--no-file-parallelism，
 pnpm test packages/core    # 只跑某个包或某个文件
 pnpm check                 # biome check + 根/Web 客户端类型检查（Web 客户端的检查读取各包构建出的类型，干净检出先 pnpm build）
 pnpm check:write           # biome 修复 + 根/Web 客户端类型检查
+pnpm --filter @neko-harness/desktop exec install-electron  # 下载 Electron 二进制：pnpm 默认不跑依赖安装脚本，
+                           # 未下载时 apps/desktop 中依赖它的测试在本地跳过（CI 必跑），桌面端构建与打包也需要它
+node scripts/build-desktop.ts      # 编译桌面主进程与 preload（apps/desktop/dist）；开发态网关用 PATH 上的 node 跑网关源码
+node scripts/package-desktop.ts    # 图标 + 编译 + 组装 runtime + electron-builder 打包当前平台（先 pnpm build:release）
 
 pnpm neko tui           # 启动终端 UI（自动拉起 gateway；需 DEEPSEEK_API_KEY）
 pnpm neko web           # 启动 Web UI（静态 8322，自动拉起 gateway WS 8321）
@@ -117,8 +121,8 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 
 ## Web 打开工作区
 
-- 只在 Web 服务端实现（`packages/web/src/open-api.ts`、`open-target.ts`），不经 gateway、不提升应用协议：`GET /api/local/session` 发放 CSRF 并下发 `targets`（VS Code / 文件管理器及可用性），`POST /api/open` 在本机 `spawn`（不经 shell，路径只作参数）拉起；路径必须是已存在的绝对目录。
-- 守卫与 `/api/mobile/*` 共用 `local-guard.ts`（回环 peer → Host → Origin/Sec-Fetch-Site → CSRF/JSON/体上限）；非本机访问得到 403，前端 `fetchOpenSession` 返回 `null` 即隐藏入口。改守卫需同时跑 `mobile-admin.test.ts`。
+- 只在 Web 服务端实现（`packages/web/src/local-api.ts`、`open-target.ts`），不经 gateway、不提升应用协议：`GET /api/local/session` 发放 CSRF 并下发 `targets`（VS Code / 文件管理器及可用性），`POST /api/open` 在本机 `spawn`（不经 shell，路径只作参数）拉起；路径必须是已存在的绝对目录。
+- 守卫与 `/api/mobile/*` 共用 `local-api.ts` 的 `checkLocalRequestOrigin` / `readGuardedRequestJson`（回环 peer → Host → Origin/Sec-Fetch-Site → CSRF/JSON/体上限；同一份实现同时服务回环 HTTP 与桌面 `neko-app://app` 特权源）；非本机访问得到 403，前端 `fetchOpenSession` 返回 `null` 即隐藏入口。改守卫需同时跑 `local-api.test.ts` 与 `mobile-admin.test.ts`。
 - 平台命令集中在 `resolveLaunch`：WSL（linux + `WSL_DISTRO_NAME` 或 `/proc/version` 含 microsoft）按 Windows 处理，文件管理器为 `explorer.exe .`（cwd = 工作区），标签「资源管理器」；Windows 的 VS Code 由 `code.cmd` 位置推出 `Code.exe` 直接启动。每次打开前重新探测。
 - 前端 `OpenWorkspaceMenu`（顶栏分体按钮）用 localStorage `neko.openTarget` 记住上次目标；工作区栏入口是 `panel-right` 图标加改动数角标（保留 `data-workspace-entry`）。无快捷键。
 

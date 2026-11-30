@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ApplicationProtocolError } from "@neko-harness/core/application-version";
-import { gatewayCommand, readGatewayPortFile } from "@neko-harness/gateway/host-client";
+import { readGatewayPortFile } from "@neko-harness/gateway/host-client";
 import { ensureNekoGateway, type GatewayEnsureOptions, type GatewayHandle } from "@neko-harness/web";
 
 /**
  * 桌面端网关启动与生命周期托管：
  * - 复用已有兼容本机网关（退出时不关停）
- * - 无活跃网关时经 ELECTRON_RUN_AS_NODE=1 启动内置 runtime/gateway.js
+ * - 无活跃网关时：打包态经 ELECTRON_RUN_AS_NODE=1 启动内置 runtime/gateway.js，开发态用 PATH 上的 node 运行网关源码
  * - 遇到外部网关协议不兼容（ApplicationProtocolError）或其他启动错误时不崩溃，返回降级状态交窗口提示
  */
 
@@ -28,13 +28,19 @@ export type DesktopGatewayState =
 			readonly error: string;
 	  };
 
+/**
+ * 网关拉起方式。开发态不能用 gateway 包的 gatewayCommand：它在桌面主进程 bundle 里会解析到主进程自身，
+ * 且 process.execPath 是 Electron，结果是递归启动桌面应用。
+ */
+export type DesktopGatewayLaunch =
+	| { readonly kind: "bundled"; readonly entry: string; readonly electronBinary?: string }
+	| { readonly kind: "source"; readonly entry: string; readonly nodeBinary?: string };
+
 export type StartDesktopGatewayOptions = {
 	readonly storagePath: string;
 	readonly cwd: string;
 	readonly env: NodeJS.ProcessEnv;
-	/** 打包态内置 gateway.js 路径；未传时（开发态）走 gatewayCommand。 */
-	readonly bundledGatewayEntry?: string;
-	readonly electronBinary?: string;
+	readonly launch: DesktopGatewayLaunch;
 	readonly host?: string;
 	readonly port?: number;
 	readonly onLog?: (line: string) => void;
@@ -69,27 +75,25 @@ async function discoverFallbackInfo(
 }
 
 export function buildDesktopGatewayCommand(
-	electronBinary: string,
-	bundledGatewayEntry: string,
+	launch: DesktopGatewayLaunch,
 ): (args: readonly string[]) => { readonly binary: string; readonly args: readonly string[] } {
-	return (args) => ({
-		binary: electronBinary,
-		args: [bundledGatewayEntry, ...args],
-	});
+	if (launch.kind === "bundled") {
+		const binary = launch.electronBinary ?? process.execPath;
+		return (args) => ({ binary, args: [launch.entry, ...args] });
+	}
+	const binary = launch.nodeBinary ?? "node";
+	return (args) => ({ binary, args: ["--conditions=neko-source", launch.entry, ...args] });
 }
 
 export async function startDesktopGateway(options: StartDesktopGatewayOptions): Promise<DesktopGatewayState> {
 	const host = options.host ?? "127.0.0.1";
 	const port = options.port ?? 8321;
 	const ensure = options.ensureGateway ?? ensureNekoGateway;
-	const childEnv: NodeJS.ProcessEnv = {
-		...options.env,
-		...(options.bundledGatewayEntry !== undefined ? { ELECTRON_RUN_AS_NODE: "1", NEKO_RELEASE_BUILD: "1" } : {}),
-	};
-	const command =
-		options.bundledGatewayEntry !== undefined
-			? buildDesktopGatewayCommand(options.electronBinary ?? process.execPath, options.bundledGatewayEntry)
-			: gatewayCommand;
+	// 打包的 gateway.js 已在构建时内联 NEKO_RELEASE_BUILD，这里只需让 Electron 以 Node 模式运行；
+	// ELECTRON_RUN_AS_NODE 由网关入口启动后立即删除，其他变量会一路传给 bash / job / MCP，不要在这里追加。
+	const childEnv: NodeJS.ProcessEnv =
+		options.launch.kind === "bundled" ? { ...options.env, ELECTRON_RUN_AS_NODE: "1" } : { ...options.env };
+	const command = buildDesktopGatewayCommand(options.launch);
 
 	try {
 		const gateway = await ensure({
@@ -136,7 +140,7 @@ export type LifecycleHooks = {
  */
 export class DesktopLifecycleController {
 	readonly #hooks: LifecycleHooks;
-	#quitting = false;
+	#cleanup: Promise<void> | null = null;
 	#cleanedUp = false;
 
 	constructor(hooks: LifecycleHooks) {
@@ -159,29 +163,26 @@ export class DesktopLifecycleController {
 	onBeforeQuit(event: { preventDefault(): void }): void {
 		if (this.#cleanedUp) return;
 		event.preventDefault();
-		if (this.#quitting) return;
-		this.#quitting = true;
+		if (this.#cleanup !== null) return;
 		void this.cleanupAndQuit();
 	}
 
-	/** 供更新器在执行原地替换前显式调用：先优雅停止自管网关，再触发退出。 */
-	async prepareForUpdateQuit(): Promise<void> {
-		if (!this.#cleanedUp) {
-			this.#quitting = true;
+	/** 只执行一次资源清理（停止自管网关等）；更新器在退出前也经它停网关，before-quit 不会再停第二次。 */
+	cleanup(): Promise<void> {
+		this.#cleanup ??= (async () => {
 			try {
 				await this.#hooks.stopResources();
 			} finally {
 				this.#cleanedUp = true;
 			}
-		}
-		this.#hooks.quit();
+		})();
+		return this.#cleanup;
 	}
 
 	async cleanupAndQuit(): Promise<void> {
 		try {
-			await this.#hooks.stopResources();
+			await this.cleanup();
 		} finally {
-			this.#cleanedUp = true;
 			this.#hooks.quit();
 		}
 	}
