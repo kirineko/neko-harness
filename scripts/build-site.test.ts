@@ -134,8 +134,8 @@ describe("buildSite", () => {
 		expect(html).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
 		expect(html).toContain("v9.9.9");
 		expect(html).toContain("neko-harness_9.9.9_arm64.dmg");
-		expect(html).toContain('data-channel="github"');
 		expect(html).toContain("NekoAI-v9.9.9-arm64-v8a.apk");
+		expect(html).not.toContain("download-channel");
 		expect(html).toContain('data-theme="dark"');
 		await expect(readFile(join(outDir, ".nojekyll"), "utf8")).resolves.toBe("");
 		const favicon = await readFile(join(outDir, "favicon.svg"), "utf8");
@@ -157,8 +157,6 @@ describe("buildSite", () => {
 		});
 		const html = await readFile(join(outDir, "index.html"), "utf8");
 		expect(html).toContain("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg");
-		expect(html).toContain('data-channel="oss"');
-		expect(html).toContain("阿里云 OSS 高速通道");
 	});
 
 	it("fails on unknown template placeholders", async () => {
@@ -185,11 +183,6 @@ describe("site i18n consistency", () => {
 			expect(SITE_I18N.en[key], `en missing ${key}`).toBeTypeOf("string");
 		}
 		expect(Object.keys(SITE_I18N.zh).sort()).toEqual(Object.keys(SITE_I18N.en).sort());
-		// data-i18n-channel 行按构建渠道在两个键之间切换，两字典型都必须齐备。
-		for (const key of ["download.channel.oss", "download.channel.github"]) {
-			expect(SITE_I18N.zh[key]).toBeTypeOf("string");
-			expect(SITE_I18N.en[key]).toBeTypeOf("string");
-		}
 	});
 });
 
@@ -208,9 +201,9 @@ function fakeElement(attrs: Record<string, string>, textContent = ""): FakeEleme
 	};
 }
 
-function fakeDocument(elements: FakeElement[], channel: string): SiteI18nDocument {
+function fakeDocument(elements: FakeElement[]): SiteI18nDocument {
 	return {
-		documentElement: { dataset: { channel, lang: "zh" }, lang: "zh-CN" },
+		documentElement: { dataset: { lang: "zh" }, lang: "zh-CN" },
 		title: "",
 		querySelectorAll(selector: string) {
 			const attr = /^\[([a-z0-9-]+)\]$/.exec(selector)?.[1];
@@ -231,16 +224,14 @@ describe("applySiteLanguage", () => {
 			{ "data-i18n": "download.mac", href: "https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg" },
 			"下载 macOS 版",
 		);
-		const channel = fakeElement({ "data-i18n-channel": "" }, "阿里云 OSS 高速通道 · 无需登录，点击即下");
 		const toggle = fakeElement({ id: "lang-toggle" }, "EN");
-		const doc = fakeDocument([nav, badge, mac, channel, toggle], "oss");
+		const doc = fakeDocument([nav, badge, mac, toggle]);
 
 		expect(applySiteLanguage(doc, "en")).toBe("en");
 		expect(nav.textContent).toBe("Download");
 		expect(mac.textContent).toBe("Download for macOS");
 		expect(mac.attrs.href).toBe("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg");
 		expect(badge.textContent).toBe("v9.9.9");
-		expect(channel.textContent).toBe(SITE_I18N.en["download.channel.oss"]);
 		expect(toggle.textContent).toBe("中文");
 		expect(doc.documentElement.lang).toBe("en");
 		expect(doc.title).toBe(SITE_I18N.en["meta.title"]);
@@ -251,12 +242,5 @@ describe("applySiteLanguage", () => {
 		expect(mac.attrs.href).toBe("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg");
 		expect(badge.textContent).toBe("v9.9.9");
 		expect(toggle.textContent).toBe("EN");
-	});
-
-	it("uses the GitHub channel copy when the build has no OSS", () => {
-		const channel = fakeElement({ "data-i18n-channel": "" }, "");
-		const doc = fakeDocument([channel], "github");
-		applySiteLanguage(doc, "en");
-		expect(channel.textContent).toBe(SITE_I18N.en["download.channel.github"]);
 	});
 });

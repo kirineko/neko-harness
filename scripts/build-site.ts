@@ -244,10 +244,6 @@ export async function buildSite(
 		"{{RELEASE_PAGE_URL}}": downloads.releasePageUrl,
 		"{{RELEASES_URL}}": downloads.releasesUrl,
 		"{{REPO_URL}}": downloads.repoUrl,
-		"{{OSS_CHANNEL}}": downloads.ossEnabled ? "oss" : "github",
-		"{{CHANNEL_LABEL_ZH}}": downloads.ossEnabled
-			? "阿里云 OSS 高速通道 · 无需登录，点击即下"
-			: "GitHub Releases 直接下载 · 无需登录，点击即下",
 		"{{WHALE_BRAND_SVG}}": brandSvg,
 		"{{WHALE_HERO_SVG}}": heroSvg,
 	};

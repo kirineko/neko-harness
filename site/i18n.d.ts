@@ -12,7 +12,7 @@ export interface SiteI18nElement {
 
 export interface SiteI18nDocument {
 	documentElement: {
-		dataset: { lang?: string; channel?: string };
+		dataset: { lang?: string };
 		lang: string;
 	};
 	title: string;

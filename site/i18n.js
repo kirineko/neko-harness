@@ -17,8 +17,6 @@ export const SITE_I18N = {
 		"download.mac.note": "Apple Silicon · .dmg",
 		"download.win": "下载 Windows 版",
 		"download.win.note": "64 位 · -setup.exe",
-		"download.channel.oss": "阿里云 OSS 高速通道 · 无需登录，点击即下",
-		"download.channel.github": "GitHub Releases 直接下载 · 无需登录，点击即下",
 		"download.fallback": "GitHub Releases 备用下载",
 		"download.android": "Android APK（beta）",
 		"download.unsigned.summary": "首次打开提示「未签名」？",
@@ -76,8 +74,6 @@ export const SITE_I18N = {
 		"download.mac.note": "Apple Silicon · .dmg",
 		"download.win": "Download for Windows",
 		"download.win.note": "64-bit · -setup.exe",
-		"download.channel.oss": "Aliyun OSS high-speed channel · No sign-in, click to download",
-		"download.channel.github": "Direct from GitHub Releases · No sign-in, click to download",
 		"download.fallback": "Alternate downloads on GitHub Releases",
 		"download.android": "Android APK (beta)",
 		"download.unsigned.summary": "Seeing an “unsigned” warning on first launch?",
@@ -132,8 +128,8 @@ export function normalizeSiteLang(lang) {
 }
 
 /**
- * 把字典应用到文档：更新 <html lang/data-lang>、所有 data-i18n 文本、data-i18n-title 的 title/aria-label、
- * 下载渠道行（按构建注入的 data-channel 选择 OSS / GitHub 文案）与语言切换按钮自身。
+ * 把字典应用到文档：更新 <html lang/data-lang>、所有 data-i18n 文本、data-i18n-title 的 title/aria-label
+ * 与语言切换按钮自身。
  */
 export function applySiteLanguage(doc, lang) {
 	const normalized = normalizeSiteLang(lang);
@@ -152,10 +148,6 @@ export function applySiteLanguage(doc, lang) {
 			el.setAttribute("title", value);
 			el.setAttribute("aria-label", value);
 		}
-	}
-	const channel = root.dataset.channel === "github" ? "github" : "oss";
-	for (const el of doc.querySelectorAll("[data-i18n-channel]")) {
-		el.textContent = dict[`download.channel.${channel}`];
 	}
 	const toggle = doc.getElementById("lang-toggle");
 	if (toggle) toggle.textContent = normalized === "zh" ? "EN" : "中文";
