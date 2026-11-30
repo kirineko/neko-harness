@@ -153,11 +153,32 @@ export async function verifyStagedRuntime(
 	}
 }
 
+function resolvePnpmStoreDir(repoRoot: string): string | undefined {
+	const pnpmExec = process.env.npm_execpath;
+	const cmd = pnpmExec ? process.execPath : process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+	const args = [...(pnpmExec ? [pnpmExec] : []), "store", "path", "--silent"];
+	const res = spawnSync(cmd, args, {
+		cwd: repoRoot,
+		encoding: "utf8",
+		shell: !pnpmExec && process.platform === "win32",
+	});
+	if (res.status !== 0) return undefined;
+	const lines = res.stdout
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line !== "");
+	const candidate = lines.at(-1);
+	return candidate && existsSync(candidate) ? candidate : undefined;
+}
+
 async function runPnpmHoistedProdInstall(
 	repoRoot: string,
 	targetNodeModulesDir: string,
 	offline: boolean,
 ): Promise<void> {
+	// Windows 上仓库在 D: 盘而 os.tmpdir() 在 C: 盘，pnpm 按盘符选 store，
+	// 必须复用仓库所在盘符的 store（否则 --offline 找不到刚下载的包）。
+	const storeDir = resolvePnpmStoreDir(repoRoot);
 	// Windows 上 os.tmpdir() 可能返回 8.3 短路径（RUNNER~1），pnpm 解析长路径后 `--filter .` 会失配；
 	// 先 realpath 规范化路径，并按根包名 `--filter neko-harness` 过滤。
 	const stageDir = await realpath(await mkdtemp(join(tmpdir(), "neko-stage-pnpm-")));
@@ -197,6 +218,10 @@ async function runPnpmHoistedProdInstall(
 		];
 		const res = spawnSync(cmd, args, {
 			cwd: stageDir,
+			env: {
+				...process.env,
+				...(storeDir ? { npm_config_store_dir: storeDir } : {}),
+			},
 			stdio: "inherit",
 			shell: !pnpmExec && process.platform === "win32",
 		});
