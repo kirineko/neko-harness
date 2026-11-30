@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -158,7 +158,9 @@ async function runPnpmHoistedProdInstall(
 	targetNodeModulesDir: string,
 	offline: boolean,
 ): Promise<void> {
-	const stageDir = await mkdtemp(join(tmpdir(), "neko-stage-pnpm-"));
+	// Windows 上 os.tmpdir() 可能返回 8.3 短路径（RUNNER~1），pnpm 解析长路径后 `--filter .` 会失配；
+	// 先 realpath 规范化路径，并按根包名 `--filter neko-harness` 过滤。
+	const stageDir = await realpath(await mkdtemp(join(tmpdir(), "neko-stage-pnpm-")));
 	try {
 		await cp(join(repoRoot, "package.json"), join(stageDir, "package.json"));
 		await cp(join(repoRoot, "pnpm-lock.yaml"), join(stageDir, "pnpm-lock.yaml"));
@@ -191,7 +193,7 @@ async function runPnpmHoistedProdInstall(
 			"--ignore-scripts",
 			"--config.node-linker=hoisted",
 			"--filter",
-			".",
+			"neko-harness",
 		];
 		const res = spawnSync(cmd, args, {
 			cwd: stageDir,
@@ -201,8 +203,12 @@ async function runPnpmHoistedProdInstall(
 		if (res.status !== 0) {
 			throw new Error(`pnpm hoisted production install failed with exit code ${String(res.status)}`);
 		}
+		const stagedNodeModules = join(stageDir, "node_modules");
+		if (!existsSync(stagedNodeModules)) {
+			throw new Error(`pnpm hoisted production install produced no node_modules in ${stageDir}`);
+		}
 
-		await cp(join(stageDir, "node_modules"), targetNodeModulesDir, { recursive: true, dereference: true });
+		await cp(stagedNodeModules, targetNodeModulesDir, { recursive: true, dereference: true });
 	} finally {
 		await rm(stageDir, { recursive: true, force: true }).catch(() => {});
 	}

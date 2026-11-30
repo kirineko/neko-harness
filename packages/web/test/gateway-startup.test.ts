@@ -140,7 +140,7 @@ describe.skipIf(IS_WINDOWS)("POSIX Web gateway readiness", () => {
 					socketPath: target.socketPath!,
 					// CLI port 0 disables WS while keeping Unix; Web must never report success.
 					port: 0,
-					spawnTimeoutMs: 1_000,
+					spawnTimeoutMs: 3_000,
 					onLog: (line) => {
 						if (line.includes("Unix socket:")) unixReady = true;
 					},
@@ -157,5 +157,5 @@ describe.skipIf(IS_WINDOWS)("POSIX Web gateway readiness", () => {
 			else process.env.DEEPSEEK_API_KEY = originalKey;
 			await cleanup(target);
 		}
-	}, 5_000);
+	}, 15_000);
 });

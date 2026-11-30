@@ -26,6 +26,7 @@ describe("gateway strips ELECTRON_RUN_AS_NODE on startup", () => {
 			probeScript,
 			[
 				'import { execFileSync } from "node:child_process";',
+				'import { pathToFileURL } from "node:url";',
 				"const target = process.argv[2];",
 				"const origExit = process.exit;",
 				"process.exit = ((code) => {",
@@ -34,7 +35,7 @@ describe("gateway strips ELECTRON_RUN_AS_NODE on startup", () => {
 				"  origExit.call(process, code);",
 				"});",
 				'process.argv = [process.execPath, target, "--help"];',
-				"await import(target);",
+				"await import(pathToFileURL(target).href);",
 			].join("\n"),
 		);
 
