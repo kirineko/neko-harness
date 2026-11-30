@@ -9,3 +9,4 @@ coverage/
 artifacts/
 apps/desktop/build/
 apps/desktop/release/
+site/dist/

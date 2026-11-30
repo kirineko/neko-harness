@@ -29,7 +29,7 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 #           pnpm test:package 用 npm 安装 tarball 并在 Node 上冒烟
 ```
 
-发版：推送 `vX.Y.Z` tag 触发唯一的 `.github/workflows/release.yml`（没有 push / PR CI），流程与发布说明（`docs/releases/vX.Y.Z.md`）见 `docs/dev/releasing.md`。
+发版：推送 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`（唯一的发版流水线，没有 push / PR CI），流程与发布说明（`docs/releases/vX.Y.Z.md`）见 `docs/dev/releasing.md`。GitHub Pages 官网 `https://kirineko.github.io/neko-harness/` 由独立的 `.github/workflows/pages.yml` 部署（仅官网部署，不参与发版验证）：`site/` 零依赖静态源码经 `node scripts/build-site.ts` 生成 `site/dist/`（构建期按 `--version` / `SITE_RELEASE_VERSION` > 最新 `vX.Y.Z` tag > 根 `package.json` 解析版本并烘焙 OSS / GitHub 下载直链），触发边界为官网相关路径（`site/**`、`scripts/build-site.ts`、`packages/core/src/whale-art.ts`、`pages.yml`）推送 main、`Release` 正式 tag 发版成功的 `workflow_run` 与手动 `workflow_dispatch`。
 
 单个示例（需要 `DEEPSEEK_API_KEY`）：`node --conditions=neko-source packages/core/examples/chat.ts`
 

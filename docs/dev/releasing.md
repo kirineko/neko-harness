@@ -12,7 +12,7 @@
 
 ## 发布步骤
 
-`release.yml` 是唯一的 workflow，推送 `vX.Y.Z` tag 即发版；仓库没有 push / PR 检查，日常以本机 `pnpm check`、`pnpm test` 为准。
+`release.yml` 是唯一的发版 workflow，推送 `vX.Y.Z` tag 即发版；仓库没有 push / PR 检查，日常以本机 `pnpm check`、`pnpm test` 为准。
 
 1. 更新根 `package.json` 的版本（稳定版 `X.Y.Z`），并同步 `packages/gateway/test/fixtures/mobile-api-v1/hello-result.json` 的 `gatewayVersion`。
 2. 编写 `docs/releases/vX.Y.Z.md`（Release 正文，写法见 [docs/releases](../releases/README.md)）。
@@ -37,3 +37,9 @@
 只在修改 `release.yml` 时需要：`gh workflow run release.yml --ref <分支>`（或在 Actions 页面手动运行）。演练执行完整的验证、Android 构建与双平台桌面打包签名校验（未配置 `NEKO_UPDATER_PRIVATE_KEY` 时生成一次性临时密钥对自检），不要求发布说明，也不会发布 npm、改写 OSS 或创建 Release。
 
 `artifacts/`、`dist/` 不提交。实际 npm 包只包含构建产物、README、LICENSE 和 package.json。
+
+## GitHub Pages 官网
+
+官网 `https://kirineko.github.io/neko-harness/` 由独立的 `pages.yml` 部署，不属于发版链路（仓库 Pages Source 为 GitHub Actions）。`site/` 是零新增依赖的静态源码，`node scripts/build-site.ts` 生成 `site/dist/`（本地构建后直接静态预览即可），构建期烘焙版本号与下载直链：OSS Secrets（`OSS_BUCKET`、`OSS_REGION`、可选 `NEKO_OSS_BASE_URL`）存在时主按钮指向阿里云 OSS，否则自动回落 GitHub Releases；版本按 `--version` / `SITE_RELEASE_VERSION` > 最新 `vX.Y.Z` tag > 根 `package.json` 解析，只改官网不会提前指向未发布版本。
+
+触发边界：官网相关路径（`site/**`、`scripts/build-site.ts`、`packages/core/src/whale-art.ts`、`pages.yml`）推送 `main`、`Release` 正式 tag 发版成功的 `workflow_run`（以刚发布的 tag 版本重建，演练不触发）、以及手动 `workflow_dispatch`。

@@ -1,0 +1,57 @@
+name: Pages
+# 仅部署 GitHub Pages 官网（site/ → site/dist/），不参与发版验证；release.yml 仍是唯一发版流水线。
+# 触发：官网相关路径推送 main、Release 正式 tag 发版成功（workflow_run）、手动重建。
+# 构建脚本在构建期烘焙最新已发布版本号与 OSS 下载直链，无需 pnpm install（仅 Node + 仓库源码）。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'scripts/build-site.ts'
+      - 'scripts/build-site.test.ts'
+      - 'packages/core/src/whale-art.ts'
+      - '.github/workflows/pages.yml'
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    # workflow_run 仅在正式 tag 发版全绿后触发；workflow_dispatch 演练（event != push）不刷新官网。
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 需要完整 tag 历史：build-site.ts 以最新 vX.Y.Z 标签解析已发布版本。
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - name: Pin the just-released version
+        if: github.event_name == 'workflow_run'
+        # tag 发版的 head_branch 即 vX.Y.Z；build-site.ts 会去 v 前缀并校验稳定性。
+        run: echo "SITE_RELEASE_VERSION=${{ github.event.workflow_run.head_branch }}" >> "$GITHUB_ENV"
+      - name: Build site
+        run: node scripts/build-site.ts
+        env:
+          OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+          OSS_REGION: ${{ secrets.OSS_REGION }}
+          NEKO_OSS_BASE_URL: ${{ secrets.NEKO_OSS_BASE_URL }}
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
