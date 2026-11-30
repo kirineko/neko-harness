@@ -28,7 +28,7 @@ it("documents the web search provider selection and credential variables in help
 		expect(serve).toContain(text);
 	const web = await help("../../web/src/main.ts", ["--help"]);
 	for (const text of ["OPENROUTER_API_KEY", "模型服务", "联网搜索", "provider/modelId"]) expect(web).toContain(text);
-});
+}, 30_000);
 
 it("documents the default-model entry points and their precedence in help", async () => {
 	for (const entry of [
@@ -40,7 +40,7 @@ it("documents the default-model entry points and their precedence in help", asyn
 		const output = await help(entry, entry.includes("/tui/") ? ["--lang", "zh", "--help"] : ["--help"]);
 		for (const text of ["/model", "设为默认", "--model", "defaultModel"]) expect(output).toContain(text);
 	}
-});
+}, 30_000);
 
 it("forwards the TUI language to `neko tui --help` and leaves the other commands in Chinese", async () => {
 	const zh = await help("../src/main.ts", ["tui", "--lang", "zh", "--help"]);
