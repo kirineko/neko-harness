@@ -379,7 +379,7 @@ export function createAskUserTool(service: () => UserQuestions) {
 			const created = await questions.ensure(api.conversationId, api.taskId, api.callId, args, context);
 			await api.details(questionDetails(created), context);
 			if (created.status === "pending") {
-				return { sleep: { signals: [QuestionAnsweredSignal.key(created.version)] } };
+				return { kind: "sleep", signals: [QuestionAnsweredSignal.key(created.version)] };
 			}
 			return {
 				output: [{ type: "text", text: questionOutput(created) }],

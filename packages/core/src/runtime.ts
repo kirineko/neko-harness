@@ -1270,7 +1270,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				try {
 					// The decision, the agent leaving plan mode and the input that acts on it are stored together.
 					record = await plans.decideWith(target.id, version, parsed, async (tx) => {
-						await target.submit(tx, draft);
+						await target.admit(tx, draft);
 						if (leave) await configure(tx, target.id, leave);
 					});
 				} catch (error) {

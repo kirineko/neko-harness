@@ -1,7 +1,11 @@
-import type { CallToolResult } from "@earendil-works/pi-mcp";
-import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
+import {
+	type CallToolResult,
+	createMcpResultSchema,
+	MCP_OUTPUT_MAX_BYTES,
+	toMcpModelContent,
+} from "@earendil-works/pi-mcp";
 import { describe, expect, it } from "vitest";
-import { createMcpResultSchema, formatMcpCallResult, toMcpModelContent } from "../src/mcp-result.ts";
+import { formatMcpCallResult } from "../src/mcp-result.ts";
 import {
 	containsEnvTemplate,
 	isMcpExposure,

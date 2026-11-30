@@ -346,7 +346,7 @@ export function registerSessionServices(
 			}
 		};
 
-		const members: Implementation<typeof NekoChat, Ctx<GatewayPrincipal>>["members"] = {
+		const members: Implementation<typeof NekoChat, Ctx<GatewayPrincipal>> = {
 			view: self.derive([view], ([v]) => v),
 			draftImage: async ({ id, offset }) => safeUpload(() => handle.value.uploads.read(id, offset)),
 			importImage: async (path, ctx) => {
@@ -583,9 +583,6 @@ export function registerSessionServices(
 			}
 		}
 
-		return {
-			variant: "ready",
-			members,
-		};
+		return members;
 	});
 }

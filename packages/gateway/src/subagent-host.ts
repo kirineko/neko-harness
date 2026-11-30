@@ -388,40 +388,37 @@ export function registerSubagentService(
 		);
 
 		return {
-			variant: "ready",
-			members: {
-				revision: self.derive([authorizedRevision], ([value]) => value),
-				chunk: async (request) => {
-					await check();
-					return opened.value.shared.reader.chunk(request);
-				},
-				getImage: async ({ entryId, contentIndex, offset }) => {
-					await check();
-					return opened.value.shared.reader.image(entryId, contentIndex, offset);
-				},
-				decideApproval: async ({ id, version, decision }) => {
-					const { entry, parentId } = await check();
-					if (entry.historyThrough !== undefined) throw forbidden("Fork history is read-only");
-					const approval = (await runtime.approvals.list(parentId, context)).find(
-						(a) => a.id === id && a.childId === entry.childId,
-					);
-					if (!approval) throw forbidden("Approval does not belong to this agent");
-					return runtime.approvals.decide(parentId, approval.delegationTaskId, id, version, decision, context);
-				},
-				stop: async (request) => {
-					const { entry, decoded, parentId } = await check();
-					if (entry.historyThrough !== undefined) throw forbidden("Fork history is read-only");
-					const taskId = request?.taskId ?? (decoded.kind === "round" ? decoded.taskId : undefined);
-					if (taskId === undefined) throw invalid("args", "Select the exact active round to stop");
-					const valid = await runtime.harness.commit(async (tx) => {
-						const identity = (await tx.doc(SubagentsDoc, parentId)).items.find((a) => a.childId === entry.childId);
-						return identity?.activeRoundId === taskId;
-					}, context);
-					if (!valid) return null;
-					await runtime.harness.abortTask(taskId as TaskId, context);
-					await runtime.harness.waitForTask(taskId as TaskId, context);
-					return null;
-				},
+			revision: self.derive([authorizedRevision], ([value]) => value),
+			chunk: async (request) => {
+				await check();
+				return opened.value.shared.reader.chunk(request);
+			},
+			getImage: async ({ entryId, contentIndex, offset }) => {
+				await check();
+				return opened.value.shared.reader.image(entryId, contentIndex, offset);
+			},
+			decideApproval: async ({ id, version, decision }) => {
+				const { entry, parentId } = await check();
+				if (entry.historyThrough !== undefined) throw forbidden("Fork history is read-only");
+				const approval = (await runtime.approvals.list(parentId, context)).find(
+					(a) => a.id === id && a.childId === entry.childId,
+				);
+				if (!approval) throw forbidden("Approval does not belong to this agent");
+				return runtime.approvals.decide(parentId, approval.delegationTaskId, id, version, decision, context);
+			},
+			stop: async (request) => {
+				const { entry, decoded, parentId } = await check();
+				if (entry.historyThrough !== undefined) throw forbidden("Fork history is read-only");
+				const taskId = request?.taskId ?? (decoded.kind === "round" ? decoded.taskId : undefined);
+				if (taskId === undefined) throw invalid("args", "Select the exact active round to stop");
+				const valid = await runtime.harness.commit(async (tx) => {
+					const identity = (await tx.doc(SubagentsDoc, parentId)).items.find((a) => a.childId === entry.childId);
+					return identity?.activeRoundId === taskId;
+				}, context);
+				if (!valid) return null;
+				await runtime.harness.abortTask(taskId as TaskId, context);
+				await runtime.harness.waitForTask(taskId as TaskId, context);
+				return null;
 			},
 		};
 	});

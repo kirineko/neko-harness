@@ -13,10 +13,15 @@ import {
 } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { type McpOutputSaver, mcpNamespace, normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
+import {
+	createMcpResultSchema,
+	type McpOutputSaver,
+	mcpNamespace,
+	normalizeMcpInputSchema,
+} from "@earendil-works/pi-mcp";
 import { CODEMODE_NAME } from "./codemode-mode.ts";
 import type { McpManager, OfferedMcpServer, OfferedMcpTool } from "./mcp-manager.ts";
-import { createMcpResultSchema, formatMcpCallResult } from "./mcp-result.ts";
+import { formatMcpCallResult } from "./mcp-result.ts";
 import { blockedMcpTool } from "./plan.ts";
 import { PlanDoc } from "./plan-doc.ts";
 

@@ -1,13 +1,5 @@
 /** Browser-safe Chord v2 contracts. All wire values are validated schemas. */
-import {
-	type Contract,
-	str as chordStr,
-	type Held,
-	hostKind,
-	method,
-	type Reference,
-	remote,
-} from "@earendil-works/chord";
+import { type Contract, str as chordStr, hostKind, method, type Reference, remote } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
 	arr,
@@ -33,7 +25,7 @@ import { MCP_EXPOSURES, MCP_SERVER_STATUSES, MCP_SIGN_IN_STATUSES, MCP_TRANSPORT
 export const GatewayKind = hostKind("neko");
 export const GATEWAY_ADDRESS = GatewayKind();
 
-/** Makes `context` optional on a Chord `Reference` or `Held` method, defaulting to `BACKGROUND_CONTEXT`. */
+/** Makes `context` optional on a Chord `Reference` method, defaulting to `BACKGROUND_CONTEXT`. */
 export type ClientMethod<F> = F extends (context: Context) => Promise<infer R>
 	? (context?: Context) => Promise<R>
 	: F extends (args: infer A, context: Context) => Promise<infer R>
@@ -41,11 +33,10 @@ export type ClientMethod<F> = F extends (context: Context) => Promise<infer R>
 		: F;
 
 export type ClientWrapped<R> = {
-	readonly [K in keyof R]: K extends "release" | "retry" | "state" | "variant" ? R[K] : ClientMethod<R[K]>;
+	readonly [K in keyof R]: K extends "release" | "retry" | "state" | "granted" ? R[K] : ClientMethod<R[K]>;
 };
 
 export type ClientRef<C extends Contract> = ClientWrapped<Reference<C>>;
-export type ClientHeld<C extends Contract> = ClientWrapped<Held<C>>;
 
 function wrapRawRef<T extends object>(raw: T): T {
 	return new Proxy(raw, {
@@ -64,10 +55,6 @@ function wrapRawRef<T extends object>(raw: T): T {
 }
 
 export function wrapClientRef<R extends object>(ref: R): ClientWrapped<R> {
-	return wrapRawRef(ref) as unknown as ClientWrapped<R>;
-}
-
-export function wrapClientHeld<R extends object>(ref: R): ClientWrapped<R> {
 	return wrapRawRef(ref) as unknown as ClientWrapped<R>;
 }
 
@@ -656,23 +643,19 @@ export const NekoSessionDirectory = remote("neko.session-directory", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: { ready: { state: { snapshot: DirectoryStateSchema } } },
+	state: { snapshot: DirectoryStateSchema },
 });
 
 export const NekoSessionManagement = remote("neko.session-management", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			methods: {
-				create: method(obj({ ...changeProperties, cwd: opt(text) }), SessionSummarySchema),
-				archive: method(text, nil),
-				attach: method(text, AttachmentSchema),
-				detach: method(),
-				fork: method(text, SessionSummarySchema),
-			},
-		},
+	methods: {
+		create: method(obj({ ...changeProperties, cwd: opt(text) }), SessionSummarySchema),
+		archive: method(text, nil),
+		attach: method(text, AttachmentSchema),
+		detach: method(),
+		fork: method(text, SessionSummarySchema),
 	},
 });
 
@@ -733,7 +716,7 @@ export const NekoModels = remote("neko.models", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: { ready: { methods: { list: method(undefined, arr(modelInfo)) } } },
+	methods: { list: method(undefined, arr(modelInfo)) },
 });
 
 const imageChunk = obj({ data: text, total: integer, mimeType: text }, { open: true });
@@ -746,80 +729,72 @@ export const NekoSubagent = remote("neko.subagent", {
 		target: paramStr,
 	},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { revision: integer },
-			methods: {
-				chunk: method(
-					obj({
-						kind: oneOf(["view", "history"]),
-						before: opt(integer),
-						token: opt(integer),
-						offset: integer,
-					}),
-					obj({ token: integer, data: text, next: union([integer, nil]) }, { open: true }),
-				),
-				getImage: method(obj({ entryId: integer, contentIndex: integer, offset: integer }), imageChunk),
-				decideApproval: method(
-					obj({ id: integer, version: text, decision: oneOf(["allowed", "denied"]) }),
-					oneOf(["pending", "allowed", "denied", "cancelled"]),
-				),
-				stop: method(union([nil, obj({ taskId: integer })]), nil),
-			},
-		},
+	state: { revision: integer },
+	methods: {
+		chunk: method(
+			obj({
+				kind: oneOf(["view", "history"]),
+				before: opt(integer),
+				token: opt(integer),
+				offset: integer,
+			}),
+			obj({ token: integer, data: text, next: union([integer, nil]) }, { open: true }),
+		),
+		getImage: method(obj({ entryId: integer, contentIndex: integer, offset: integer }), imageChunk),
+		decideApproval: method(
+			obj({ id: integer, version: text, decision: oneOf(["allowed", "denied"]) }),
+			oneOf(["pending", "allowed", "denied", "cancelled"]),
+		),
+		stop: method(union([nil, obj({ taskId: integer })]), nil),
 	},
 });
-export type NekoSubagent = ClientHeld<typeof NekoSubagent>;
+export type NekoSubagent = ClientRef<typeof NekoSubagent>;
 
 export const NekoChat = remote("neko.chat", {
 	version: 1,
 	params: { sessionId: paramStr, attachmentId: paramStr },
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { view: ChatViewSchema },
-			methods: {
-				submit: method(
-					obj({
-						content: text,
-						images: opt(arr(text, { maxItems: 4 })),
-						requestId: opt(text),
-						whenBusy: opt(oneOf(["steer", "followUp"])),
-					}),
-					nil,
-				),
-				abort: method(),
-				/** Run again on the context as it is after a run that ended without an answer. */
-				continueRun: method(),
-				withdraw: method(obj({ id: integer }), WithdrawResultSchema),
-				steer: method(obj({ id: integer }), SteerResultSchema),
-				questionGet: method(obj({ id: integer }), union([QuestionRecordSchema, nil])),
-				questionRespond: method(
-					obj({ id: integer, version: text, response: QuestionResponseSchema }),
-					QuestionRecordSchema,
-				),
-				planGet: method(obj({ version: text }), union([PlanRecordSchema, nil])),
-				planRespond: method(obj({ version: text, decision: PlanDecisionSchema }), PlanRecordSchema),
-				planMode: method(obj({ mode: oneOf(["normal", "plan"]) }), PlanViewSchema),
-				usage: method(undefined, usage),
-				workspaceDir: method(obj({ path: text }), WorkspaceDirSchema),
-				workspaceFile: method(obj({ path: text }), WorkspaceFileSchema),
-				changesList: method(undefined, ChangeListSchema),
-				changeGet: method(obj({ path: text }), union([ChangeDetailSchema, nil])),
-				skills: method(undefined, arr(obj({ name: text, description: text, location: text, level }, { open: true }))),
-				jobOutput: method(obj({ jobId: text, since: opt(integer) }), JobOutputSchema),
-				jobStop: method(obj({ jobId: text }), JobSummarySchema),
-				configure: method(change, nil),
-				compact: method(obj({ instructions: opt(text) }), nil),
-				importImage: method(text, obj({ id: text, name: text }, { open: true })),
-				draftImage: method(obj({ id: text, offset: integer }), imageChunk),
-				beginImage: method(obj({ name: text, mimeType: text, size: int({ minimum: 1, maximum: 20971520 }) }), text),
-				appendImage: method(obj({ id: text, offset: integer, data: str({ maxLength: 350000 }) }), nil),
-				finishImage: method(text, nil),
-				releaseImage: method(text, nil),
-				getImage: method(obj({ entryId: integer, contentIndex: integer, offset: integer }), imageChunk),
-			},
-		},
+	state: { view: ChatViewSchema },
+	methods: {
+		submit: method(
+			obj({
+				content: text,
+				images: opt(arr(text, { maxItems: 4 })),
+				requestId: opt(text),
+				whenBusy: opt(oneOf(["steer", "followUp"])),
+			}),
+			nil,
+		),
+		abort: method(),
+		/** Run again on the context as it is after a run that ended without an answer. */
+		continueRun: method(),
+		withdraw: method(obj({ id: integer }), WithdrawResultSchema),
+		steer: method(obj({ id: integer }), SteerResultSchema),
+		questionGet: method(obj({ id: integer }), union([QuestionRecordSchema, nil])),
+		questionRespond: method(
+			obj({ id: integer, version: text, response: QuestionResponseSchema }),
+			QuestionRecordSchema,
+		),
+		planGet: method(obj({ version: text }), union([PlanRecordSchema, nil])),
+		planRespond: method(obj({ version: text, decision: PlanDecisionSchema }), PlanRecordSchema),
+		planMode: method(obj({ mode: oneOf(["normal", "plan"]) }), PlanViewSchema),
+		usage: method(undefined, usage),
+		workspaceDir: method(obj({ path: text }), WorkspaceDirSchema),
+		workspaceFile: method(obj({ path: text }), WorkspaceFileSchema),
+		changesList: method(undefined, ChangeListSchema),
+		changeGet: method(obj({ path: text }), union([ChangeDetailSchema, nil])),
+		skills: method(undefined, arr(obj({ name: text, description: text, location: text, level }, { open: true }))),
+		jobOutput: method(obj({ jobId: text, since: opt(integer) }), JobOutputSchema),
+		jobStop: method(obj({ jobId: text }), JobSummarySchema),
+		configure: method(change, nil),
+		compact: method(obj({ instructions: opt(text) }), nil),
+		importImage: method(text, obj({ id: text, name: text }, { open: true })),
+		draftImage: method(obj({ id: text, offset: integer }), imageChunk),
+		beginImage: method(obj({ name: text, mimeType: text, size: int({ minimum: 1, maximum: 20971520 }) }), text),
+		appendImage: method(obj({ id: text, offset: integer, data: str({ maxLength: 350000 }) }), nil),
+		finishImage: method(text, nil),
+		releaseImage: method(text, nil),
+		getImage: method(obj({ entryId: integer, contentIndex: integer, offset: integer }), imageChunk),
 	},
 });
 
@@ -838,15 +813,11 @@ export const NekoWorkspaces = remote("neko.workspaces", {
 	version: 2,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: WorkspaceStateSchema },
-			methods: {
-				add: method(obj({ path: text }), WorkspaceSummarySchema),
-				remove: method(obj({ path: text }), nul()),
-				browse: method(browse, page),
-			},
-		},
+	state: { snapshot: WorkspaceStateSchema },
+	methods: {
+		add: method(obj({ path: text }), WorkspaceSummarySchema),
+		remove: method(obj({ path: text }), nul()),
+		browse: method(browse, page),
 	},
 });
 
@@ -855,15 +826,11 @@ export const NekoCredentials = remote("neko.credentials", {
 	version: 2,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: CredentialStateSchema },
-			methods: {
-				save: method(obj({ provider, key: str({ minLength: 1, maxLength: 8192 }) }), nil),
-				remove: method(obj({ provider }), nil),
-				setEnabled: method(obj({ provider, enabled: boolean }), nil),
-			},
-		},
+	state: { snapshot: CredentialStateSchema },
+	methods: {
+		save: method(obj({ provider, key: str({ minLength: 1, maxLength: 8192 }) }), nil),
+		remove: method(obj({ provider }), nil),
+		setEnabled: method(obj({ provider, enabled: boolean }), nil),
 	},
 });
 
@@ -878,13 +845,9 @@ export const NekoSearchSettings = remote("neko.search-settings", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: SearchSettingsStateSchema },
-			methods: {
-				set: method(obj({ provider: oneOf(["tavily", "deepseek"]) }), nil),
-			},
-		},
+	state: { snapshot: SearchSettingsStateSchema },
+	methods: {
+		set: method(obj({ provider: oneOf(["tavily", "deepseek"]) }), nil),
 	},
 });
 
@@ -960,14 +923,10 @@ export const NekoContextSettings = remote("neko.context-settings", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: ContextSettingsStateSchema },
-			methods: {
-				set: method(ContextSettingsPatchSchema, nil),
-				reset: method(obj({}), nil),
-			},
-		},
+	state: { snapshot: ContextSettingsStateSchema },
+	methods: {
+		set: method(ContextSettingsPatchSchema, nil),
+		reset: method(obj({}), nil),
 	},
 });
 
@@ -983,14 +942,10 @@ export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: CodemodeSettingsStateSchema },
-			methods: {
-				set: method(obj({ mode: oneOf([...CODEMODE_MODES]) }), nil),
-				reset: method(obj({}), nil),
-			},
-		},
+	state: { snapshot: CodemodeSettingsStateSchema },
+	methods: {
+		set: method(obj({ mode: oneOf([...CODEMODE_MODES]) }), nil),
+		reset: method(obj({}), nil),
 	},
 });
 
@@ -1111,21 +1066,17 @@ export const NekoMcp = remote("neko.mcp", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: McpStateSchema },
-			methods: {
-				upsertServer: method(obj({ name: text, config: McpServerConfigInputSchema }), McpStateSchema),
-				removeServer: method(obj({ name: text }), McpStateSchema),
-				setEnabled: method(obj({ name: text, enabled: boolean }), McpStateSchema),
-				saveRawConfig: method(obj({ rawJson: text }), McpStateSchema),
-				reconnect: method(obj({ name: text }), McpStateSchema),
-				beginSignIn: method(obj({ server: text }), McpBeginSignInResultSchema),
-				pasteSignIn: method(obj({ id: text, redirectUrl: text }), McpStateSchema),
-				cancelSignIn: method(obj({ id: text }), McpStateSchema),
-				signOut: method(obj({ server: text }), McpStateSchema),
-			},
-		},
+	state: { snapshot: McpStateSchema },
+	methods: {
+		upsertServer: method(obj({ name: text, config: McpServerConfigInputSchema }), McpStateSchema),
+		removeServer: method(obj({ name: text }), McpStateSchema),
+		setEnabled: method(obj({ name: text, enabled: boolean }), McpStateSchema),
+		saveRawConfig: method(obj({ rawJson: text }), McpStateSchema),
+		reconnect: method(obj({ name: text }), McpStateSchema),
+		beginSignIn: method(obj({ server: text }), McpBeginSignInResultSchema),
+		pasteSignIn: method(obj({ id: text, redirectUrl: text }), McpStateSchema),
+		cancelSignIn: method(obj({ id: text }), McpStateSchema),
+		signOut: method(obj({ server: text }), McpStateSchema),
 	},
 });
 
@@ -1141,14 +1092,10 @@ export const NekoDefaultModel = remote("neko.default-model", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			state: { snapshot: DefaultModelStateSchema },
-			methods: {
-				set: method(modelInput, nil),
-				clear: method(),
-			},
-		},
+	state: { snapshot: DefaultModelStateSchema },
+	methods: {
+		set: method(modelInput, nil),
+		clear: method(),
 	},
 });
 
@@ -1166,12 +1113,8 @@ export const NekoWorkspaceFiles = remote("neko.workspace-files", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			methods: {
-				search: method(obj({ workspaceRoot: text, query: text }), FileCandidatesSchema),
-			},
-		},
+	methods: {
+		search: method(obj({ workspaceRoot: text, query: text }), FileCandidatesSchema),
 	},
 });
 
@@ -1198,23 +1141,19 @@ export const NekoSkillMarket = remote("neko.skill-market", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: {
-			methods: {
-				list: method(obj({ query: opt(text), workspaceRoot: opt(text) }), arr(marketSkill)),
-				detail: method(obj({ name: text, workspaceRoot: opt(text) }), marketSkill),
-				preview: method(obj({ name: text }), preview),
-				install: method(obj({ name: text, scope, workspaceRoot: opt(text), overwrite: opt(boolean) }), installResult),
-				uninstall: method(obj({ name: text, scope, workspaceRoot: opt(text) }), nil),
-			},
-		},
+	methods: {
+		list: method(obj({ query: opt(text), workspaceRoot: opt(text) }), arr(marketSkill)),
+		detail: method(obj({ name: text, workspaceRoot: opt(text) }), marketSkill),
+		preview: method(obj({ name: text }), preview),
+		install: method(obj({ name: text, scope, workspaceRoot: opt(text), overwrite: opt(boolean) }), installResult),
+		uninstall: method(obj({ name: text, scope, workspaceRoot: opt(text) }), nil),
 	},
 });
 
-export type NekoSessionDirectory = ClientHeld<typeof NekoSessionDirectory>;
-export type NekoSessionManagement = ClientHeld<typeof NekoSessionManagement>;
-export type NekoModels = ClientHeld<typeof NekoModels>;
-export type NekoChat = ClientHeld<typeof NekoChat>;
+export type NekoSessionDirectory = ClientRef<typeof NekoSessionDirectory>;
+export type NekoSessionManagement = ClientRef<typeof NekoSessionManagement>;
+export type NekoModels = ClientRef<typeof NekoModels>;
+export type NekoChat = ClientRef<typeof NekoChat>;
 export type WireJobSummary = Static<typeof JobSummarySchema>;
 export type WireJobOutput = Static<typeof JobOutputSchema>;
 export type WireQueuedInput = Static<typeof QueuedInputSchema>;
@@ -1235,22 +1174,22 @@ export type WireWorkspaceFile = Static<typeof WorkspaceFileSchema>;
 export type WireChangeSummary = Static<typeof ChangeSummarySchema>;
 export type WireChangeList = Static<typeof ChangeListSchema>;
 export type WireChangeDetail = Static<typeof ChangeDetailSchema>;
-export type NekoWorkspaces = ClientHeld<typeof NekoWorkspaces>;
-export type NekoWorkspaceFiles = ClientHeld<typeof NekoWorkspaceFiles>;
-export type NekoCredentials = ClientHeld<typeof NekoCredentials>;
-export type NekoSearchSettings = ClientHeld<typeof NekoSearchSettings>;
-export type NekoContextSettings = ClientHeld<typeof NekoContextSettings>;
-export type NekoCodemodeSettings = ClientHeld<typeof NekoCodemodeSettings>;
+export type NekoWorkspaces = ClientRef<typeof NekoWorkspaces>;
+export type NekoWorkspaceFiles = ClientRef<typeof NekoWorkspaceFiles>;
+export type NekoCredentials = ClientRef<typeof NekoCredentials>;
+export type NekoSearchSettings = ClientRef<typeof NekoSearchSettings>;
+export type NekoContextSettings = ClientRef<typeof NekoContextSettings>;
+export type NekoCodemodeSettings = ClientRef<typeof NekoCodemodeSettings>;
 export type NekoCodemodeSettingsState = Static<typeof CodemodeSettingsStateSchema>;
-export type NekoMcp = ClientHeld<typeof NekoMcp>;
+export type NekoMcp = ClientRef<typeof NekoMcp>;
 export type NekoMcpState = Static<typeof McpStateSchema>;
 export type NekoMcpServer = Static<typeof McpServerSnapshotSchema>;
 export type NekoMcpSignIn = Static<typeof McpSignInSnapshotSchema>;
 export type NekoMcpBeginSignInResult = Static<typeof McpBeginSignInResultSchema>;
 export type NekoMcpServerConfigInput = Static<typeof McpServerConfigInputSchema>;
-export type NekoDefaultModel = ClientHeld<typeof NekoDefaultModel>;
+export type NekoDefaultModel = ClientRef<typeof NekoDefaultModel>;
 export type NekoDefaultModelState = Static<typeof DefaultModelStateSchema>;
-export type NekoSkillMarket = ClientHeld<typeof NekoSkillMarket>;
+export type NekoSkillMarket = ClientRef<typeof NekoSkillMarket>;
 export type NekoSessionSummary = Static<typeof SessionSummarySchema>;
 export type NekoDirectoryState = Static<typeof DirectoryStateSchema>;
 export type NekoWorkspaceSummary = Static<typeof WorkspaceSummarySchema>;
@@ -1300,8 +1239,7 @@ export const NekoApplicationInfo = remote("neko.application-info", {
 	version: 1,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		ready: { state: { info: ApplicationInfoSchema }, methods: { check: method(undefined, ApplicationInfoSchema) } },
-	},
+	state: { info: ApplicationInfoSchema },
+	methods: { check: method(undefined, ApplicationInfoSchema) },
 });
-export type NekoApplicationInfo = ClientHeld<typeof NekoApplicationInfo>;
+export type NekoApplicationInfo = ClientRef<typeof NekoApplicationInfo>;

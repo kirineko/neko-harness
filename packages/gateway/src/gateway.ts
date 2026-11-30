@@ -98,6 +98,7 @@ const DEFAULT_PORT = 8321;
 const SERVER_ID_FILENAME = "gateway-server-id";
 
 function toHostError(event: HostError): Error | undefined {
+	if (event.kind === "link_closed") return undefined;
 	if (event.kind === "activation_failed") {
 		const code = event.failure.error.code;
 		// Client-facing rejections (gone/forbidden/invalid) are delivered to the caller via reference state.

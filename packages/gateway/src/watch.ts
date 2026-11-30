@@ -99,7 +99,7 @@ export function subscribeNative<T>(watchable: NativeWatchable<T>, listener: (val
 const DEFAULT_READY_TIMEOUT_MS = 5000;
 
 /**
- * Waits for a `Held<C>` (or `Reference<C>`) to reach `{ kind: "live" }` (hydrated).
+ * Waits for a `Reference<C>` to reach `{ kind: "live" }` (hydrated).
  * Permanent failures (`broken`, `denied`, `ended`) reject immediately; `loading`, `transient`, and `waiting`
  * wait up to `timeoutMs` or `signal` abort (rejecting with the latest failure error on timeout if failed).
  */

@@ -147,7 +147,7 @@
 
 ### Requirement: 内置 provider 目录
 
-系统 SHALL 内置一个封闭的模型 provider 目录，仅包含已安装 Pi 1.6.0 中使用纯 API Key 鉴权且无需额外配置的 provider；不属于目录的 provider MUST NOT 可被启用、配置或选用。目录成员由 Pi 的内置 provider 决定，不引入外部模型目录。
+系统 SHALL 内置一个封闭的模型 provider 目录，仅包含已安装 Pi 1.7.0 中使用纯 API Key 鉴权且无需额外配置的 provider；不属于目录的 provider MUST NOT 可被启用、配置或选用。目录成员由 Pi 的内置 provider 决定，不引入外部模型目录。
 
 #### Scenario: 目录成员
 

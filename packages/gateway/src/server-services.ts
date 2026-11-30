@@ -261,106 +261,87 @@ export async function createNekoServerServices<
 
 	const facet = defineFacet<GatewayPrincipal>((facetHost) => {
 		facetHost.serve(NekoApplicationInfo, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				info: watchHub(self, appInfoHub),
-				check: async () => {
-					runtime.shellStatus({ refresh: true });
-					await updates.check(true);
-					publishUpdates();
-					return info(updates.state);
-				},
+			info: watchHub(self, appInfoHub),
+			check: async () => {
+				runtime.shellStatus({ refresh: true });
+				await updates.check(true);
+				publishUpdates();
+				return info(updates.state);
 			},
 		}));
 
 		facetHost.serve(NekoSessionDirectory, (_input, _principal, self) => ({
-			variant: "ready",
-			members: { snapshot: watchHub(self, directoryHub) },
+			snapshot: watchHub(self, directoryHub),
 		}));
 
 		facetHost.serve(NekoWorkspaces, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, workspacesHub),
-				browse: (input) => browseWorkspaces(input),
-				add: (input) => serialize(() => runtime.addWorkspace(input.path)),
-				remove: (input) =>
-					serialize(async () => {
-						await runtime.removeWorkspace(input.path);
-						return null;
-					}),
-			},
+			snapshot: watchHub(self, workspacesHub),
+			browse: (input) => browseWorkspaces(input),
+			add: (input) => serialize(() => runtime.addWorkspace(input.path)),
+			remove: (input) =>
+				serialize(async () => {
+					await runtime.removeWorkspace(input.path);
+					return null;
+				}),
 		}));
 
 		facetHost.serve(NekoCredentials, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, credentialsHub),
-				save: async (input) => {
-					await runtime.saveCredential(input.provider as CredentialProviderId, input.key);
-					return refreshCredentials();
-				},
-				remove: async (input) => {
-					await runtime.removeCredential(input.provider as CredentialProviderId);
-					return refreshCredentials();
-				},
-				setEnabled: (input) =>
-					serialize(async () => {
-						if (!isModelProvider(input.provider)) throw invalid("args", "Unknown model provider.");
-						try {
-							await runtime.setProviderEnabled(input.provider, input.enabled);
-						} catch (error) {
-							throw invalid("args", error instanceof Error ? error.message : "Cannot change provider.");
-						}
-						return refreshCredentials();
-					}),
+			snapshot: watchHub(self, credentialsHub),
+			save: async (input) => {
+				await runtime.saveCredential(input.provider as CredentialProviderId, input.key);
+				return refreshCredentials();
 			},
+			remove: async (input) => {
+				await runtime.removeCredential(input.provider as CredentialProviderId);
+				return refreshCredentials();
+			},
+			setEnabled: (input) =>
+				serialize(async () => {
+					if (!isModelProvider(input.provider)) throw invalid("args", "Unknown model provider.");
+					try {
+						await runtime.setProviderEnabled(input.provider, input.enabled);
+					} catch (error) {
+						throw invalid("args", error instanceof Error ? error.message : "Cannot change provider.");
+					}
+					return refreshCredentials();
+				}),
 		}));
 
 		facetHost.serve(NekoSearchSettings, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, searchSettingsHub),
-				set: (input) =>
-					serialize(async () => {
-						await runtime.setSearchProvider(input.provider);
-						return refreshSearchSettings();
-					}),
-			},
+			snapshot: watchHub(self, searchSettingsHub),
+			set: (input) =>
+				serialize(async () => {
+					await runtime.setSearchProvider(input.provider);
+					return refreshSearchSettings();
+				}),
 		}));
 
 		facetHost.serve(NekoContextSettings, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, contextSettingsHub),
-				set: (input) =>
-					serialize(async () => {
-						await runtime.setContextSettings(input);
-						return refreshContextSettings();
-					}),
-				reset: () =>
-					serialize(async () => {
-						await runtime.resetContextSettings();
-						return refreshContextSettings();
-					}),
-			},
+			snapshot: watchHub(self, contextSettingsHub),
+			set: (input) =>
+				serialize(async () => {
+					await runtime.setContextSettings(input);
+					return refreshContextSettings();
+				}),
+			reset: () =>
+				serialize(async () => {
+					await runtime.resetContextSettings();
+					return refreshContextSettings();
+				}),
 		}));
 
 		facetHost.serve(NekoCodemodeSettings, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, codemodeSettingsHub),
-				set: (input) =>
-					serialize(async () => {
-						await runtime.setCodemodeMode(input.mode);
-						return refreshCodemodeSettings();
-					}),
-				reset: () =>
-					serialize(async () => {
-						await runtime.resetCodemodeMode();
-						return refreshCodemodeSettings();
-					}),
-			},
+			snapshot: watchHub(self, codemodeSettingsHub),
+			set: (input) =>
+				serialize(async () => {
+					await runtime.setCodemodeMode(input.mode);
+					return refreshCodemodeSettings();
+				}),
+			reset: () =>
+				serialize(async () => {
+					await runtime.resetCodemodeMode();
+					return refreshCodemodeSettings();
+				}),
 		}));
 
 		const toMcpError = (error: unknown): never => {
@@ -375,76 +356,62 @@ export async function createNekoServerServices<
 			return record;
 		};
 		facetHost.serve(NekoMcp, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, mcpHub),
-				upsertServer: (input) =>
-					serialize(async () => {
-						const cfg =
-							input.config.transport === "stdio"
-								? { ...input.config, env: toKeyValueRecord(input.config.env) }
-								: { ...input.config, headers: toKeyValueRecord(input.config.headers) };
-						return cloneMcp(await runtime.upsertMcpServer(input.name, cfg).catch(toMcpError));
-					}),
-				removeServer: (input) =>
-					serialize(async () => cloneMcp(await runtime.removeMcpServer(input.name).catch(toMcpError))),
-				setEnabled: (input) =>
-					serialize(async () =>
-						cloneMcp(await runtime.setMcpServerEnabled(input.name, input.enabled).catch(toMcpError)),
-					),
-				saveRawConfig: (input) =>
-					serialize(async () => cloneMcp(await runtime.saveMcpRawConfig(input.rawJson).catch(toMcpError))),
-				reconnect: (input) =>
-					serialize(async () => cloneMcp(await runtime.reconnectMcpServer(input.name).catch(toMcpError))),
-				beginSignIn: (input) => runtime.beginMcpSignIn(input.server).catch(toMcpError),
-				pasteSignIn: (input) => runtime.pasteMcpSignIn(input.id, input.redirectUrl).then(cloneMcp).catch(toMcpError),
-				cancelSignIn: (input) => runtime.cancelMcpSignIn(input.id).then(cloneMcp).catch(toMcpError),
-				signOut: (input) =>
-					serialize(async () => cloneMcp(await runtime.signOutMcpServer(input.server).catch(toMcpError))),
-			},
+			snapshot: watchHub(self, mcpHub),
+			upsertServer: (input) =>
+				serialize(async () => {
+					const cfg =
+						input.config.transport === "stdio"
+							? { ...input.config, env: toKeyValueRecord(input.config.env) }
+							: { ...input.config, headers: toKeyValueRecord(input.config.headers) };
+					return cloneMcp(await runtime.upsertMcpServer(input.name, cfg).catch(toMcpError));
+				}),
+			removeServer: (input) =>
+				serialize(async () => cloneMcp(await runtime.removeMcpServer(input.name).catch(toMcpError))),
+			setEnabled: (input) =>
+				serialize(async () => cloneMcp(await runtime.setMcpServerEnabled(input.name, input.enabled).catch(toMcpError))),
+			saveRawConfig: (input) =>
+				serialize(async () => cloneMcp(await runtime.saveMcpRawConfig(input.rawJson).catch(toMcpError))),
+			reconnect: (input) =>
+				serialize(async () => cloneMcp(await runtime.reconnectMcpServer(input.name).catch(toMcpError))),
+			beginSignIn: (input) => runtime.beginMcpSignIn(input.server).catch(toMcpError),
+			pasteSignIn: (input) => runtime.pasteMcpSignIn(input.id, input.redirectUrl).then(cloneMcp).catch(toMcpError),
+			cancelSignIn: (input) => runtime.cancelMcpSignIn(input.id).then(cloneMcp).catch(toMcpError),
+			signOut: (input) =>
+				serialize(async () => cloneMcp(await runtime.signOutMcpServer(input.server).catch(toMcpError))),
 		}));
 
 		facetHost.serve(NekoDefaultModel, (_input, _principal, self) => ({
-			variant: "ready",
-			members: {
-				snapshot: watchHub(self, defaultModelHub),
-				set: (input) =>
-					serialize(async () => {
-						await runtime.setDefaultModel(input);
-						return refreshDefaultModel();
-					}),
-				clear: () =>
-					serialize(async () => {
-						await runtime.setDefaultModel(null);
-						return refreshDefaultModel();
-					}),
-			},
+			snapshot: watchHub(self, defaultModelHub),
+			set: (input) =>
+				serialize(async () => {
+					await runtime.setDefaultModel(input);
+					return refreshDefaultModel();
+				}),
+			clear: () =>
+				serialize(async () => {
+					await runtime.setDefaultModel(null);
+					return refreshDefaultModel();
+				}),
 		}));
 
 		facetHost.serve(NekoModels, () => ({
-			variant: "ready",
-			members: {
-				list: async () =>
-					(await runtime.listSelectableModels()).map((value) => ({
-						...value,
-						input: [...value.input],
-						supportedThinkingLevels: [...value.supportedThinkingLevels],
-					})),
-			},
+			list: async () =>
+				(await runtime.listSelectableModels()).map((value) => ({
+					...value,
+					input: [...value.input],
+					supportedThinkingLevels: [...value.supportedThinkingLevels],
+				})),
 		}));
 
 		facetHost.serve(NekoWorkspaceFiles, () => ({
-			variant: "ready",
-			members: {
-				search: async (input, ctx) => {
-					const roots = await runtime.listWorkspaces();
-					if (!roots.some((root) => root.path === input.workspaceRoot)) throw invalid("args", "Unknown workspace.");
-					return runtime.workspaceFiles.search(
-						input.workspaceRoot,
-						input.query,
-						ctx.abortSignal ?? new AbortController().signal,
-					);
-				},
+			search: async (input, ctx) => {
+				const roots = await runtime.listWorkspaces();
+				if (!roots.some((root) => root.path === input.workspaceRoot)) throw invalid("args", "Unknown workspace.");
+				return runtime.workspaceFiles.search(
+					input.workspaceRoot,
+					input.query,
+					ctx.abortSignal ?? new AbortController().signal,
+				);
 			},
 		}));
 
@@ -461,66 +428,60 @@ export async function createNekoServerServices<
 				return found;
 			};
 			return {
-				variant: "ready",
-				members: {
-					create: (input) => serialize(async () => summary((await runtime.createConversation(input)).id)),
-					fork: (id) => serialize(async () => summary((await runtime.forkConversation(toConversationId(id))).id)),
-					archive: async (id) => {
-						await runtime.archiveConversation(toConversationId(id));
-						return null;
-					},
-					attach: (id) =>
-						serialize(async () => {
-							if (!(await runtime.getConversation(toConversationId(id))))
-								throw new ChordError({ code: "gone", message: `Unknown session: ${id}` });
-							const current = principals.get(principal);
-							if (current?.sessionId !== id) {
-								const next = { sessionId: id, attachmentId: randomUUID() };
-								principals.set(principal, next);
-								await runtime.touchConversation(toConversationId(id));
-								return next;
-							}
-							return current;
-						}),
-					detach: async () => {
-						principals.set(principal, null);
-						return null;
-					},
+				create: (input) => serialize(async () => summary((await runtime.createConversation(input)).id)),
+				fork: (id) => serialize(async () => summary((await runtime.forkConversation(toConversationId(id))).id)),
+				archive: async (id) => {
+					await runtime.archiveConversation(toConversationId(id));
+					return null;
+				},
+				attach: (id) =>
+					serialize(async () => {
+						if (!(await runtime.getConversation(toConversationId(id))))
+							throw new ChordError({ code: "gone", message: `Unknown session: ${id}` });
+						const current = principals.get(principal);
+						if (current?.sessionId !== id) {
+							const next = { sessionId: id, attachmentId: randomUUID() };
+							principals.set(principal, next);
+							await runtime.touchConversation(toConversationId(id));
+							return next;
+						}
+						return current;
+					}),
+				detach: async () => {
+					principals.set(principal, null);
+					return null;
 				},
 			};
 		});
 
 		facetHost.serve(NekoSkillMarket, () => ({
-			variant: "ready",
-			members: {
-				list: (input) =>
+			list: (input) =>
+				market
+					.list(input.query)
+					.then((skills) => Promise.all(skills.map((skill) => withInstallState(skill, input.workspaceRoot))))
+					.catch(toRemote),
+			detail: (input) =>
+				market
+					.detail(input.name)
+					.then((skill) => withInstallState(skill, input.workspaceRoot))
+					.catch(toRemote),
+			preview: (input) =>
+				market
+					.preview(input.name)
+					.then((value) => ({ ...value, files: [...value.files] }))
+					.catch(toRemote),
+			install: (input) =>
+				serialize(() =>
 					market
-						.list(input.query)
-						.then((skills) => Promise.all(skills.map((skill) => withInstallState(skill, input.workspaceRoot))))
+						.install(input)
+						.then((result) => ({ ...result }))
 						.catch(toRemote),
-				detail: (input) =>
-					market
-						.detail(input.name)
-						.then((skill) => withInstallState(skill, input.workspaceRoot))
-						.catch(toRemote),
-				preview: (input) =>
-					market
-						.preview(input.name)
-						.then((value) => ({ ...value, files: [...value.files] }))
-						.catch(toRemote),
-				install: (input) =>
-					serialize(() =>
-						market
-							.install(input)
-							.then((result) => ({ ...result }))
-							.catch(toRemote),
-					),
-				uninstall: (input) =>
-					serialize(async () => {
-						await market.uninstall(input).catch(toRemote);
-						return null;
-					}),
-			},
+				),
+			uninstall: (input) =>
+				serialize(async () => {
+					await market.uninstall(input).catch(toRemote);
+					return null;
+				}),
 		}));
 
 		if (options.mobileAdmin !== undefined) {

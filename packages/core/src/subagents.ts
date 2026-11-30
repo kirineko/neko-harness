@@ -554,7 +554,7 @@ export function createSubagentExtension(
 				const child = (await runtime.conversation(input.childId as ConversationId, ctx))!;
 				const notifyKey = `round:${input.taskId}`;
 				const signaled = await runtime.readSignal(SubmissionSettled, notifyKey, ctx);
-				let settled = signaled && "value" in signaled ? signaled.value : undefined;
+				let settled = signaled?.kind === "value" ? signaled.value : undefined;
 				if (settled === undefined) {
 					// Legacy checkpoint created before SubmissionSettled notification was wired.
 					const submission = await child.submit(
@@ -626,7 +626,7 @@ export function createSubagentExtension(
 						const cp = api.checkpoint;
 						const settled = await api.getTask(cp.runnerId as TaskId<RoundResult>, context);
 						if (!settled || settled.state.status !== "terminal") {
-							return { wait: { on: [cp.runnerId as TaskId], policy: "allSettled", checkpoint: cp } };
+							return { kind: "wait", on: [cp.runnerId as TaskId], policy: "allSettled", checkpoint: cp };
 						}
 						return formatRoundOutcome(cp, settled.state.outcome);
 					}
@@ -774,7 +774,7 @@ export function createSubagentExtension(
 					if (current?.state.status === "terminal") {
 						return formatRoundOutcome(cp, current.state.outcome);
 					}
-					return { wait: { on: [cp.runnerId as TaskId], policy: "allSettled", checkpoint: cp } };
+					return { kind: "wait", on: [cp.runnerId as TaskId], policy: "allSettled", checkpoint: cp };
 				},
 			}),
 		],

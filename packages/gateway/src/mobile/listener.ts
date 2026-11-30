@@ -13,7 +13,7 @@ import {
 	NekoSessionManagement,
 	NekoSubagent,
 	NekoWorkspaces,
-	wrapClientHeld,
+	wrapClientRef,
 } from "../contract.ts";
 import { createClientHost } from "../link.ts";
 import type { GatewayPrincipal, GatewayRevocation } from "../principal.ts";
@@ -457,12 +457,12 @@ export class MobileGateway {
 			services: () => {
 				if (servicesValue === undefined) {
 					servicesValue = {
-						directory: wrapClientHeld(clientHost.hold(NekoSessionDirectory, {}, BACKGROUND_CONTEXT)),
-						management: wrapClientHeld(clientHost.hold(NekoSessionManagement, {}, BACKGROUND_CONTEXT)),
-						workspaces: wrapClientHeld(clientHost.hold(NekoWorkspaces, {}, BACKGROUND_CONTEXT)),
-						openChat: (attachment) => wrapClientHeld(clientHost.hold(NekoChat, attachment, BACKGROUND_CONTEXT)),
+						directory: wrapClientRef(clientHost.hold(NekoSessionDirectory, {}, BACKGROUND_CONTEXT)),
+						management: wrapClientRef(clientHost.hold(NekoSessionManagement, {}, BACKGROUND_CONTEXT)),
+						workspaces: wrapClientRef(clientHost.hold(NekoWorkspaces, {}, BACKGROUND_CONTEXT)),
+						openChat: (attachment) => wrapClientRef(clientHost.hold(NekoChat, attachment, BACKGROUND_CONTEXT)),
 						openSubagent: (input) =>
-							wrapClientHeld(
+							wrapClientRef(
 								clientHost.hold(
 									NekoSubagent,
 									{
@@ -504,8 +504,8 @@ export class MobileGateway {
 			principal: { kind: "local", connectionId: "mobile-notification-hub" },
 		});
 		const host = createClientHost(clientEnd);
-		const directory = wrapClientHeld(host.hold(NekoSessionDirectory, {}, BACKGROUND_CONTEXT));
-		const workspaces = wrapClientHeld(host.hold(NekoWorkspaces, {}, BACKGROUND_CONTEXT));
+		const directory = wrapClientRef(host.hold(NekoSessionDirectory, {}, BACKGROUND_CONTEXT));
+		const workspaces = wrapClientRef(host.hold(NekoWorkspaces, {}, BACKGROUND_CONTEXT));
 		const last = { directory: -1, workspaces: -1 };
 		const unsubscribe = [
 			subscribeState(directory.snapshot, (value) => {

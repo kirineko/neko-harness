@@ -127,7 +127,7 @@ for (const checkpoint of ["created", "parked", "reported"] as const) {
 							},
 						});
 						const result = await original.execute(args, adapted, ctx);
-						if (checkpoint === "reported" && api.wake !== undefined && !("wait" in result) && !("sleep" in result)) {
+						if (checkpoint === "reported" && api.wake !== undefined && result.kind === undefined) {
 							await pause();
 						}
 						return result;

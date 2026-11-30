@@ -24,24 +24,18 @@ it("validates Chord v2 contract params, closed method arguments, and snapshot de
 				source: "default",
 			});
 			return {
-				variant: "ready",
-				members: {
-					snapshot: self.derive([w], ([v]) => v),
-					set: async (next) => {
-						w.set({ effective: next, source: "saved" });
-						return null;
-					},
-					clear: async () => null,
+				snapshot: self.derive([w], ([v]) => v),
+				set: async (next) => {
+					w.set({ effective: next, source: "saved" });
+					return null;
 				},
+				clear: async () => null,
 			};
 		});
 		host.serve(NekoSessionDirectory, (_params, _principal, self) => {
 			const w = self.writable({ revision: 1, sessions: [] });
 			return {
-				variant: "ready",
-				members: {
-					snapshot: self.derive([w], ([v]) => v),
-				},
+				snapshot: self.derive([w], ([v]) => v),
 			};
 		});
 	});

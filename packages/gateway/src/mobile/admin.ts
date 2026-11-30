@@ -38,47 +38,43 @@ export const NekoMobileAdmin = remote("neko.mobile-admin", {
 	version: 1,
 	params: { token: chordStr() },
 	hostAddress: () => GATEWAY_ADDRESS,
-	variants: {
-		admin: {
-			methods: {
-				status: method(
-					undefined,
-					obj(
-						{
-							state: listenerStateSchema,
-							candidates: arr(str()),
-							port: int({ minimum: 1, maximum: 65535 }),
-							certificate: union([obj({ fingerprint: str(), expiresAt: int() }, { open: true }), nul()]),
-							devices: arr(adminDeviceSchema),
-							lastConnectedAddress: union([str(), nul()]),
-							wsl: opt(union([obj({ interop: bool(), error: union([str(), nul()]) }, { open: true }), nul()])),
-						},
-						{ open: true },
-					),
-				),
-				enable: method(
-					obj({
-						address: str(),
-						port: opt(int({ minimum: 1, maximum: 65535 })),
-					}),
-					obj(
-						{
-							status: lit("listening"),
-							address: str(),
-							port: int({ minimum: 1, maximum: 65535 }),
-							bindAddress: opt(str()),
-							mode: opt(union([lit("direct"), lit("wsl-relay")])),
-						},
-						{ open: true },
-					),
-				),
-				disable: method(undefined, listenerStateSchema),
-				createPairing: method(undefined, obj({ pairingText: str(), expiresAt: int() }, { open: true })),
-				cancelPairing: method(),
-				revoke: method(obj({ deviceId: str({ minLength: 1 }) }), obj({ revoked: bool() }, { open: true })),
-				regenerateCertificate: method(undefined, obj({ fingerprint: str(), expiresAt: int() }, { open: true })),
-			},
-		},
+	methods: {
+		status: method(
+			undefined,
+			obj(
+				{
+					state: listenerStateSchema,
+					candidates: arr(str()),
+					port: int({ minimum: 1, maximum: 65535 }),
+					certificate: union([obj({ fingerprint: str(), expiresAt: int() }, { open: true }), nul()]),
+					devices: arr(adminDeviceSchema),
+					lastConnectedAddress: union([str(), nul()]),
+					wsl: opt(union([obj({ interop: bool(), error: union([str(), nul()]) }, { open: true }), nul()])),
+				},
+				{ open: true },
+			),
+		),
+		enable: method(
+			obj({
+				address: str(),
+				port: opt(int({ minimum: 1, maximum: 65535 })),
+			}),
+			obj(
+				{
+					status: lit("listening"),
+					address: str(),
+					port: int({ minimum: 1, maximum: 65535 }),
+					bindAddress: opt(str()),
+					mode: opt(union([lit("direct"), lit("wsl-relay")])),
+				},
+				{ open: true },
+			),
+		),
+		disable: method(undefined, listenerStateSchema),
+		createPairing: method(undefined, obj({ pairingText: str(), expiresAt: int() }, { open: true })),
+		cancelPairing: method(),
+		revoke: method(obj({ deviceId: str({ minLength: 1 }) }), obj({ revoked: bool() }, { open: true })),
+		regenerateCertificate: method(undefined, obj({ fingerprint: str(), expiresAt: int() }, { open: true })),
 	},
 });
 export type NekoMobileAdmin = ClientRef<typeof NekoMobileAdmin>;
@@ -131,40 +127,37 @@ export function createMobileAdminFactory(depsSource: MobileAdminDepsProvider) {
 			return deps;
 		};
 		return {
-			variant: "admin" as const,
-			members: {
-				async status() {
-					const deps = await guard();
-					return deps.mobile.adminState();
-				},
-				async enable(params: { readonly address: string; readonly port?: number }) {
-					const deps = await guard();
-					const state = await deps.mobile.enable({ address: params.address, port: params.port });
-					if (state.status !== "listening")
-						throw new ChordError({ code: "unavailable", message: `mobile listener failed: ${state.status}` });
-					return state;
-				},
-				async disable() {
-					const deps = await guard();
-					return deps.mobile.disable();
-				},
-				async createPairing() {
-					const deps = await guard();
-					return deps.mobile.createPairing();
-				},
-				async cancelPairing() {
-					const deps = await guard();
-					deps.mobile.cancelPairing();
-					return null;
-				},
-				async revoke(params: { readonly deviceId: string }) {
-					const deps = await guard();
-					return { revoked: await deps.mobile.revoke(params.deviceId) };
-				},
-				async regenerateCertificate() {
-					const deps = await guard();
-					return deps.mobile.regenerateCertificate();
-				},
+			async status() {
+				const deps = await guard();
+				return deps.mobile.adminState();
+			},
+			async enable(params: { readonly address: string; readonly port?: number }) {
+				const deps = await guard();
+				const state = await deps.mobile.enable({ address: params.address, port: params.port });
+				if (state.status !== "listening")
+					throw new ChordError({ code: "unavailable", message: `mobile listener failed: ${state.status}` });
+				return state;
+			},
+			async disable() {
+				const deps = await guard();
+				return deps.mobile.disable();
+			},
+			async createPairing() {
+				const deps = await guard();
+				return deps.mobile.createPairing();
+			},
+			async cancelPairing() {
+				const deps = await guard();
+				deps.mobile.cancelPairing();
+				return null;
+			},
+			async revoke(params: { readonly deviceId: string }) {
+				const deps = await guard();
+				return { revoked: await deps.mobile.revoke(params.deviceId) };
+			},
+			async regenerateCertificate() {
+				const deps = await guard();
+				return deps.mobile.regenerateCertificate();
 			},
 		};
 	};

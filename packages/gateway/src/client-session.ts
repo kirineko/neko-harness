@@ -39,7 +39,7 @@ import {
 	type WireWithdrawResult,
 	type WireWorkspaceDir,
 	type WireWorkspaceFile,
-	wrapClientHeld,
+	wrapClientRef,
 } from "./contract.ts";
 import { createClientHost, type GatewayLink, observableLink } from "./link.ts";
 import { type SubagentClient, subagentClient } from "./subagent-client.ts";
@@ -322,7 +322,7 @@ export function createGatewayConnection(
 			linkClosed.abort(new ApplicationProtocolError());
 		},
 	});
-	const get = <C extends Contract>(type: C) => wrapClientHeld(host.hold(type, {} as never, BACKGROUND_CONTEXT));
+	const get = <C extends Contract>(type: C) => wrapClientRef(host.hold(type, {} as never, BACKGROUND_CONTEXT));
 	const application = get(NekoApplicationInfo);
 	const keep: (() => void)[] = [subscribeState(application.info, () => {})];
 	let business: ReturnType<typeof bindBusiness> | undefined;
@@ -419,7 +419,7 @@ export function createGatewayConnection(
 			if (!attachment) throw new Error("No active session");
 			const currentAttachment = attachment;
 			return subagentClient(() =>
-				wrapClientHeld(
+				wrapClientRef(
 					host.hold(NekoSubagent, { ...currentAttachment, target: encodeSubagentTarget(target) }, BACKGROUND_CONTEXT),
 				),
 			);
@@ -485,7 +485,7 @@ export function createGatewayConnection(
 			stopView?.();
 			chat?.release();
 			attachment = next;
-			const current = wrapClientHeld(host.hold(NekoChat, next, BACKGROUND_CONTEXT));
+			const current = wrapClientRef(host.hold(NekoChat, next, BACKGROUND_CONTEXT));
 			chat = current;
 			stopView = subscribeState(current.view, () => {});
 			try {

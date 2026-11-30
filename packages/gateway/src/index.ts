@@ -12,7 +12,6 @@ export {
 	waitForLive,
 } from "./client-session.ts";
 export {
-	type ClientHeld,
 	type ClientRef,
 	decodeSubagentTarget,
 	encodeSubagentTarget,
@@ -48,7 +47,6 @@ export {
 	type NekoSessionSummary,
 	NekoSkillMarket,
 	type NekoSubmitInput,
-	wrapClientHeld,
 	wrapClientRef,
 } from "./contract.ts";
 export {

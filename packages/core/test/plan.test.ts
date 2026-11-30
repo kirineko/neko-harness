@@ -259,17 +259,14 @@ it("stores a decision only together with its input: a failed admission leaves th
 		await runtime.waitAnswer(await runtime.submit("plan the flag")).catch(() => {});
 		const plan = await awaitingPlan(runtime);
 		const conversation = runtime.root.conversation;
-		const original = conversation.submit.bind(conversation);
+		const original = conversation.admit.bind(conversation);
 		// Fail only the admission inside the decision's commit.
-		conversation.submit = ((...args: unknown[]) =>
-			args.length === 2 && typeof (args[0] as { doc?: unknown }).doc === "function"
-				? Promise.reject(new Error("admission refused"))
-				: (original as (...a: unknown[]) => unknown)(...args)) as typeof conversation.submit;
+		conversation.admit = (() => Promise.reject(new Error("admission refused"))) as typeof conversation.admit;
 		await expect(runtime.root.respondPlan(plan.version, { kind: "approve" })).rejects.toThrow("admission refused");
 		expect(await runtime.root.plan()).toMatchObject({ mode: "plan", current: { status: "awaiting_approval" } });
 		expect(await userTexts(runtime)).toHaveLength(1);
 		expect(await toolNames(runtime)).not.toContain("edit");
-		conversation.submit = original;
+		conversation.admit = original;
 		expect(await runtime.root.respondPlan(plan.version, { kind: "approve" })).toMatchObject({ status: "approved" });
 		const doc = await runtime.harness.snapshot(PlanDoc, runtime.conversation.id, runtime.context);
 		expect(doc?.items.find((i) => i.version === plan.version)?.dispatched).toBe(true);
