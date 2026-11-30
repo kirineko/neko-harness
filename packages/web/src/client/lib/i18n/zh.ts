@@ -981,5 +981,11 @@ export const zh = {
 	"mermaid.zoomReset": "复位",
 	"mermaid.downloadSvg": "下载 SVG",
 	"mermaid.canvasAria": "Mermaid 图表画布，滚轮缩放、拖拽平移、双击复位",
+	"svg.label": "SVG",
+	"svg.copySource": "复制 SVG 源码",
+	"svg.modalTitle": "SVG 图表预览",
+	"svg.invalidError": "SVG 内容无法渲染，已回退为源码显示",
+	"svg.tooLarge": "SVG 源码超过长度上限（{limit} 字符），已回退为源码显示",
+	"svg.canvasAria": "SVG 图表画布，滚轮缩放、拖拽平移、双击复位",
 	// <end of dictionary>
 } as const;

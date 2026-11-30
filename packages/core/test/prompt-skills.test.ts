@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { removeDirSync } from "../../../test/temp-dir.ts";
+import { BUILTIN_SKILLS_DIR, createResourceLoader } from "../src/prompt/resources.ts";
 import { formatSkillsForPrompt, mergeSkills, parseSkillFile, scanSkillsDir } from "../src/prompt/skills.ts";
 
 const dirs: string[] = [];
@@ -103,4 +104,27 @@ it("rejects uncallable names with diagnostics but preserves namespaced skills", 
 	expect(parseSkillFile("---\nname: plugin:task\ndescription: demo\n---\nbody", "/x/SKILL.md")?.name).toBe(
 		"plugin:task",
 	);
+});
+
+it("discovers builtin diagram-drawing skill and allows user-level override", async () => {
+	expect(BUILTIN_SKILLS_DIR).not.toBeNull();
+	const builtin = await scanSkillsDir(BUILTIN_SKILLS_DIR!);
+	const diagram = builtin.find((entry) => entry.name === "diagram-drawing");
+	expect(diagram).toBeDefined();
+	expect(diagram?.disableModelInvocation).toBe(false);
+	expect(diagram?.description.toLowerCase()).toContain("mermaid");
+	expect(diagram?.description.toLowerCase()).toContain("svg");
+
+	const home = directory();
+	const workspace = directory();
+	skill(
+		join(home, ".agents", "skills"),
+		"diagram-drawing",
+		"---\nname: diagram-drawing\ndescription: Custom user diagram rules\n---\ncustom body",
+	);
+	const loaded = await createResourceLoader(home)(workspace);
+	const overridden = loaded.skills.find((entry) => entry.name === "diagram-drawing");
+	expect(overridden?.level).toBe("user");
+	expect(overridden?.description).toBe("Custom user diagram rules");
+	expect(overridden?.filePath).toBe(join(home, ".agents", "skills", "diagram-drawing", "SKILL.md"));
 });

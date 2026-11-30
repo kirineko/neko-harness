@@ -1,6 +1,8 @@
-import DOMPurify from "dompurify";
 import type { MermaidConfig } from "mermaid";
 import type { Theme } from "./appearance.ts";
+import { sanitizeMermaidSvg } from "./svg-sanitize.ts";
+
+export { sanitizeMermaidSvg };
 
 /** Source size guard to avoid blocking the main thread on huge generated blobs. */
 export const MERMAID_MAX_CHARS = 50_000;
@@ -166,84 +168,6 @@ export function mermaidThemeConfig(theme: Theme): MermaidConfig {
 /** 暴露主题变量供对比度单测直接校验。 */
 export function mermaidThemeVariables(theme: Theme): MermaidThemeVariables {
 	return THEME_VARIABLES[theme];
-}
-
-const FORBID_TAGS = [
-	"script",
-	"iframe",
-	"object",
-	"embed",
-	"form",
-	"input",
-	"textarea",
-	"audio",
-	"video",
-	"meta",
-	"link",
-	"base",
-];
-
-const CSS_IMPORT_RE = /@import\b[^;]*(?:;|$)/gi;
-const CSS_URL_RE = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
-
-function sanitizeCssText(css: string): string {
-	return css.replace(CSS_IMPORT_RE, "").replace(CSS_URL_RE, (whole, _quote: string, target: string) => {
-		const trimmed = target.trim();
-		// Only allow internal SVG fragment references such as url(#arrowhead).
-		return trimmed.startsWith("#") ? whole : "none";
-	});
-}
-
-function isSafeFragmentRef(value: string): boolean {
-	return /^#[A-Za-z0-9_.:-]+$/.test(value.trim());
-}
-
-/**
- * 双层消毒中的输出侧消毒：保留 Mermaid 的 SVG 结构、<foreignObject> 与作用域 <style>，
- * 同时彻底剔除脚本、事件属性、危险协议链接及样式中的外链资源引用。
- */
-export function sanitizeMermaidSvg(svg: string): string {
-	const cleaned = DOMPurify.sanitize(svg, {
-		USE_PROFILES: { svg: true, svgFilters: true, html: true },
-		ADD_TAGS: ["foreignObject", "style"],
-		FORBID_TAGS,
-		HTML_INTEGRATION_POINTS: { foreignobject: true },
-	});
-	if (cleaned.trim() === "") return "";
-	if (typeof document === "undefined") return cleaned;
-
-	const template = document.createElement("template");
-	template.innerHTML = cleaned;
-	const root = template.content;
-
-	for (const styleEl of root.querySelectorAll("style")) {
-		styleEl.textContent = sanitizeCssText(styleEl.textContent ?? "");
-	}
-
-	for (const el of root.querySelectorAll("*")) {
-		const tag = el.tagName.toLowerCase();
-		if (tag === "a") {
-			el.removeAttribute("href");
-			el.removeAttribute("xlink:href");
-			el.removeAttribute("target");
-		}
-		for (const attr of [...el.attributes]) {
-			const lower = attr.name.toLowerCase();
-			if (lower.startsWith("on")) {
-				el.removeAttribute(attr.name);
-				continue;
-			}
-			if (lower === "href" || lower === "xlink:href" || lower === "src") {
-				if (!isSafeFragmentRef(attr.value)) el.removeAttribute(attr.name);
-				continue;
-			}
-			if (lower === "style") {
-				el.setAttribute(attr.name, sanitizeCssText(attr.value));
-			}
-		}
-	}
-
-	return template.innerHTML;
 }
 
 const cache = new Map<string, string>();

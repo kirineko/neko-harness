@@ -1017,5 +1017,11 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"mermaid.zoomReset": "Reset view",
 	"mermaid.downloadSvg": "Download SVG",
 	"mermaid.canvasAria": "Mermaid diagram canvas, scroll to zoom, drag to pan, double-click to reset",
+	"svg.label": "SVG",
+	"svg.copySource": "Copy SVG source",
+	"svg.modalTitle": "SVG diagram preview",
+	"svg.invalidError": "Failed to render SVG diagram, showing source instead",
+	"svg.tooLarge": "SVG source exceeds the size limit ({limit} characters), showing source instead",
+	"svg.canvasAria": "SVG diagram canvas, scroll to zoom, drag to pan, double-click to reset",
 	// <end of dictionary>
 };

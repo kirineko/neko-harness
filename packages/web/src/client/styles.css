@@ -1017,6 +1017,17 @@ body.is-resizing-panel * {
 	height: auto;
 }
 
+/* 原始 SVG 浅白画纸底：模型默认按浅底深色绘制，夜墨主题下也能清晰可读；自带深色背景 <rect> 会自然覆盖。 */
+.diagram-stage-paper {
+	background-color: #ffffff;
+}
+
+.diagram-modal-canvas-paper svg {
+	background-color: #ffffff;
+	border-radius: 0.5rem;
+	box-shadow: var(--shadow-soft);
+}
+
 .mermaid-card pre.mermaid-source {
 	margin: 0;
 	border: 0;
