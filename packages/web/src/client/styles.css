@@ -854,11 +854,13 @@ body.is-resizing-panel * {
 	overflow-wrap: normal;
 }
 
-.md > :first-child {
+.md > :first-child,
+.md > .md-fragment:first-child > :first-child {
 	margin-top: 0;
 }
 
-.md > :last-child {
+.md > :last-child,
+.md > .md-fragment:last-child > :last-child {
 	margin-bottom: 0;
 }
 
@@ -965,6 +967,93 @@ body.is-resizing-panel * {
 	color: inherit;
 	padding: 0;
 	font-size: inherit;
+}
+
+/* ---- Mermaid 图表卡片与预览弹窗 ---- */
+
+.mermaid-card {
+	margin: 0.65rem 0;
+	border: 1px solid var(--color-tianyi-200);
+	border-radius: 0.75rem;
+	background-color: var(--color-surface);
+	max-width: 100%;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.mermaid-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	padding: 0.4rem 0.65rem;
+	background-color: var(--color-tianyi-50);
+	border-bottom: 1px solid var(--color-tianyi-200);
+	font-size: var(--text-xs);
+}
+
+.mermaid-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem;
+	min-width: 0;
+}
+
+.mermaid-stage {
+	padding: 0.85rem;
+	overflow-x: auto;
+	overflow-y: auto;
+	max-width: 100%;
+	max-height: 36rem;
+	background-color: var(--color-surface);
+}
+
+.mermaid-stage svg {
+	display: block;
+	margin: 0 auto;
+	max-width: 100%;
+	height: auto;
+}
+
+.mermaid-card pre.mermaid-source {
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+}
+
+.mermaid-modal-viewport {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+	background-color: var(--color-base);
+	touch-action: none;
+	user-select: none;
+	cursor: grab;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.mermaid-modal-viewport[data-dragging="true"] {
+	cursor: grabbing;
+}
+
+.mermaid-modal-canvas {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	transform-origin: center center;
+	padding: 1.5rem;
+}
+
+.mermaid-modal-canvas svg {
+	display: block;
+	max-width: 100%;
+	height: auto;
 }
 
 /* ---- 语法高亮（highlight.js，浅色 sakura/tianyi 配色，底色 base 白底） ----
@@ -1631,6 +1720,10 @@ body.is-resizing-panel * {
 		background: var(--color-surface);
 		box-shadow: var(--shadow-lift);
 	}
+	.dialog.dialog-wide {
+		width: min(1120px, calc(100vw - 32px));
+		height: min(84dvh, 860px);
+	}
 	.dialog[open] {
 		display: flex;
 		flex-direction: column;
@@ -1806,6 +1899,9 @@ body.is-resizing-panel * {
 		.dialog:not(.drawer) {
 			width: calc(100vw - 16px);
 			max-height: calc(100dvh - 16px);
+		}
+		.dialog.dialog-wide {
+			height: calc(100dvh - 16px);
 		}
 		.picker-controls,
 		.picker-footer {

@@ -38,7 +38,11 @@ export function Icon({
 		| "globe"
 		| "layers"
 		| "code"
-		| "plug";
+		| "plug"
+		| "expand"
+		| "minus"
+		| "reset"
+		| "alert";
 	size?: number;
 	className?: string;
 }) {
@@ -78,6 +82,10 @@ export function Icon({
 			"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z",
 		sparkles:
 			"M12 4l1.8 4.7L18.5 10.5l-4.7 1.8L12 17l-1.8-4.7L5.5 10.5l4.7-1.8zM18.5 3l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8zM5 16l.7 1.8 1.8.7-1.8.7L5 21l-.7-1.8-1.8-.7 1.8-.7z",
+		expand: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7",
+		minus: "M5 12h14",
+		reset: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
+		alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
 	};
 	return (
 		<svg
@@ -115,6 +123,7 @@ export function Modal(props: {
 	onClose: () => void;
 	locked?: boolean;
 	drawer?: boolean;
+	wide?: boolean;
 }) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const id = useId();
@@ -136,7 +145,7 @@ export function Modal(props: {
 	return createPortal(
 		<dialog
 			ref={ref}
-			className={`chrome dialog ${props.drawer ? "drawer" : ""}`}
+			className={`chrome dialog ${props.drawer ? "drawer" : ""}${props.wide ? " dialog-wide" : ""}`}
 			aria-labelledby={id}
 			onCancel={(e) => {
 				e.preventDefault();

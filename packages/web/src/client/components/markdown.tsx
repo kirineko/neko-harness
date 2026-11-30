@@ -1,9 +1,66 @@
-import { useMemo } from "react";
-import { renderMarkdownHtml } from "../lib/markdown-html";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { type MermaidSlot, parseMarkdownSegments } from "../lib/markdown-html";
+import { MermaidBlock } from "./mermaid-block";
 
-/** Markdown 渲染：marked 解析（含代码块语法高亮与公式）+ DOMPurify 消毒（spec：模型输出必须消毒）。 */
-export function Markdown({ text }: { text: string }) {
-	const html = useMemo(() => renderMarkdownHtml(text), [text]);
-	// biome-ignore lint/security/noDangerouslySetInnerHtml: Markdown 已经过 DOMPurify.sanitize 消毒（无脚本/事件属性），公式经 KaTeX（trust:false）渲染并单独消毒。
-	return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+interface MountedSlot {
+	readonly slot: MermaidSlot;
+	readonly container: HTMLElement;
+}
+
+function HtmlSegment({ html, slots, streaming }: { html: string; slots: readonly MermaidSlot[]; streaming: boolean }) {
+	const hostRef = useRef<HTMLDivElement>(null);
+	const [mounted, setMounted] = useState<MountedSlot[]>([]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: html triggers fresh DOM nodes that require re-resolving slot elements.
+	useLayoutEffect(() => {
+		if (slots.length === 0 || !hostRef.current) {
+			setMounted((prev) => (prev.length === 0 ? prev : []));
+			return;
+		}
+		const found: MountedSlot[] = [];
+		for (const slot of slots) {
+			const el = hostRef.current.querySelector<HTMLElement>(`[data-mermaid-slot="${slot.id}"]`);
+			if (el) found.push({ slot, container: el });
+		}
+		setMounted(found);
+	}, [html, slots]);
+
+	return (
+		<>
+			<div
+				ref={hostRef}
+				className="md-fragment"
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: Markdown 已经过 DOMPurify.sanitize 消毒（无脚本/事件属性），公式经 KaTeX（trust:false）渲染并单独消毒。
+				dangerouslySetInnerHTML={{ __html: html }}
+			/>
+			{mounted.map(({ slot, container }) =>
+				createPortal(<MermaidBlock code={slot.code} streaming={streaming} closed={slot.closed} />, container, slot.id),
+			)}
+		</>
+	);
+}
+
+/** Markdown 渲染：marked 解析（含代码块语法高亮、公式与 Mermaid 图表）+ DOMPurify 消毒（spec：模型输出必须消毒）。 */
+export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+	const segments = useMemo(() => parseMarkdownSegments(text), [text]);
+	const single = segments.length === 1 ? segments[0] : undefined;
+	if (single?.type === "html" && single.slots.length === 0) {
+		// biome-ignore lint/security/noDangerouslySetInnerHtml: Markdown 已经过 DOMPurify.sanitize 消毒（无脚本/事件属性），公式经 KaTeX（trust:false）渲染并单独消毒。
+		return <div className="md" dangerouslySetInnerHTML={{ __html: single.html }} />;
+	}
+	let htmlIndex = 0;
+	let mermaidIndex = 0;
+	return (
+		<div className="md">
+			{segments.map((segment) => {
+				if (segment.type === "mermaid") {
+					const key = `m-${mermaidIndex++}`;
+					return <MermaidBlock key={key} code={segment.code} streaming={streaming} closed={segment.closed} />;
+				}
+				const key = `h-${htmlIndex++}`;
+				return <HtmlSegment key={key} html={segment.html} slots={segment.slots} streaming={streaming} />;
+			})}
+		</div>
+	);
 }

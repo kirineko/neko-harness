@@ -233,11 +233,11 @@ function UserRow({
 	);
 }
 
-function AssistantBody({ thinking, text }: { thinking: string; text: string }) {
+function AssistantBody({ thinking, text, streaming }: { thinking: string; text: string; streaming?: boolean }) {
 	return (
 		<>
 			<ThinkingBlock text={thinking} />
-			{text.trim() !== "" && <Markdown text={text} />}
+			{text.trim() !== "" && <Markdown text={text} streaming={streaming} />}
 		</>
 	);
 }
@@ -334,7 +334,7 @@ function StreamingRow({ streaming, busy }: { streaming: StreamingView; busy: boo
 			{hasContent && (
 				<div className="chat-row stream-block flex justify-start">
 					<div className="bubble-assistant min-w-0 max-w-full space-y-1.5 px-4 py-2.5">
-						<AssistantBody thinking={streaming.thinking} text={streaming.text} />
+						<AssistantBody thinking={streaming.thinking} text={streaming.text} streaming />
 						{busy && <span className="stream-caret" aria-hidden />}
 					</div>
 				</div>
