@@ -59,12 +59,12 @@ export function detectWsl(
 	}
 }
 
-export function systemOpenHost(): OpenHost {
+export function systemOpenHost(env: Readonly<Record<string, string | undefined>> = process.env): OpenHost {
 	const platform = process.platform;
 	return {
 		platform,
-		wsl: detectWsl(platform, process.env, () => readFileSync("/proc/version", "utf8")),
-		env: process.env,
+		wsl: detectWsl(platform, env, () => readFileSync("/proc/version", "utf8")),
+		env,
 		home: homedir(),
 		exists: existsSync,
 	};
@@ -154,10 +154,11 @@ export function describeTargets(host: OpenHost): OpenTargetInfo[] {
 }
 
 /** 启动成功即返回（不等待进程退出，explorer.exe 成功时也可能返回非 0）；启动失败或超时拒绝。 */
-export function spawnDetached(spec: LaunchSpec): Promise<void> {
+export function spawnDetached(spec: LaunchSpec, env?: NodeJS.ProcessEnv): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(spec.command, [...spec.args], {
 			cwd: spec.cwd,
+			...(env !== undefined ? { env } : {}),
 			detached: true,
 			stdio: "ignore",
 			// 不能设 windowsHide：它让子进程以 SW_HIDE 启动，explorer.exe 的窗口会被创建但不可见（Code.exe 不受影响）。
@@ -181,10 +182,14 @@ export type OpenService = {
 };
 
 export function createOpenService(
-	options: { readonly host?: OpenHost; readonly launch?: (spec: LaunchSpec) => Promise<void> } = {},
+	options: {
+		readonly host?: OpenHost;
+		readonly env?: NodeJS.ProcessEnv;
+		readonly launch?: (spec: LaunchSpec) => Promise<void>;
+	} = {},
 ): OpenService {
-	const launch = options.launch ?? spawnDetached;
-	const host = (): OpenHost => options.host ?? systemOpenHost();
+	const launch = options.launch ?? ((spec: LaunchSpec) => spawnDetached(spec, options.env));
+	const host = (): OpenHost => options.host ?? systemOpenHost(options.env);
 	return {
 		targets: () => describeTargets(host()),
 		async open(target, dir) {

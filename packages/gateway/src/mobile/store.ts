@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { renameWithRetry } from "@neko-harness/core";
+import { renameWithRetry } from "@neko-harness/core/rename-with-retry";
 
 export const MOBILE_STATE_FORMAT_VERSION = 1;
 export const MOBILE_DEFAULT_PORT = 8323;

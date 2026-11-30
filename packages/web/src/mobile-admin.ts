@@ -9,7 +9,7 @@ import {
 	createWsLink,
 	NekoMobileAdmin,
 	readOrCreateMobileAdminToken,
-} from "@neko-harness/gateway";
+} from "@neko-harness/gateway/host-client";
 import type { GatewayHandle } from "./gateway-spawn.ts";
 import { checkLocalOrigin, readGuardedJson, writeJson } from "./local-guard.ts";
 

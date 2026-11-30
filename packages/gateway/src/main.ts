@@ -5,6 +5,9 @@ import { GATEWAY_USAGE, parseGatewayArgs } from "./cli-args.ts";
 import { startGateway } from "./gateway.ts";
 import { installShutdown } from "./shutdown.ts";
 
+// 桌面端经 ELECTRON_RUN_AS_NODE=1 拉起网关；无论从 bin.ts 还是 main.ts 进入均立即移除，避免泄漏至子进程。
+delete process.env.ELECTRON_RUN_AS_NODE;
+
 const argv = process.argv.slice(2);
 if (argv.includes("-h") || argv.includes("--help")) {
 	console.log(GATEWAY_USAGE);

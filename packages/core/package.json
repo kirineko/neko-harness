@@ -98,6 +98,21 @@
 			"neko-source": "./src/conversation-export.ts",
 			"types": "./dist/conversation-export.d.ts",
 			"import": "./dist/conversation-export.js"
+		},
+		"./whale-art": {
+			"neko-source": "./src/whale-art.ts",
+			"types": "./dist/whale-art.d.ts",
+			"import": "./dist/whale-art.js"
+		},
+		"./workspace": {
+			"neko-source": "./src/workspace.ts",
+			"types": "./dist/workspace.d.ts",
+			"import": "./dist/workspace.js"
+		},
+		"./rename-with-retry": {
+			"neko-source": "./src/rename-with-retry.ts",
+			"types": "./dist/rename-with-retry.d.ts",
+			"import": "./dist/rename-with-retry.js"
 		}
 	},
 	"scripts": {

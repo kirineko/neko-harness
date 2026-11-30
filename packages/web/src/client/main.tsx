@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { UpdateProgressOverlay } from "./components/update-progress-overlay";
 import { appearanceStore } from "./lib/appearance";
 import { startNekoApp } from "./lib/bootstrap";
 import { languageStore } from "./lib/language.ts";
@@ -17,7 +18,14 @@ import { SettingsSearchPage } from "./pages/settings-search-page";
 import { SkillsPage } from "./pages/skills-page";
 import "./styles.css";
 
-const rootRoute = createRootRoute({ component: () => <Outlet /> });
+const rootRoute = createRootRoute({
+	component: () => (
+		<>
+			<Outlet />
+			<UpdateProgressOverlay />
+		</>
+	),
+});
 const chatRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: ChatPage });
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
 const settingsSearchRoute = createRoute({

@@ -10,7 +10,7 @@ import {
 	readGatewayPortFile,
 	removeGatewayPortFile,
 	stopGatewayProcess,
-} from "@neko-harness/gateway";
+} from "@neko-harness/gateway/host-client";
 
 /**
  * 确保一个 neko gateway 在运行：POSIX 先探活 Unix socket，再验证浏览器所需的 WS 地址与身份，
@@ -39,6 +39,10 @@ export type GatewayEnsureOptions = {
 	readonly onLog?: (line: string) => void;
 	/** 中断启动等待；已拉起的子进程会被终止。 */
 	readonly signal?: AbortSignal;
+	/** 自定义网关启动命令工厂（桌面端用于以 Electron 内置 Node 启动 extraResources/runtime/gateway.js）。 */
+	readonly command?: (args: readonly string[]) => { readonly binary: string; readonly args: readonly string[] };
+	/** 网关子进程环境变量（缺省沿用 process.env；不修改调用方自身的 process.env）。 */
+	readonly env?: NodeJS.ProcessEnv;
 };
 
 export type GatewayHandle = {
@@ -177,9 +181,9 @@ function spawnGatewayProcess(options: GatewayEnsureOptions, socketPath: string |
 		...(options.cwd !== undefined ? ["--cwd", options.cwd] : []),
 		...(options.model !== undefined ? ["--model", `${options.model.provider}/${options.model.modelId}`] : []),
 	];
-	const command = gatewayCommand(args);
+	const command = (options.command ?? gatewayCommand)(args);
 	return spawn(command.binary, command.args, {
-		env: process.env,
+		env: options.env ?? process.env,
 		stdio: [process.platform === "win32" ? "pipe" : "ignore", "pipe", "pipe"],
 	});
 }

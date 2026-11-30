@@ -2,6 +2,7 @@ import type { ChatItem, ChatView, DefaultImagePrompt, StreamingView } from "@nek
 import { copyText } from "@neko-harness/core/conversation-export";
 import type { PlanRecord, QuestionSummary } from "@neko-harness/core/interactions";
 import type { SkillInvocation } from "@neko-harness/core/skill-invocation";
+import { WHALE_GRID } from "@neko-harness/core/whale-art";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { localizeCoreText } from "../lib/i18n/core-text.ts";
 import { type Translate, useT } from "../lib/i18n/index.ts";
@@ -21,30 +22,6 @@ const BOTTOM_THRESHOLD = 48;
 
 type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 const taskStatus = (t: Translate, status: TaskStatus): string => t(`task.status.${status}`);
-
-const WHALE_GRID = [
-	".......MM...MM..............",
-	"........M...M.....KK........",
-	"..........M.......KBK....KK.",
-	"..................KBBK..KBBK",
-	".....KKKKKKKK.....KBBBK.KBBK",
-	"...KKBBBBBBBBKK....KBBBKBBK.",
-	"..KBBHHHBBBBBBBK....KBBBBK..",
-	".KBBHHBBBBBBBBBBK...KBBBK...",
-	".KBBHBBBBBBBBBBBBK.KBBBBK...",
-	"KBBBBBBBBBBBBBBBBBKBBBBK....",
-	"KBBBBBBBBBBBBBBBBBBBBBBK....",
-	"KBBBBBEBBBBBEBBBBBBBBBK.....",
-	"KBBBBBEBBBBBEBBBBBBBBBK.....",
-	"KBBPPBBBBBBBBBPPBBBBBBK.....",
-	"KBBBBWWWWWWWWWBBBBKBBBK.....",
-	"KBBBWWWWWWWWWWWBBBBKBBBK....",
-	".KBWWWWWWWWWWWWWBBBBKBBBK...",
-	".KBWWWWWWWWWWWWWBBBBBKBBBK..",
-	"..KSSSSSSSSSSSSSBBBBBBBBBK..",
-	"...KSSSSSSSSSSSSKBBBBBBBBK..",
-	"....KKKKKKKKKKKK.KKKKKKKK...",
-] as const;
 
 const WHALE_FILLS: Readonly<Record<string, string>> = {
 	K: "var(--whale-outline)",

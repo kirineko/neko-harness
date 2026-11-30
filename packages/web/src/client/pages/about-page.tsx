@@ -1,28 +1,48 @@
 import { RUNNING_VERSION } from "@neko-harness/core/application-version";
 import { useState } from "react";
-import { reloadForUpgrade } from "../components/composer";
+import { reloadForUpgrade, triggerDesktopUpdate } from "../components/composer";
 import { SettingsShell } from "../components/settings-shell";
 import { copyUpdateCommand, useUpdateAction } from "../components/update-notice";
 import { appActions } from "../lib/bootstrap";
+import { getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
 import { useT } from "../lib/i18n/index.ts";
 import { shellRow } from "../lib/shell-status";
 import { useNekoState } from "../lib/store";
-import { readUpgradeDraft } from "../lib/upgrade-draft";
+import { DEFAULT_UPGRADE_DRAFT_TTL_MS, readUpgradeDraft } from "../lib/upgrade-draft";
 
 export function AboutPage() {
-	const { updates, webInfo, phase, shell } = useNekoState();
+	const { updates, webInfo, phase, shell, desktopUpdate } = useNekoState();
 	const t = useT();
+	const desktop = isDesktopHost();
 	const shellInfo = shellRow(shell);
 	const action = useUpdateAction();
 	const [checking, setChecking] = useState(false);
 	const [message, setMessage] = useState("");
-	const recovery = readUpgradeDraft();
+	const recovery = readUpgradeDraft(
+		desktop ? localStorage : sessionStorage,
+		desktop ? { ttlMs: DEFAULT_UPGRADE_DRAFT_TTL_MS } : undefined,
+	);
+	const displayVersion = desktop
+		? (desktopUpdate?.currentVersion ?? webInfo?.webVersion ?? RUNNING_VERSION)
+		: RUNNING_VERSION;
 
 	async function check() {
 		if (checking) return;
 		setChecking(true);
 		setMessage("");
 		try {
+			const bridge = getDesktopBridge();
+			if (bridge !== null) {
+				const value = await bridge.checkForUpdates();
+				setMessage(
+					value.checkState === "error"
+						? t("about.checkFailedRetry")
+						: value.currentVersion === "development"
+							? t("about.checkDevelopment")
+							: t("about.checkDone"),
+				);
+				return;
+			}
 			const value = await appActions.checkUpdates();
 			setMessage(
 				value.checkState === "ok"
@@ -39,7 +59,7 @@ export function AboutPage() {
 	}
 
 	const statusBadge = () => {
-		if (checking)
+		if (checking || (desktop && desktopUpdate?.checkState === "checking"))
 			return <span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs text-ink-600">{t("about.checking")}</span>;
 		if (action === "incompatible")
 			return (
@@ -47,7 +67,7 @@ export function AboutPage() {
 					{t("about.badge.incompatible")}
 				</span>
 			);
-		if (action === "install")
+		if (action === "install" || action === "desktop-install")
 			return (
 				<span className="rounded-full bg-sakura-100 px-2.5 py-0.5 text-xs font-semibold text-sakura-800">
 					{t("about.badge.install")}
@@ -65,13 +85,13 @@ export function AboutPage() {
 					{t("about.badge.refresh")}
 				</span>
 			);
-		if (updates?.checkState === "development")
+		if ((desktop && displayVersion === "development") || (!desktop && updates?.checkState === "development"))
 			return (
 				<span className="rounded-full bg-ink-100 px-2.5 py-0.5 text-xs text-ink-600">
 					{t("about.badge.development")}
 				</span>
 			);
-		if (updates?.checkState === "failed")
+		if ((desktop && desktopUpdate?.checkState === "error") || (!desktop && updates?.checkState === "failed"))
 			return (
 				<span className="rounded-full bg-sakura-100 px-2.5 py-0.5 text-xs text-sakura-800">
 					{t("about.badge.failed")}
@@ -103,12 +123,22 @@ export function AboutPage() {
 						<div className="flex items-center justify-between py-3">
 							<div>
 								<span className="text-sm font-medium text-ink-800">{t("about.currentVersion")}</span>
-								<span className="ml-3 font-mono text-sm text-ink-600">{RUNNING_VERSION}</span>
+								<span className="ml-3 font-mono text-sm text-ink-600">{displayVersion}</span>
 							</div>
 							<div>{statusBadge()}</div>
 						</div>
 
 						{/* 条件目标版本：仅在存在更新或待重启差异时显式插入 */}
+						{action === "desktop-install" && desktopUpdate?.latestVersion && (
+							<div className="mt-1 flex items-center justify-between rounded-xl bg-sakura-50/60 px-3 py-3">
+								<div>
+									<span className="text-sm font-semibold text-sakura-800">{t("about.latestStable")}</span>
+									<span className="ml-3 font-mono text-sm text-sakura-900">{desktopUpdate.latestVersion}</span>
+								</div>
+								<span className="text-xs text-sakura-700">{t("about.desktopReady")}</span>
+							</div>
+						)}
+
 						{action === "install" && updates?.latestVersion && (
 							<div className="mt-1 flex items-center justify-between rounded-xl bg-sakura-50/60 px-3 py-3">
 								<div>
@@ -124,7 +154,9 @@ export function AboutPage() {
 								<div>
 									<span className="text-sm font-semibold text-tianyi-800">{t("about.installedNew")}</span>
 									<span className="ml-3 font-mono text-sm text-tianyi-900">
-										{updates?.installedVersion ?? webInfo?.installedVersion ?? t("about.newVersion")}
+										{desktop
+											? displayVersion
+											: (updates?.installedVersion ?? webInfo?.installedVersion ?? t("about.newVersion"))}
 									</span>
 								</div>
 								<span className="text-xs text-tianyi-700">{t("about.afterRestart")}</span>
@@ -153,7 +185,17 @@ export function AboutPage() {
 						>
 							{checking ? t("about.checking") : t("about.checkUpdates")}
 						</button>
-						{action === "install" ? (
+						{desktop ? (
+							action === "desktop-install" && (
+								<button
+									type="button"
+									className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800"
+									onClick={() => void triggerDesktopUpdate()}
+								>
+									{t("update.desktopNow")}
+								</button>
+							)
+						) : action === "install" ? (
 							<button
 								type="button"
 								className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800"
@@ -201,13 +243,17 @@ export function AboutPage() {
 
 				<section className="rounded-2xl border border-sakura-200 bg-surface p-5 shadow-soft">
 					<h2 className="mb-2 text-base font-bold text-ink-900">{t("about.upgradeTitle")}</h2>
-					<p className="text-sm text-ink-600">
-						{t("about.upgradeBefore")}{" "}
-						<code className="select-all rounded bg-ink-100 px-1.5 py-0.5 font-mono text-xs text-ink-800">
-							neko update
-						</code>
-						{t("about.upgradeAfter")}
-					</p>
+					{desktop ? (
+						<p className="text-sm text-ink-600">{t("about.desktopUpgradeDesc")}</p>
+					) : (
+						<p className="text-sm text-ink-600">
+							{t("about.upgradeBefore")}{" "}
+							<code className="select-all rounded bg-ink-100 px-1.5 py-0.5 font-mono text-xs text-ink-800">
+								neko update
+							</code>
+							{t("about.upgradeAfter")}
+						</p>
+					)}
 					{recovery?.text && (
 						<details className="mt-4 border-t border-sakura-100 pt-3 text-sm">
 							<summary className="focus-neko cursor-pointer font-medium text-ink-700">{t("about.draftKept")}</summary>

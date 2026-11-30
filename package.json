@@ -6,8 +6,8 @@
 	},
 	"scripts": {
 		"build": "pnpm -r run build",
-		"check": "biome check . && tsc --noEmit && pnpm --filter @neko-harness/web run check:client",
-		"check:write": "biome check --write . && tsc --noEmit && pnpm --filter @neko-harness/web run check:client",
+		"check": "biome check . && tsc --noEmit && pnpm --filter @neko-harness/web run check:client && pnpm --filter @neko-harness/desktop run check",
+		"check:write": "biome check --write . && tsc --noEmit && pnpm --filter @neko-harness/web run check:client && pnpm --filter @neko-harness/desktop run check",
 		"test": "vitest run",
 		"test:serial": "vitest run --no-file-parallelism",
 		"neko": "node --conditions=neko-source packages/cli/src/bin.ts",

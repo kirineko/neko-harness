@@ -27,6 +27,11 @@
 			"neko-source": "./src/link.ts",
 			"types": "./dist/link.d.ts",
 			"import": "./dist/link.js"
+		},
+		"./host-client": {
+			"neko-source": "./src/host-client.ts",
+			"types": "./dist/host-client.d.ts",
+			"import": "./dist/host-client.js"
 		}
 	},
 	"scripts": {

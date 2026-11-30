@@ -30,6 +30,50 @@ export function newer(left: string | null | undefined, right: string | null | un
 	return false;
 }
 export type UpdateAction = "none" | "install" | "restart-service" | "restart-tui" | "refresh-page" | "incompatible";
+
+export type DesktopUpdateCheckState = "idle" | "checking" | "available" | "up-to-date" | "error";
+export type DesktopUpdatePhase = "idle" | "downloading" | "installing" | "error";
+
+export type DesktopUpdateState = {
+	readonly checkState: DesktopUpdateCheckState;
+	readonly currentVersion: string;
+	readonly latestVersion: string | null;
+	readonly notes: string | null;
+	readonly phase: DesktopUpdatePhase;
+	readonly downloadedBytes: number;
+	readonly totalBytes: number | null;
+	readonly error: string | null;
+};
+
+export type DesktopHostUpdateAction = "none" | "desktop-install" | "restart-service" | "incompatible";
+
+/**
+ * 桌面宿主环境下的下一步更新动作判定：
+ * 1. 协议不兼容优先报 "incompatible"
+ * 2. 连接外部旧版 CLI 网关（gatewaySpawned === false 且网关运行版本低于桌面前端）优先报 "restart-service"
+ * 3. 其余情况屏蔽 CLI 的 install / refresh-page / restart-tui，仅在桌面更新器发现更高版本时返回 "desktop-install"
+ */
+export function desktopUpdateAction(input: {
+	readonly gateway: UpdateState | null;
+	readonly gatewayIncompatible?: boolean;
+	readonly gatewaySpawned?: boolean;
+	readonly frontend: string;
+	readonly desktop: DesktopUpdateState | null;
+}): DesktopHostUpdateAction {
+	if (input.gatewayIncompatible === true) return "incompatible";
+	if (input.gateway && input.gateway.protocolVersion !== APPLICATION_PROTOCOL) return "incompatible";
+	if (input.gateway && input.gatewaySpawned === false && newer(input.frontend, input.gateway.runningVersion)) {
+		return "restart-service";
+	}
+	if (
+		input.desktop &&
+		input.desktop.checkState === "available" &&
+		newer(input.desktop.latestVersion, input.desktop.currentVersion || input.frontend)
+	) {
+		return "desktop-install";
+	}
+	return "none";
+}
 export function updateAction(input: {
 	gateway: UpdateState | null;
 	frontend: string;

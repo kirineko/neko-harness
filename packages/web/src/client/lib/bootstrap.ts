@@ -10,10 +10,11 @@ import type {
 	WirePlanDecision,
 	WireQuestionResponse,
 } from "./contract.ts";
+import { getDesktopBridge, isDesktopHost } from "./desktop-bridge.ts";
 import { GatewayConnection } from "./gateway.ts";
 import { getT } from "./i18n/index.ts";
 import { storeActions } from "./store.ts";
-import { readUpgradeDraft } from "./upgrade-draft";
+import { DEFAULT_UPGRADE_DRAFT_TTL_MS, readUpgradeDraft } from "./upgrade-draft";
 
 /**
  * 应用启动接线：从 /api/info 拿 gateway WebSocket 地址 + serverId，
@@ -23,6 +24,8 @@ import { readUpgradeDraft } from "./upgrade-draft";
 export type GatewayInfo = {
 	gatewayWs: string;
 	protocolCompatible?: boolean;
+	gatewayIncompatible?: boolean;
+	gatewayError?: string;
 	webVersion: string;
 	installedVersion: string | null;
 	workspaceRoot: string;
@@ -39,7 +42,32 @@ export async function fetchGatewayInfo(): Promise<GatewayInfo> {
 	const response = await fetch("/api/info", { cache: "no-store", signal: AbortSignal.timeout(5000) });
 	if (!response.ok) throw new Error(getT()("gw.infoFailed", { status: response.status }));
 	const info = (await response.json()) as GatewayInfo;
-	if (info.protocolCompatible === false) throw new ApplicationProtocolError();
+	const incompatible = info.protocolCompatible === false || info.gatewayIncompatible === true;
+	if (incompatible) {
+		if (generation === infoGeneration && typeof info.webVersion === "string") {
+			storeActions.setWebInfo({
+				serverId: typeof info.serverId === "string" ? info.serverId : "",
+				webVersion: info.webVersion,
+				installedVersion: typeof info.installedVersion === "string" ? info.installedVersion : null,
+				gatewaySpawned: info.gatewaySpawned === true,
+				launchRoot: typeof info.workspaceRoot === "string" ? info.workspaceRoot : "",
+				gatewayIncompatible: true,
+			});
+		}
+		throw new ApplicationProtocolError();
+	}
+	if (typeof info.gatewayError === "string" && info.gatewayError !== "") {
+		if (generation === infoGeneration && typeof info.webVersion === "string") {
+			storeActions.setWebInfo({
+				serverId: typeof info.serverId === "string" ? info.serverId : "",
+				webVersion: info.webVersion,
+				installedVersion: typeof info.installedVersion === "string" ? info.installedVersion : null,
+				gatewaySpawned: false,
+				launchRoot: typeof info.workspaceRoot === "string" ? info.workspaceRoot : "",
+			});
+		}
+		throw new Error(info.gatewayError);
+	}
 	if (
 		typeof info.gatewayWs !== "string" ||
 		typeof info.serverId !== "string" ||
@@ -63,6 +91,17 @@ let connection: GatewayConnection | undefined;
 
 /** 启动连接；供 main.tsx 模块级调用一次。 */
 export function startNekoApp(): void {
+	const desktop = getDesktopBridge();
+	if (desktop !== null) {
+		const unsubscribe = desktop.subscribeUpdateState((snapshot) => {
+			storeActions.setDesktopUpdate(snapshot);
+		});
+		void desktop
+			.getUpdateState()
+			.then((snapshot) => storeActions.setDesktopUpdate(snapshot))
+			.catch(() => {});
+		window.addEventListener("pagehide", () => unsubscribe(), { once: true });
+	}
 	void (async () => {
 		let info: GatewayInfo;
 		try {
@@ -78,7 +117,11 @@ export function startNekoApp(): void {
 			});
 			return;
 		}
-		const recovery = readUpgradeDraft();
+		const desktopHost = isDesktopHost();
+		const recovery = readUpgradeDraft(
+			desktopHost ? localStorage : sessionStorage,
+			desktopHost ? { ttlMs: DEFAULT_UPGRADE_DRAFT_TTL_MS } : undefined,
+		);
 		const restored = recovery?.serverId === info.serverId ? recovery : null;
 		connection = new GatewayConnection({
 			url: info.gatewayWs,

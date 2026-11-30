@@ -1,0 +1,57 @@
+{
+	"appId": "com.kirineko.neko-harness",
+	"productName": "neko harness",
+	"asar": true,
+	"npmRebuild": false,
+	"directories": {
+		"output": "release",
+		"buildResources": "build/icons"
+	},
+	"files": ["dist/**/*", "package.json", "!node_modules/**/*"],
+	"extraResources": [
+		{
+			"from": "build/runtime",
+			"to": "runtime"
+		},
+		{
+			"from": "build/icons/icon.png",
+			"to": "icons/icon.png"
+		}
+	],
+	"mac": {
+		"icon": "build/icons/icon.icns",
+		"category": "public.app-category.developer-tools",
+		"identity": "-",
+		"hardenedRuntime": false,
+		"gatekeeperAssess": false,
+		"target": [
+			{
+				"target": "dmg",
+				"arch": ["arm64"]
+			}
+		],
+		"artifactName": "neko-harness_${version}_${arch}.${ext}"
+	},
+	"dmg": {
+		"artifactName": "neko-harness_${version}_${arch}.dmg"
+	},
+	"win": {
+		"icon": "build/icons/icon.ico",
+		"signAndEditExecutable": false,
+		"target": [
+			{
+				"target": "nsis",
+				"arch": ["x64"]
+			}
+		],
+		"artifactName": "neko-harness_${version}_${arch}-setup.${ext}"
+	},
+	"nsis": {
+		"oneClick": false,
+		"perMachine": false,
+		"allowToChangeInstallationDirectory": true,
+		"createDesktopShortcut": true,
+		"createStartMenuShortcut": true,
+		"artifactName": "neko-harness_${version}_${arch}-setup.${ext}"
+	}
+}

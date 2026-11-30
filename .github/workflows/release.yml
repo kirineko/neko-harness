@@ -1,5 +1,5 @@
 name: Release
-# 推送 vX.Y.Z tag 即发版：验证（Linux/macOS/Windows + Android）全部通过后才发布 npm 并创建 GitHub Release。
+# 推送 vX.Y.Z tag 即发版：验证（Linux/macOS/Windows + Android + Desktop）全部通过后才发布 npm 并创建 GitHub Release。
 # 手动运行（workflow_dispatch）是演练：只验证和构建，不发布任何东西。
 # npm Trusted Publisher 绑定本文件名与 `npm` environment，二者不要改名。
 on:
@@ -47,6 +47,7 @@ jobs:
           node-version: '24.x'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @neko-harness/desktop exec install-electron
       - run: pnpm build:release
       # 格式与类型检查不随平台变化，只在 Linux 上跑一次。
       - if: matrix.os == 'ubuntu-26.04'
@@ -141,10 +142,114 @@ jobs:
           path: apk/*.apk
           if-no-files-found: error
 
+  desktop-check:
+    needs: preflight
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @neko-harness/desktop exec install-electron
+      - run: pnpm build
+      - run: pnpm --filter @neko-harness/desktop run check
+      - run: pnpm test apps/desktop
+
+  desktop-build:
+    needs: [preflight, desktop-check]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin-arm64
+          - os: windows-latest
+            platform: win32-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      PLATFORM_KEY: ${{ matrix.platform }}
+      OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+      OSS_REGION: ${{ secrets.OSS_REGION }}
+      NEKO_OSS_BASE_URL: ${{ secrets.NEKO_OSS_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @neko-harness/desktop exec install-electron
+      - run: pnpm build:release
+      - name: Prepare updater signing key
+        env:
+          SECRET_PRIVATE_KEY: ${{ secrets.NEKO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            if [ -z "$SECRET_PRIVATE_KEY" ]; then
+              echo "::error::NEKO_UPDATER_PRIVATE_KEY secret is required for tag releases"
+              exit 1
+            fi
+            echo "NEKO_DESKTOP_RELEASE=1" >> "$GITHUB_ENV"
+            echo "NEKO_UPDATER_PRIVATE_KEY=$SECRET_PRIVATE_KEY" >> "$GITHUB_ENV"
+            PUB=$(node -e 'import("./apps/desktop/src/updater-key.ts").then((m) => process.stdout.write(m.DEFAULT_UPDATER_PUBLIC_KEY))')
+            echo "VERIFY_PUBLIC_KEY=$PUB" >> "$GITHUB_ENV"
+          else
+            echo "NEKO_DESKTOP_RELEASE=0" >> "$GITHUB_ENV"
+            if [ -n "$SECRET_PRIVATE_KEY" ]; then
+              echo "NEKO_UPDATER_PRIVATE_KEY=$SECRET_PRIVATE_KEY" >> "$GITHUB_ENV"
+              PUB=$(node -e 'import("./apps/desktop/src/updater-key.ts").then((m) => process.stdout.write(m.DEFAULT_UPDATER_PUBLIC_KEY))')
+              echo "VERIFY_PUBLIC_KEY=$PUB" >> "$GITHUB_ENV"
+            else
+              echo "Rehearsal without NEKO_UPDATER_PRIVATE_KEY: generating ephemeral Ed25519 keypair"
+              node -e '
+                import { appendFileSync } from "node:fs";
+                import { generateEd25519KeyPair } from "./apps/desktop/src/updater-crypto.ts";
+                const kp = generateEd25519KeyPair();
+                console.log("::add-mask::" + kp.privateKeyBase64);
+                appendFileSync(process.env.GITHUB_ENV, "NEKO_UPDATER_PRIVATE_KEY=" + kp.privateKeyBase64 + "\n");
+                appendFileSync(process.env.GITHUB_ENV, "NEKO_UPDATER_PUBLIC_KEY=" + kp.publicKeyBase64 + "\n");
+                appendFileSync(process.env.GITHUB_ENV, "VERIFY_PUBLIC_KEY=" + kp.publicKeyBase64 + "\n");
+              '
+            fi
+          fi
+      - name: Package desktop application
+        run: node scripts/package-desktop.ts
+      - name: Sign desktop update bundle
+        run: |
+          if [ "$PLATFORM_KEY" = "darwin-arm64" ]; then
+            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64.app.tar.gz"
+          else
+            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_x64-setup.exe"
+          fi
+          node scripts/sign-desktop-artifact.ts \
+            --file "$BUNDLE" \
+            --version "$VERSION" \
+            --platform "$PLATFORM_KEY" \
+            --verify-public-key "$VERIFY_PUBLIC_KEY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            apps/desktop/release/neko-harness_*.dmg
+            apps/desktop/release/neko-harness_*.app.tar.gz
+            apps/desktop/release/neko-harness_*-setup.exe
+            apps/desktop/release/neko-harness_*.sig
+          if-no-files-found: error
+
   # 不可逆步骤：只在所有验证都通过后才执行。
   publish:
     if: github.event_name == 'push'
-    needs: [preflight, verify, android-check, android-build]
+    needs: [preflight, verify, android-check, android-build, desktop-check, desktop-build]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: npm
@@ -180,21 +285,71 @@ jobs:
     if: github.event_name == 'push'
     needs: [preflight, publish]
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      ALIYUN_ACCESS_KEY_ID: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
+      ALIYUN_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
+      OSS_BUCKET: ${{ secrets.OSS_BUCKET }}
+      OSS_REGION: ${{ secrets.OSS_REGION }}
+      NEKO_OSS_BASE_URL: ${{ secrets.NEKO_OSS_BASE_URL }}
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            scripts
+            apps/desktop/src/updater-crypto.ts
+            apps/desktop/src/updater-key.ts
+            package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
       - uses: actions/download-artifact@v8
         with:
           name: apk
           path: apk
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-darwin-arm64
+          path: desktop-release
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-win32-x64
+          path: desktop-release
+      - name: Generate desktop latest.json
+        run: |
+          TAG="v$VERSION"
+          node scripts/generate-desktop-latest.ts \
+            --version "$VERSION" \
+            --notes-file "docs/releases/$TAG.md" \
+            --github-repo "$GH_REPO" \
+            --out "desktop-release/latest.json" \
+            --artifact "darwin-arm64=desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz:desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz.sig" \
+            --artifact "win32-x64=desktop-release/neko-harness_${VERSION}_x64-setup.exe:desktop-release/neko-harness_${VERSION}_x64-setup.exe.sig"
+      - name: Upload desktop assets to Aliyun OSS (if configured)
+        if: env.ALIYUN_ACCESS_KEY_ID != '' && env.ALIYUN_ACCESS_KEY_SECRET != '' && env.OSS_BUCKET != '' && env.OSS_REGION != ''
+        run: |
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/v2/2.1.2/ossutil-2.1.2-linux-amd64.zip -o /tmp/ossutil.zip
+          unzip -q -o /tmp/ossutil.zip -d /tmp/ossutil
+          OSSUTIL=$(find /tmp/ossutil -type f -name ossutil | head -n 1)
+          chmod +x "$OSSUTIL"
+          REGION="${OSS_REGION#oss-}"
+          ENDPOINT="https://oss-${REGION}.aliyuncs.com"
+          for file in desktop-release/neko-harness_*; do
+            "$OSSUTIL" cp -f "$file" "oss://${OSS_BUCKET}/releases/v${VERSION}/$(basename "$file")" \
+              --region "$REGION" --endpoint "$ENDPOINT" \
+              --access-key-id "$ALIYUN_ACCESS_KEY_ID" --access-key-secret "$ALIYUN_ACCESS_KEY_SECRET"
+          done
+          "$OSSUTIL" cp -f desktop-release/latest.json "oss://${OSS_BUCKET}/latest.json" \
+            --region "$REGION" --endpoint "$ENDPOINT" \
+            --access-key-id "$ALIYUN_ACCESS_KEY_ID" --access-key-secret "$ALIYUN_ACCESS_KEY_SECRET" \
+            --content-type "application/json" \
+            --cache-control "no-cache"
       - name: Create or update the GitHub Release
         run: |
           TAG="v$VERSION"
@@ -204,4 +359,4 @@ jobs:
           else
             gh release create "$TAG" --verify-tag --title "neko-harness $VERSION" --notes-file "$NOTES"
           fi
-          gh release upload "$TAG" apk/*.apk --clobber
+          gh release upload "$TAG" apk/*.apk desktop-release/* --clobber

@@ -141,6 +141,7 @@ import {
 } from "./windows-shell.ts";
 import {
 	accessibleWorkspace,
+	DEFAULT_STORAGE_PATH,
 	executionWorkspace,
 	type NekoWorkspace,
 	normalizeWorkspace,
@@ -155,7 +156,7 @@ import { type DirChildren, type FileContent, WorkspaceFiles } from "./workspace-
 export const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" } as const;
 
 /** Default SQLite storage file: ~/.neko/neko.sqlite. */
-export const DEFAULT_STORAGE_PATH = join(homedir(), ".neko", "neko.sqlite");
+export { DEFAULT_STORAGE_PATH };
 
 export type NekoModelRef = {
 	readonly provider: string;

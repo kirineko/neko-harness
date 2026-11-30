@@ -11,6 +11,8 @@
 			"packages/*/test/**/*.tsx",
 			"packages/*/examples/**/*.ts",
 			"packages/web/vite.config.ts",
+			"apps/desktop/src/**/*.ts",
+			"apps/desktop/test/**/*.ts",
 			"!reference"
 		]
 	},

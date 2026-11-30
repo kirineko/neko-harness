@@ -1,26 +1,7 @@
 import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { WHALE_SPRITE } from "@neko-harness/core/whale-art";
 import { t } from "../i18n/index.ts";
 import { getLogoPalette, type LogoPalette, renderHalfBlockRows, style, theme } from "../theme/index.ts";
-
-// 24x16 萌系像素小鲸鱼（双喷水珠 + 额头高光 + 腮红 + 胸鳍缺口；16 半行 = 8 个终端行，含底部 1 半行留白）。
-const WHALE_SPRITE = [
-	"......MM...MM...........",
-	".......M...M...KK.......",
-	"....KKKKKK.....KBK...KK.",
-	"..KKBBBBBBKK...KBBK.KBBK",
-	".KBBHHBBBBBBK...KBBKBBK.",
-	".KBHBBBBBBBBBK...KBBBK..",
-	"KBBBBBBBBBBBBBK..KBBK...",
-	"KBBBBBBBBBBBBBBKKBBBK...",
-	"KBBBBEBBBBBEBBBBBBBK....",
-	"KBBBBEBBBBBEBBBBBBBK....",
-	"KBBPPBBBBBBBPPBBBBBK....",
-	"KBBBBWWWWWWWBBBBKBBBK...",
-	".KBWWWWWWWWWWWBBBKBBBK..",
-	"..KSSSSSSSSSSSKBBBBBBK..",
-	"...KKKKKKKKKKK.KKKKKK...",
-	"........................",
-] as const;
 
 // 5x8 窄高像素大字（仿 dsh-tui 比例；NEKO 8px + 2px 间距 + HARNESS 8px = 18px = 9 个终端行）。
 const WORD_GLYPHS: Readonly<Record<string, readonly string[]>> = {

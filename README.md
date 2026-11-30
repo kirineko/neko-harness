@@ -115,6 +115,8 @@ The terminal theme comes from `--theme light|dark|auto` (default `auto`), the `N
 
 The interface language (`zh` by default, or `en`) comes from `--lang zh|en`, the `NEKO_LANG` environment variable, or `/language`; the choice is saved. The web UI and the mobile app keep their own language setting.
 
+**Desktop app (`neko harness`)** — a standalone Electron desktop application with an embedded Node runtime (no system Node.js or npm required). Installers for macOS Apple Silicon (`neko-harness_<version>_arm64.dmg`) and Windows x64 (`neko-harness_<version>_x64-setup.exe`) are published on [GitHub Releases](https://github.com/kirineko/neko-harness/releases). It mirrors the web UI, shares `~/.neko` with the CLI (reusing a compatible running gateway when present), and checks Ed25519-signed releases for one-click in-app updates and restarts. On macOS, drag `neko harness.app` into Applications before launching; if Gatekeeper blocks the first unsigned launch, allow it once in **System Settings → Privacy & Security → Open Anyway**, after which in-app updates apply cleanly in place.
+
 **Mobile (beta)** — an Android app ([Flutter](apps/mobile/README.md)) that drives the agent over your LAN. In web **Settings → Mobile pairing**, show the QR code and scan it with the app. The phone must be on the same network and the firewall must allow the port; under WSL's default NAT the port is forwarded through `powershell.exe` automatically. The app trusts only the certificate fingerprint it received while pairing, so revoke a device or regenerate the certificate on the same page when needed. APKs are attached to [GitHub Releases](https://github.com/kirineko/neko-harness/releases) as `NekoAI-v<version>-<abi>.apk` (arm64-v8a, armeabi-v7a, x86_64). This is a beta: builds use a debug signature, so upgrading means uninstalling, reinstalling and pairing again, and there is no in-app update.
 
 ## Plan mode
@@ -265,6 +267,7 @@ Layout:
 - `packages/core` — session runtime, system prompt, tools and the provider catalog
 - `packages/gateway` — Chord / WebSocket gateway and the mobile API
 - `packages/tui`, `packages/web`, `packages/cli` — the two frontends and the `neko` command
+- `apps/desktop` — Electron desktop app (`neko harness`)
 - `apps/mobile` — Flutter app (beta)
 - `openspec/` changes and specs, `docs/` documentation, `scripts/` build and release scripts
 

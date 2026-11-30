@@ -17,6 +17,7 @@ import {
 import { appActions } from "../lib/bootstrap";
 import { commandSuggestions, isCommandQuery } from "../lib/command-suggestions";
 import { fitHeight } from "../lib/composer-height";
+import { getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
 import { localizeCoreError, localizeCoreText } from "../lib/i18n/core-text.ts";
 import { getT, type PlainKey, useT } from "../lib/i18n/index.ts";
 import { type HistoryBrowse, stepHistory } from "../lib/input-history";
@@ -31,7 +32,12 @@ import {
 import { providerIssue, providerName } from "../lib/providers";
 import { questionUi } from "../lib/question-ui";
 import { getState, storeActions, useNekoState } from "../lib/store";
-import { readUpgradeDraft, removeUpgradeDraft, saveUpgradeDraft } from "../lib/upgrade-draft";
+import {
+	DEFAULT_UPGRADE_DRAFT_TTL_MS,
+	readUpgradeDraft,
+	removeUpgradeDraft,
+	saveUpgradeDraft,
+} from "../lib/upgrade-draft";
 import { ComposerSuggestions } from "./composer-suggestions";
 import { useFileMentions } from "./file-mentions";
 import { ModelPicker } from "./model-picker";
@@ -51,7 +57,7 @@ export function composerEngaged(sessionId: string): boolean {
 	const active = document.activeElement;
 	return active?.tagName === "TEXTAREA" && active.hasAttribute("data-composer-input");
 }
-export function reloadForUpgrade(): void {
+function saveDraftBeforeUpgrade(options: { readonly persistent: boolean; readonly requireWebInfo: boolean }): boolean {
 	const t = getT();
 	const state = getState(),
 		session = state.currentSessionId,
@@ -59,35 +65,58 @@ export function reloadForUpgrade(): void {
 	const draft = drafts.get(key);
 	if (submitting.size || state.operating) {
 		storeActions.notice({ level: "info", text: t("composer.upgrade.sending") });
-		return;
+		return false;
 	}
 	if ([...drafts.values()].some((d) => d.files.length)) {
 		storeActions.notice({ level: "info", text: t("composer.upgrade.attachments") });
-		return;
+		return false;
 	}
-	if (!state.webInfo) {
+	if (options.requireWebInfo && !state.webInfo) {
 		storeActions.notice({ level: "error", text: t("composer.upgrade.notReady") });
-		return;
+		return false;
 	}
 	// Preserve other sessions' drafts by asking the user to handle them first.
 	if ([...drafts.entries()].some(([id, d]) => id !== key && d.text.trim())) {
 		storeActions.notice({ level: "info", text: t("composer.upgrade.otherDrafts") });
-		return;
+		return false;
 	}
+	if (!state.webInfo) return true;
+	const storage = options.persistent ? localStorage : sessionStorage;
 	try {
-		saveUpgradeDraft({
-			version: 1,
-			serverId: state.webInfo.serverId,
-			workspace: state.workspaceRoot,
-			session,
-			text: draft?.text ?? "",
-			requestId: draft?.requestId ?? crypto.randomUUID(),
-		});
+		saveUpgradeDraft(
+			{
+				version: 1,
+				serverId: state.webInfo.serverId,
+				workspace: state.workspaceRoot,
+				session,
+				text: draft?.text ?? "",
+				requestId: draft?.requestId ?? crypto.randomUUID(),
+				...(options.persistent ? { savedAt: Date.now() } : {}),
+			},
+			storage,
+		);
 	} catch {
 		storeActions.notice({ level: "error", text: t("composer.upgrade.saveFailed") });
-		return;
+		return false;
 	}
+	return true;
+}
+
+export function reloadForUpgrade(): void {
+	if (!saveDraftBeforeUpgrade({ persistent: false, requireWebInfo: true })) return;
 	window.location.reload();
+}
+
+export async function triggerDesktopUpdate(): Promise<void> {
+	const bridge = getDesktopBridge();
+	if (bridge === null) return;
+	if (!saveDraftBeforeUpgrade({ persistent: true, requireWebInfo: false })) return;
+	try {
+		await bridge.startUpdate();
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		storeActions.notice({ level: "error", text: getT()("update.desktopFailed", { error: message }) });
+	}
 }
 
 const subscribeDrafts = (listener: () => void) => {
@@ -133,7 +162,9 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	if (!drafts.has(props.sessionId))
 		drafts.set(props.sessionId, { text: "", files: [], requestId: crypto.randomUUID() });
 	useEffect(() => {
-		const recovery = readUpgradeDraft(),
+		const desktop = isDesktopHost();
+		const storage = desktop ? localStorage : sessionStorage;
+		const recovery = readUpgradeDraft(storage, desktop ? { ttlMs: DEFAULT_UPGRADE_DRAFT_TTL_MS } : undefined),
 			state = getState();
 		if (
 			recovery &&
@@ -142,7 +173,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			(recovery.session ?? `none:${workspaceRoot}`) === props.sessionId
 		) {
 			drafts.set(props.sessionId, { text: recovery.text, files: [], requestId: recovery.requestId });
-			removeUpgradeDraft();
+			removeUpgradeDraft(storage);
 			for (const listener of draftListeners) listener();
 		}
 	}, [props.sessionId, workspaceRoot]);

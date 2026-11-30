@@ -1,5 +1,9 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+/** 默认 SQLite 会话存储路径（~/.neko/neko.sqlite），供 CLI、Web 与桌面端共用。 */
+export const DEFAULT_STORAGE_PATH = join(homedir(), ".neko", "neko.sqlite");
 
 /** Workspace identity is the physical directory, not the enclosing repository. */
 export function normalizeWorkspace(directory: string = process.cwd()): string {

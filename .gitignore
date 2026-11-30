@@ -7,3 +7,5 @@ coverage/
 .DS_Store
 
 artifacts/
+apps/desktop/build/
+apps/desktop/release/

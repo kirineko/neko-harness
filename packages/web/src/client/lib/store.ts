@@ -1,5 +1,5 @@
 import type { ChatView, NekoSelectableModel } from "@neko-harness/core";
-import type { UpdateState } from "@neko-harness/core/application-version";
+import type { DesktopUpdateState, UpdateState } from "@neko-harness/core/application-version";
 import type { QuestionList, TodoList } from "@neko-harness/core/interactions";
 import { useSyncExternalStore } from "react";
 import type {
@@ -34,6 +34,8 @@ export type NekoState = {
 	/** 网关连接阶段；error = /api/info 获取失败（不会自动恢复，需刷新页面）。 */
 	phase: ConnPhase;
 	updates: UpdateState | null;
+	/** 桌面宿主推送的签名更新状态；普通浏览器为 null。 */
+	desktopUpdate: DesktopUpdateState | null;
 	/** Windows 命令 shell（Git Bash）状态；null = 未连接，或网关不报告（非 Windows / 旧网关）。 */
 	shell: NekoShellStatus | null;
 	webInfo: {
@@ -43,6 +45,8 @@ export type NekoState = {
 		gatewaySpawned: boolean;
 		/** 启动 Web 的目录；它每次连接都会被重新登记，所以不可移除。 */
 		launchRoot: string;
+		/** 外部网关协议不兼容（桌面端未能取得网关句柄仍打开窗口时由 /api/info 下发）。 */
+		gatewayIncompatible?: boolean;
 	} | null;
 	credentials: NekoCredentialState | null;
 	searchSettings: NekoSearchSettingsState | null;
@@ -68,6 +72,7 @@ export type NekoState = {
 let state: NekoState = {
 	phase: "connecting",
 	updates: null,
+	desktopUpdate: null,
 	shell: null,
 	webInfo: null,
 	credentials: null,
@@ -113,6 +118,9 @@ export function getState(): NekoState {
 export const storeActions = {
 	setUpdates(updates: UpdateState | null) {
 		emit({ ...state, updates });
+	},
+	setDesktopUpdate(desktopUpdate: DesktopUpdateState | null) {
+		emit({ ...state, desktopUpdate });
 	},
 	setShell(shell: NekoShellStatus | null) {
 		emit({ ...state, shell });

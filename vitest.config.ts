@@ -8,7 +8,7 @@ export default defineConfig({
 	resolve: { conditions },
 	ssr: { resolve: { conditions } },
 	test: {
-		include: ["packages/*/test/**/*.test.{ts,tsx}"],
+		include: ["packages/*/test/**/*.test.{ts,tsx}", "apps/desktop/test/**/*.test.{ts,tsx}"],
 		environment: "node",
 		setupFiles: ["./test/setup.ts"],
 		// Many tests rely on process-level state (signals, cwd, child processes), which threads would share.
