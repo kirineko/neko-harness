@@ -17,7 +17,7 @@ import { createReadStream } from "node:fs";
 
 export const UPDATE_SIGNATURE_PREFIX = "neko-harness-update-v1";
 
-export const DESKTOP_PLATFORM_KEYS = ["darwin-arm64", "win32-x64"] as const;
+export const DESKTOP_PLATFORM_KEYS = ["darwin-arm64", "win32-x64", "win32-arm64"] as const;
 export type DesktopPlatformKey = (typeof DESKTOP_PLATFORM_KEYS)[number];
 
 export type LatestManifestPlatform = {

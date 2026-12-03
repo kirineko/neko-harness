@@ -115,7 +115,7 @@ Web 界面有中文（默认）与 English 两种语言，在「设置 → 语�
 
 界面语言（默认 `zh`，可选 `en`）可用 `--lang zh|en`、环境变量 `NEKO_LANG` 或 `/language` 切换，选择会被保存。Web 与移动端各自有独立的语言设置。
 
-**桌面端（`neko harness`）**：独立安装的 Electron 桌面应用（内置 Node 运行时，无需系统预装 Node / npm），可在[项目官网](https://kirineko.github.io/neko-harness/)一键下载（阿里云 OSS 高速通道，GitHub Releases 备用），并在 [GitHub Releases](https://github.com/kirineko/neko-harness/releases) 提供 macOS Apple Silicon（`neko-harness_<版本>_arm64.dmg`）与 Windows x64（`neko-harness_<版本>_x64-setup.exe`）安装包。界面与功能与 Web 端完全一致，与本机 CLI 共用 `~/.neko` 数据目录并优先复用已有兼容网关；后台自动检查经 Ed25519 签名的更新清单并在应用内一键下载、验签与重启升级。macOS 首次打开未公证 `.dmg` 若遇系统提示，先将 `neko harness.app` 拖入「应用程序」，在「系统设置 → 隐私与安全性」中点击「仍要打开」放行一次，后续应用内更新即可直接原地完成。
+**桌面端（`neko harness`）**：独立安装的 Electron 桌面应用（内置 Node 运行时，无需系统预装 Node / npm），可在[项目官网](https://kirineko.github.io/neko-harness/)一键下载（阿里云 OSS 高速通道，GitHub Releases 备用），并在 [GitHub Releases](https://github.com/kirineko/neko-harness/releases) 提供 macOS Apple Silicon（`neko-harness_<版本>_arm64.dmg`）、Windows x64（`neko-harness_<版本>_x64-setup.exe`）与 Windows ARM64（`neko-harness_<版本>_arm64-setup.exe`）安装包。界面与功能与 Web 端完全一致，与本机 CLI 共用 `~/.neko` 数据目录并优先复用已有兼容网关；后台自动检查经 Ed25519 签名的更新清单并在应用内一键下载、验签与重启升级。macOS 首次打开未公证 `.dmg` 若遇系统提示，先将 `neko harness.app` 拖入「应用程序」，在「系统设置 → 隐私与安全性」中点击「仍要打开」放行一次，后续应用内更新即可直接原地完成。
 
 **手机（测试版）**：Android 应用（[Flutter](../apps/mobile/README.md)），通过局域网控制电脑上的助手。Web「设置 → 手机配对」展示二维码，用应用扫码连接；手机需与电脑同一网络，系统防火墙放行所选端口（WSL 默认 NAT 会自动经 `powershell.exe` 转发）。应用只信任配对时取得的证书指纹，撤销设备、重新生成证书都在同一页完成。APK 附在 [GitHub Releases](https://github.com/kirineko/neko-harness/releases)（`NekoAI-v<版本>-<abi>.apk`，arm64-v8a / armeabi-v7a / x86_64）。测试版使用 debug 签名：升级需卸载重装并重新扫码配对，也没有应用内升级。
 

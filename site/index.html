@@ -57,13 +57,15 @@
 					<span class="download-os" data-i18n="download.mac">下载 macOS 版</span>
 					<span class="download-note" data-i18n="download.mac.note">Apple Silicon · .dmg</span>
 				</a>
-				<a class="download-button" id="download-win" data-platform="win" href="{{WIN_DOWNLOAD_URL}}">
+				<a class="download-button" id="download-win" data-platform="win" data-arch="x64" data-x64-url="{{WIN_DOWNLOAD_URL}}" data-arm64-url="{{WIN_ARM64_DOWNLOAD_URL}}" href="{{WIN_DOWNLOAD_URL}}">
 					<span class="download-recommend" data-i18n="download.recommended" hidden>推荐</span>
 					<span class="download-os" data-i18n="download.win">下载 Windows 版</span>
-					<span class="download-note" data-i18n="download.win.note">64 位 · -setup.exe</span>
+					<span class="download-note" id="download-win-note" data-i18n="download.win.note">x64 · -setup.exe</span>
 				</a>
 			</div>
 			<div class="download-secondary">
+				<a id="download-win-alt" href="{{WIN_ARM64_DOWNLOAD_URL}}" data-x64-url="{{WIN_DOWNLOAD_URL}}" data-arm64-url="{{WIN_ARM64_DOWNLOAD_URL}}" data-i18n="download.win.alt.arm64">Windows ARM64 (.exe)</a>
+				<span class="secondary-divider" aria-hidden="true">·</span>
 				<a href="{{RELEASE_PAGE_URL}}" target="_blank" rel="noopener noreferrer" data-i18n="download.fallback">GitHub Releases 备用下载</a>
 				<span class="secondary-divider" aria-hidden="true">·</span>
 				<a href="{{ANDROID_APK_URL}}" data-i18n="download.android">Android APK（beta）</a>

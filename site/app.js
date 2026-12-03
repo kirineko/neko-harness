@@ -1,4 +1,5 @@
 import { SITE_I18N, applySiteLanguage } from "./i18n.js";
+import { applyWindowsArch, detectPlatform, detectWindowsArch } from "./platform.js";
 
 const doc = document;
 const root = doc.documentElement;
@@ -26,19 +27,7 @@ for (const button of doc.querySelectorAll("[data-theme-choice]")) {
 	});
 }
 
-// 按访问者操作系统高亮推荐下载项；识别不到时两个按钮保持同样权重。
-// UA 冻结后仍保留 Windows / macOS 标识，逐来源判定避免拼接出同时含两个平台名的假阳性。
-function detectPlatform() {
-	const sources = [navigator.userAgent ?? "", navigator.userAgentData?.platform ?? "", navigator.platform ?? ""];
-	for (const source of sources) {
-		const normalized = source.toLowerCase();
-		if (normalized.includes("win")) return "win";
-		if (normalized.includes("mac")) return "mac";
-	}
-	return null;
-}
-
-const platform = detectPlatform();
+const platform = detectPlatform(navigator);
 if (platform !== null) {
 	const button = doc.querySelector(`.download-button[data-platform="${platform}"]`);
 	if (button) {
@@ -46,6 +35,15 @@ if (platform !== null) {
 		const badge = button.querySelector(".download-recommend");
 		if (badge) badge.hidden = false;
 	}
+}
+
+if (platform === "win") {
+	detectWindowsArch(navigator).then((arch) => {
+		if (arch === "arm64") {
+			applyWindowsArch(doc, "arm64");
+			applySiteLanguage(doc, lang);
+		}
+	});
 }
 
 async function copyText(text) {

@@ -489,6 +489,7 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		const oldDir = join(dir, "neko-harness-0.5.8-updater-abc123");
 		const oldCmd = join(dir, "neko-harness-0.5.8-updater-abc123.cmd");
 		const oldExe = join(dir, "neko-harness_0.5.8_x64-setup.exe");
+		const oldArm64Exe = join(dir, "neko-harness_0.5.8_arm64-setup.exe");
 		const recentDir = join(dir, "neko-harness-0.5.9-updater-recent1");
 		const unrelated = join(dir, "other-program-old.tmp");
 
@@ -496,10 +497,11 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		await writeFile(join(oldDir, "payload.bin"), "old");
 		await writeFile(oldCmd, "@echo off");
 		await writeFile(oldExe, "exe");
+		await writeFile(oldArm64Exe, "arm64-exe");
 		await mkdir(recentDir);
 		await writeFile(unrelated, "keep");
 
-		for (const p of [oldDir, oldCmd, oldExe, unrelated]) {
+		for (const p of [oldDir, oldCmd, oldExe, oldArm64Exe, unrelated]) {
 			await utimes(p, oldTime, oldTime);
 		}
 		await utimes(recentDir, recentTime, recentTime);
@@ -507,15 +509,100 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		expect(isDesktopUpdaterTempName("neko-harness-0.5.8-updater-abc123")).toBe(true);
 		expect(isDesktopUpdaterTempName("neko-harness-0.5.8-updater-abc123.cmd")).toBe(true);
 		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_x64-setup.exe")).toBe(true);
+		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_arm64-setup.exe")).toBe(true);
 		expect(isDesktopUpdaterTempName("other-program-old.tmp")).toBe(false);
 
 		const removed = await cleanupStaleUpdateTempFiles({ tempDir: dir, now });
 		expect(removed.sort()).toEqual([
 			"neko-harness-0.5.8-updater-abc123",
 			"neko-harness-0.5.8-updater-abc123.cmd",
+			"neko-harness_0.5.8_arm64-setup.exe",
 			"neko-harness_0.5.8_x64-setup.exe",
 		]);
 		expect(existsSync(recentDir)).toBe(true);
 		expect(existsSync(unrelated)).toBe(true);
+	});
+
+	it("checks, verifies, installs, and cleans up failed downloads for win32-arm64", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-updater-win-arm64-"));
+		tempDirs.push(dir);
+		const keys = generateEd25519KeyPair();
+		const bundleBytes = Buffer.from("signed-win32-arm64-setup-0.6.3".repeat(50));
+		const sha512Hex = createHash("sha512").update(bundleBytes).digest("hex");
+		const signature = signUpdatePayload({
+			version: "0.6.3",
+			platform: "win32-arm64",
+			sha512Hex,
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+
+		const manifest = {
+			version: "0.6.3",
+			notes: "Release 0.6.3",
+			pub_date: "2026-12-03T12:00:00Z",
+			platforms: {
+				"win32-arm64": {
+					url: "https://oss.example/releases/v0.6.3/neko-harness_0.6.3_arm64-setup.exe",
+					fallbackUrl: "https://gh.example/releases/download/v0.6.3/neko-harness_0.6.3_arm64-setup.exe",
+					signature,
+					size: bundleBytes.byteLength,
+				},
+			},
+		};
+
+		let appliedPath = "";
+		const events: string[] = [];
+		const updater = new DesktopUpdater({
+			currentVersion: "0.6.2",
+			enabled: true,
+			platformKey: "win32-arm64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir: dir,
+			fetchImpl: async (input) =>
+				String(input).endsWith("latest.json")
+					? new Response(JSON.stringify(manifest), { status: 200 })
+					: makeStreamResponse(bundleBytes),
+			applyPlatformUpdate: async ({ platform, downloadedPath }) => {
+				expect(platform).toBe("win32-arm64");
+				appliedPath = downloadedPath;
+				events.push("apply");
+			},
+			stopOwnedGateway: async () => {
+				events.push("stop-gateway");
+			},
+			quitApp: () => {
+				events.push("quit");
+			},
+		});
+
+		const checked = await updater.checkForUpdates();
+		expect(checked.checkState).toBe("available");
+		expect(checked.latestVersion).toBe("0.6.3");
+		await updater.startUpdate();
+		expect(appliedPath).toBe(join(dir, "neko-harness_0.6.3_arm64-setup.exe"));
+		expect(existsSync(appliedPath)).toBe(true);
+		expect(events).toEqual(["apply", "stop-gateway", "quit"]);
+
+		// Signature mismatch on win32-arm64 removes the downloaded arm64 setup.exe immediately.
+		const failDir = await mkdtemp(join(tmpdir(), "neko-updater-win-arm64-bad-"));
+		tempDirs.push(failDir);
+		const failing = new DesktopUpdater({
+			currentVersion: "0.6.2",
+			enabled: true,
+			platformKey: "win32-arm64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir: failDir,
+			fetchImpl: async (input) =>
+				String(input).endsWith("latest.json")
+					? new Response(JSON.stringify(manifest), { status: 200 })
+					: makeStreamResponse(Buffer.from("tampered-arm64-installer")),
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await expect(failing.startUpdate()).rejects.toThrow(/Ed25519/);
+		expect(failing.getState().errorCode).toBe("signature-invalid");
+		expect(await readdir(failDir)).toEqual([]);
 	});
 });

@@ -21,6 +21,15 @@ export type PackagedDesktopLayout = {
 	readonly binaryPath: string;
 };
 
+export function resolveTargetArch(
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): "arm64" | "x64" {
+	if (platform === "darwin") return "arm64";
+	if (platform === "win32") return arch === "arm64" ? "arm64" : "x64";
+	return "x64";
+}
+
 export function resolvePackagedDesktopLayout(
 	releaseDir: string,
 	platform: NodeJS.Platform = process.platform,
@@ -36,7 +45,8 @@ export function resolvePackagedDesktopLayout(
 		};
 	}
 	if (platform === "win32") {
-		const appDir = join(releaseDir, "win-unpacked");
+		const winDir = arch === "x64" ? "win-unpacked" : `win-${arch}-unpacked`;
+		const appDir = join(releaseDir, winDir);
 		return {
 			appDir,
 			runtimeDir: join(appDir, "resources", "runtime"),
@@ -171,7 +181,7 @@ export async function smokeTestPackagedGateway(
  */
 
 export async function packageDesktop(
-	options: { readonly release?: boolean; readonly skipStage?: boolean } = {},
+	options: { readonly release?: boolean; readonly skipStage?: boolean; readonly arch?: "arm64" | "x64" } = {},
 ): Promise<void> {
 	const desktopDir = resolve(REPO_ROOT, "apps/desktop");
 	const releaseDir = join(desktopDir, "release");
@@ -189,7 +199,7 @@ export async function packageDesktop(
 	const pnpmExec = process.env.npm_execpath;
 	const cmd = pnpmExec ? process.execPath : process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 	const platformFlag = process.platform === "darwin" ? "--mac" : process.platform === "win32" ? "--win" : "--linux";
-	const targetArch = process.platform === "darwin" ? "arm64" : "x64";
+	const targetArch = options.arch ?? resolveTargetArch(process.platform, process.arch);
 	const archFlag = `--${targetArch}`;
 	const builderArgs = [
 		...(pnpmExec ? [pnpmExec] : []),

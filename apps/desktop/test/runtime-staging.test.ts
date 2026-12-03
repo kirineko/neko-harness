@@ -6,6 +6,7 @@ import type { GatewayHandle } from "@neko-harness/web";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	resolvePackagedDesktopLayout,
+	resolveTargetArch,
 	smokeTestPackagedGateway,
 	verifyPackagedDesktopRuntime,
 } from "../../../scripts/package-desktop.ts";
@@ -46,7 +47,7 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		}
 	});
 
-	it("declares productName, appId, ad-hoc macOS arm64, Windows x64 NSIS, and non-ASAR extraResources/runtime", () => {
+	it("declares productName, appId, ad-hoc macOS arm64, Windows x64/arm64 NSIS, and non-ASAR extraResources/runtime", () => {
 		expect(builderConfig.appId).toBe("com.kirineko.neko-harness");
 		expect(builderConfig.productName).toBe("neko harness");
 		expect(builderConfig.asar).toBe(true);
@@ -59,7 +60,7 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		expect(builderConfig.mac.artifactName).toMatch(/^neko-harness_/);
 		expect(builderConfig.mac.artifactName).not.toContain(" ");
 		expect(builderConfig.mac.target).toEqual([{ target: "dmg", arch: ["arm64"] }]);
-		expect(builderConfig.win.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+		expect(builderConfig.win.target).toEqual([{ target: "nsis", arch: ["x64", "arm64"] }]);
 		// false also skips rcedit, leaving the exe with Electron's default icon and version info.
 		expect(builderConfig.win.signAndEditExecutable).not.toBe(false);
 		expect(builderConfig.win.signExecutable).toBe(false);
@@ -114,6 +115,7 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		// Prune for darwin-arm64 -> passes!
 		await pruneRuntimePlatformBinaries(nm, "darwin", "arm64");
 		expect(piEnvTargetDirName("win32", "x64")).toBe("pi-env-windows-x64");
+		expect(piEnvTargetDirName("win32", "arm64")).toBe("pi-env-windows-arm64");
 		await expect(
 			verifyStagedRuntime(runtimeDir, {
 				platform: "darwin",
@@ -286,6 +288,11 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		const releaseDir = await mkdtemp(join(tmpdir(), "neko-packaged-verify-"));
 		tempDirs.push(releaseDir);
 
+		expect(resolveTargetArch("darwin", "arm64")).toBe("arm64");
+		expect(resolveTargetArch("win32", "x64")).toBe("x64");
+		expect(resolveTargetArch("win32", "arm64")).toBe("arm64");
+		expect(resolveTargetArch("linux", "x64")).toBe("x64");
+
 		const macLayout = resolvePackagedDesktopLayout(releaseDir, "darwin", "arm64");
 		expect(macLayout).toEqual({
 			appDir: join(releaseDir, "mac-arm64", "neko harness.app"),
@@ -297,6 +304,12 @@ describe("desktop runtime staging validation and electron-builder configuration"
 			appDir: join(releaseDir, "win-unpacked"),
 			runtimeDir: join(releaseDir, "win-unpacked", "resources", "runtime"),
 			binaryPath: join(releaseDir, "win-unpacked", "neko harness.exe"),
+		});
+		const winArm64Layout = resolvePackagedDesktopLayout(releaseDir, "win32", "arm64");
+		expect(winArm64Layout).toEqual({
+			appDir: join(releaseDir, "win-arm64-unpacked"),
+			runtimeDir: join(releaseDir, "win-arm64-unpacked", "resources", "runtime"),
+			binaryPath: join(releaseDir, "win-arm64-unpacked", "neko harness.exe"),
 		});
 		const linuxLayout = resolvePackagedDesktopLayout(releaseDir, "linux", "x64");
 		expect(linuxLayout).toEqual({
@@ -354,6 +367,41 @@ describe("desktop runtime staging validation and electron-builder configuration"
 				expectedDependencies: { ws: "8.21.0" },
 			}),
 		).resolves.toEqual(macLayout);
+
+		// Verify win32-arm64 packaged runtime layout + native binaries (pi-env-windows-arm64 & @img/sharp-win32-arm64)
+		await mkdir(join(winArm64Layout.runtimeDir, "skills"), { recursive: true });
+		await mkdir(join(winArm64Layout.runtimeDir, "client"), { recursive: true });
+		await writeFile(winArm64Layout.binaryPath, "exe");
+		await writeFile(join(winArm64Layout.runtimeDir, "gateway.js"), "export {};\n");
+		await writeFile(join(winArm64Layout.runtimeDir, "gateway-main.js"), "export {};\n");
+		await writeFile(join(winArm64Layout.runtimeDir, "client", "index.html"), "<!doctype html>");
+		await writeFile(
+			join(winArm64Layout.runtimeDir, "package.json"),
+			JSON.stringify({ name: DESKTOP_RUNTIME_PACKAGE_NAME, type: "module", version: "0.6.3" }),
+		);
+		const winArmNm = join(winArm64Layout.runtimeDir, "node_modules");
+		await mkdir(join(winArmNm, "@earendil-works/pi-codemode/dist/runtime"), { recursive: true });
+		await writeFile(join(winArmNm, "@earendil-works/pi-codemode/dist/runtime/worker.js"), "export {};\n");
+		await mkdir(join(winArmNm, "@silvia-odwyer/photon"), { recursive: true });
+		await writeFile(join(winArmNm, "@silvia-odwyer/photon/photon_rs_bg.wasm"), "wasm");
+		for (const p of ["pi-env-windows-arm64", "pi-env-windows-x64", "pi-env-darwin-arm64"]) {
+			await mkdir(join(winArmNm, "@earendil-works/pi-env/bin", p), { recursive: true });
+			await writeFile(join(winArmNm, "@earendil-works/pi-env/bin", p, "pi-env.exe"), "bin");
+		}
+		for (const s of ["sharp-win32-arm64", "sharp-win32-x64", "colour"]) {
+			await mkdir(join(winArmNm, "@img", s), { recursive: true });
+		}
+		await mkdir(join(winArmNm, "ws"), { recursive: true });
+		await writeFile(join(winArmNm, "ws/package.json"), JSON.stringify({ name: "ws", version: "8.21.0" }));
+		await pruneRuntimePlatformBinaries(winArmNm, "win32", "arm64");
+
+		await expect(
+			verifyPackagedDesktopRuntime(releaseDir, {
+				platform: "win32",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).resolves.toEqual(winArm64Layout);
 	});
 
 	it("runs packaged gateway smoke test with ELECTRON_RUN_AS_NODE, isolated storage, and clear failure diagnostics", async () => {

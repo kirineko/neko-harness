@@ -28,8 +28,10 @@ export type SiteDownloads = {
 	readonly ossEnabled: boolean;
 	readonly macUrl: string;
 	readonly winUrl: string;
+	readonly winArm64Url: string;
 	readonly macFallbackUrl: string;
 	readonly winFallbackUrl: string;
+	readonly winArm64FallbackUrl: string;
 	readonly androidApkUrl: string;
 	readonly releasePageUrl: string;
 	readonly releasesUrl: string;
@@ -114,8 +116,10 @@ export function resolveSiteDownloads(options: {
 	const releasePageUrl = `${releasesUrl}/tag/${tag}`;
 	const macFile = `neko-harness_${version}_arm64.dmg`;
 	const winFile = `neko-harness_${version}_x64-setup.exe`;
+	const winArm64File = `neko-harness_${version}_arm64-setup.exe`;
 	const macFallbackUrl = `${releasesUrl}/download/${tag}/${macFile}`;
 	const winFallbackUrl = `${releasesUrl}/download/${tag}/${winFile}`;
+	const winArm64FallbackUrl = `${releasesUrl}/download/${tag}/${winArm64File}`;
 	// Android APK 只发布在 GitHub Releases（release.yml 不上传 OSS），主流设备取 arm64-v8a。
 	const androidApkUrl = `${releasesUrl}/download/${tag}/NekoAI-v${version}-arm64-v8a.apk`;
 	const ossBase = options.ossBaseUrl?.trim().replace(/\/+$/, "") || null;
@@ -126,8 +130,10 @@ export function resolveSiteDownloads(options: {
 		ossEnabled,
 		macUrl: ossEnabled ? `${ossBase}/releases/${tag}/${macFile}` : macFallbackUrl,
 		winUrl: ossEnabled ? `${ossBase}/releases/${tag}/${winFile}` : winFallbackUrl,
+		winArm64Url: ossEnabled ? `${ossBase}/releases/${tag}/${winArm64File}` : winArm64FallbackUrl,
 		macFallbackUrl,
 		winFallbackUrl,
+		winArm64FallbackUrl,
 		androidApkUrl,
 		releasePageUrl,
 		releasesUrl,
@@ -238,8 +244,10 @@ export async function buildSite(
 		"{{TAG}}": downloads.tag,
 		"{{MAC_DOWNLOAD_URL}}": downloads.macUrl,
 		"{{WIN_DOWNLOAD_URL}}": downloads.winUrl,
+		"{{WIN_ARM64_DOWNLOAD_URL}}": downloads.winArm64Url,
 		"{{MAC_FALLBACK_URL}}": downloads.macFallbackUrl,
 		"{{WIN_FALLBACK_URL}}": downloads.winFallbackUrl,
+		"{{WIN_ARM64_FALLBACK_URL}}": downloads.winArm64FallbackUrl,
 		"{{ANDROID_APK_URL}}": downloads.androidApkUrl,
 		"{{RELEASE_PAGE_URL}}": downloads.releasePageUrl,
 		"{{RELEASES_URL}}": downloads.releasesUrl,
@@ -265,7 +273,7 @@ export async function buildSite(
 	await writeFile(join(outDir, "favicon.svg"), faviconSvg, "utf8");
 	await writeFile(join(outDir, ".nojekyll"), "", "utf8");
 
-	for (const asset of ["styles.css", "i18n.js", "app.js"]) {
+	for (const asset of ["styles.css", "i18n.js", "platform.js", "app.js"]) {
 		const srcAsset = join(srcDir, asset);
 		if (!existsSync(srcAsset)) {
 			throw new Error(`Missing required site asset: ${srcAsset}`);

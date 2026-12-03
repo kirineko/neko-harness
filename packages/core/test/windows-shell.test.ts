@@ -72,7 +72,12 @@ it("finds a per-user install", () => {
 
 it("derives bash from the git.exe on PATH", () => {
 	const root = "D:\\Dev\\Git";
-	for (const gitExe of [`${root}\\cmd\\git.exe`, `${root}\\bin\\git.exe`, `${root}\\mingw64\\bin\\git.exe`]) {
+	for (const gitExe of [
+		`${root}\\cmd\\git.exe`,
+		`${root}\\bin\\git.exe`,
+		`${root}\\mingw64\\bin\\git.exe`,
+		`${root}\\clangarm64\\bin\\git.exe`,
+	]) {
 		const status = resolveWindowsShell(fakeDeps({ files: [`${root}\\bin\\bash.exe`], where: { "git.exe": [gitExe] } }));
 		expect(status).toEqual({ kind: "found", path: `${root}\\bin\\bash.exe`, source: "auto" });
 	}

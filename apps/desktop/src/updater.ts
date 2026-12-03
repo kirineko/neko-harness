@@ -16,6 +16,7 @@ import {
 } from "./updater-apply.ts";
 import {
 	currentDesktopPlatformKey,
+	DESKTOP_PLATFORM_KEYS,
 	type DesktopPlatformKey,
 	type LatestManifest,
 	type LatestManifestPlatform,
@@ -90,6 +91,16 @@ function isValidPlatformEntry(value: unknown): value is LatestManifestPlatform {
 	);
 }
 
+function isWindowsPlatform(platform: DesktopPlatformKey): boolean {
+	return platform === "win32-x64" || platform === "win32-arm64";
+}
+
+function updateArtifactFilename(platform: DesktopPlatformKey, version: string): string {
+	if (platform === "win32-x64") return `neko-harness_${version}_x64-setup.exe`;
+	if (platform === "win32-arm64") return `neko-harness_${version}_arm64-setup.exe`;
+	return `neko-harness_${version}_arm64.app.tar.gz`;
+}
+
 function parseLatestManifest(raw: unknown): LatestManifest | null {
 	if (typeof raw !== "object" || raw === null) return null;
 	const obj = raw as Record<string, unknown>;
@@ -97,7 +108,7 @@ function parseLatestManifest(raw: unknown): LatestManifest | null {
 	if (typeof obj.platforms !== "object" || obj.platforms === null) return null;
 	const platforms = obj.platforms as Record<string, unknown>;
 	const parsedPlatforms: Partial<Record<DesktopPlatformKey, LatestManifestPlatform>> = {};
-	for (const key of ["darwin-arm64", "win32-x64"] as const) {
+	for (const key of DESKTOP_PLATFORM_KEYS) {
 		if (isValidPlatformEntry(platforms[key])) {
 			parsedPlatforms[key] = platforms[key];
 		}
@@ -312,10 +323,9 @@ export class DesktopUpdater {
 		this.#updating = true;
 		const baseTemp = this.#options.tempDir ?? tmpdir();
 		const workDir = join(baseTemp, `neko-harness-${target.version}-updater-${randomUUID().slice(0, 8)}`);
-		const downloadPath =
-			target.platform === "win32-x64"
-				? join(baseTemp, `neko-harness_${target.version}_x64-setup.exe`)
-				: join(workDir, `neko-harness_${target.version}_arm64.app.tar.gz`);
+		const downloadPath = isWindowsPlatform(target.platform)
+			? join(baseTemp, updateArtifactFilename(target.platform, target.version))
+			: join(workDir, updateArtifactFilename(target.platform, target.version));
 
 		try {
 			// 前置平台检查（如 macOS 只读 .dmg 挂载卷拦截）在下载前执行。
@@ -393,7 +403,7 @@ export class DesktopUpdater {
 			});
 			this.#updating = false;
 			await rm(workDir, { recursive: true, force: true }).catch(() => {});
-			if (target.platform === "win32-x64") {
+			if (isWindowsPlatform(target.platform)) {
 				await rm(downloadPath, { force: true }).catch(() => {});
 			}
 			throw error;

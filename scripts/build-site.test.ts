@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { applySiteLanguage, SITE_I18N, type SiteI18nDocument, type SiteI18nElement } from "../site/i18n.js";
+import { applyWindowsArch, detectPlatform, detectWindowsArch } from "../site/platform.js";
 import { buildSite, renderWhaleSvg, resolveSiteDownloads, resolveSiteVersion } from "./build-site.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -73,11 +74,17 @@ describe("resolveSiteDownloads", () => {
 		expect(downloads.winUrl).toBe(
 			"https://neko-harness.oss-cn-guangzhou.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_x64-setup.exe",
 		);
+		expect(downloads.winArm64Url).toBe(
+			"https://neko-harness.oss-cn-guangzhou.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
+		);
 		expect(downloads.macFallbackUrl).toBe(
 			"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_arm64.dmg",
 		);
 		expect(downloads.winFallbackUrl).toBe(
 			"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_x64-setup.exe",
+		);
+		expect(downloads.winArm64FallbackUrl).toBe(
+			"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
 		);
 		expect(downloads.releasePageUrl).toBe("https://github.com/kirineko/neko-harness/releases/tag/v0.6.0");
 		expect(downloads.androidApkUrl).toBe(
@@ -90,6 +97,7 @@ describe("resolveSiteDownloads", () => {
 		expect(downloads.ossEnabled).toBe(false);
 		expect(downloads.macUrl).toBe(downloads.macFallbackUrl);
 		expect(downloads.winUrl).toBe(downloads.winFallbackUrl);
+		expect(downloads.winArm64Url).toBe(downloads.winArm64FallbackUrl);
 	});
 });
 
@@ -134,6 +142,8 @@ describe("buildSite", () => {
 		expect(html).not.toMatch(/\{\{[A-Z0-9_]+\}\}/);
 		expect(html).toContain("v9.9.9");
 		expect(html).toContain("neko-harness_9.9.9_arm64.dmg");
+		expect(html).toContain("neko-harness_9.9.9_x64-setup.exe");
+		expect(html).toContain("neko-harness_9.9.9_arm64-setup.exe");
 		expect(html).toContain("NekoAI-v9.9.9-arm64-v8a.apk");
 		expect(html).not.toContain("download-channel");
 		expect(html).toContain('data-theme="dark"');
@@ -141,7 +151,7 @@ describe("buildSite", () => {
 		const favicon = await readFile(join(outDir, "favicon.svg"), "utf8");
 		expect(favicon).toContain("<svg");
 		expect(favicon).toContain("<rect");
-		for (const asset of ["styles.css", "app.js", "i18n.js"]) {
+		for (const asset of ["styles.css", "app.js", "i18n.js", "platform.js"]) {
 			await expect(readFile(join(outDir, asset), "utf8")).resolves.toContain("");
 		}
 	});
@@ -157,6 +167,8 @@ describe("buildSite", () => {
 		});
 		const html = await readFile(join(outDir, "index.html"), "utf8");
 		expect(html).toContain("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg");
+		expect(html).toContain("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_x64-setup.exe");
+		expect(html).toContain("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64-setup.exe");
 	});
 
 	it("fails on unknown template placeholders", async () => {
@@ -242,5 +254,96 @@ describe("applySiteLanguage", () => {
 		expect(mac.attrs.href).toBe("https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64.dmg");
 		expect(badge.textContent).toBe("v9.9.9");
 		expect(toggle.textContent).toBe("EN");
+	});
+});
+
+describe("site platform and Windows architecture detection", () => {
+	it("detects macOS, Windows, and unknown platforms from navigator hints", () => {
+		expect(detectPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).toBe("win");
+		expect(detectPlatform({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" })).toBe("mac");
+		expect(detectPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" })).toBeNull();
+		expect(detectPlatform({ userAgentData: { platform: "Windows" } })).toBe("win");
+	});
+
+	it("detects Windows ARM64 via UA client hints and safely falls back to x64 otherwise", async () => {
+		await expect(
+			detectWindowsArch({
+				userAgentData: {
+					platform: "Windows",
+					async getHighEntropyValues() {
+						return { architecture: "arm", bitness: "64" };
+					},
+				},
+			}),
+		).resolves.toBe("arm64");
+		await expect(
+			detectWindowsArch({
+				userAgentData: {
+					platform: "Windows",
+					async getHighEntropyValues() {
+						return { architecture: "arm", bitness: "32" };
+					},
+				},
+			}),
+		).resolves.toBe("x64");
+		await expect(
+			detectWindowsArch({
+				userAgentData: {
+					platform: "Windows",
+					async getHighEntropyValues() {
+						return { architecture: "x86", bitness: "64" };
+					},
+				},
+			}),
+		).resolves.toBe("x64");
+		await expect(detectWindowsArch({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).resolves.toBe("x64");
+		await expect(
+			detectWindowsArch({
+				userAgentData: {
+					async getHighEntropyValues() {
+						throw new Error("denied");
+					},
+				},
+			}),
+		).resolves.toBe("x64");
+	});
+
+	it("swaps primary and alternate Windows links for ARM64 and keeps state across language switches", () => {
+		const x64Url = "https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_x64-setup.exe";
+		const arm64Url = "https://oss.example.com/releases/v9.9.9/neko-harness_9.9.9_arm64-setup.exe";
+		const winBtn = fakeElement({
+			id: "download-win",
+			href: x64Url,
+			"data-arch": "x64",
+			"data-x64-url": x64Url,
+			"data-arm64-url": arm64Url,
+		});
+		const winNote = fakeElement({ id: "download-win-note", "data-i18n": "download.win.note" }, "x64 · -setup.exe");
+		const winAlt = fakeElement(
+			{
+				id: "download-win-alt",
+				href: arm64Url,
+				"data-x64-url": x64Url,
+				"data-arm64-url": arm64Url,
+				"data-i18n": "download.win.alt.arm64",
+			},
+			"Windows ARM64 (.exe)",
+		);
+		const doc = fakeDocument([winBtn, winNote, winAlt]);
+
+		expect(applyWindowsArch(doc, "arm64")).toBe("arm64");
+		applySiteLanguage(doc, "zh");
+		expect(winBtn.attrs.href).toBe(arm64Url);
+		expect(winBtn.attrs["data-arch"]).toBe("arm64");
+		expect(winNote.textContent).toBe("ARM64 · -setup.exe");
+		expect(winAlt.attrs.href).toBe(x64Url);
+		expect(winAlt.textContent).toBe("Windows x64 (.exe)");
+
+		// Switching language preserves ARM64 links and labels.
+		applySiteLanguage(doc, "en");
+		expect(winBtn.attrs.href).toBe(arm64Url);
+		expect(winNote.textContent).toBe("ARM64 · -setup.exe");
+		expect(winAlt.attrs.href).toBe(x64Url);
+		expect(winAlt.textContent).toBe("Windows x64 (.exe)");
 	});
 });

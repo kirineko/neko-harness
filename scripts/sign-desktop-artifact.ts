@@ -61,7 +61,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 	const privateKey = process.env.NEKO_UPDATER_PRIVATE_KEY ?? "";
 	if (!file || !version || !platform || !isDesktopPlatformKey(platform)) {
 		throw new Error(
-			"Usage: node scripts/sign-desktop-artifact.ts --file <path> --version <X.Y.Z> --platform <darwin-arm64|win32-x64> [--out <sig>] [--verify-public-key <base64>]",
+			"Usage: node scripts/sign-desktop-artifact.ts --file <path> --version <X.Y.Z> --platform <darwin-arm64|win32-x64|win32-arm64> [--out <sig>] [--verify-public-key <base64>]",
 		);
 	}
 	if (privateKey.trim() === "") {

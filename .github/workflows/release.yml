@@ -169,6 +169,8 @@ jobs:
             platform: darwin-arm64
           - os: windows-latest
             platform: win32-x64
+          - os: windows-11-arm
+            platform: win32-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -234,6 +236,8 @@ jobs:
           export NEKO_UPDATER_PRIVATE_KEY="${SECRET_PRIVATE_KEY:-${NEKO_UPDATER_EPHEMERAL_PRIVATE_KEY:-}}"
           if [ "$PLATFORM_KEY" = "darwin-arm64" ]; then
             BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64.app.tar.gz"
+          elif [ "$PLATFORM_KEY" = "win32-arm64" ]; then
+            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64-setup.exe"
           else
             BUNDLE="apps/desktop/release/neko-harness_${VERSION}_x64-setup.exe"
           fi
@@ -328,6 +332,10 @@ jobs:
         with:
           name: desktop-win32-x64
           path: desktop-release
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-win32-arm64
+          path: desktop-release
       - name: Check OSS configuration
         run: node scripts/check-desktop-oss-config.ts
       - name: Generate desktop latest.json
@@ -339,7 +347,8 @@ jobs:
             --github-repo "$GH_REPO" \
             --out "desktop-release/latest.json" \
             --artifact "darwin-arm64=desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz:desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz.sig" \
-            --artifact "win32-x64=desktop-release/neko-harness_${VERSION}_x64-setup.exe:desktop-release/neko-harness_${VERSION}_x64-setup.exe.sig"
+            --artifact "win32-x64=desktop-release/neko-harness_${VERSION}_x64-setup.exe:desktop-release/neko-harness_${VERSION}_x64-setup.exe.sig" \
+            --artifact "win32-arm64=desktop-release/neko-harness_${VERSION}_arm64-setup.exe:desktop-release/neko-harness_${VERSION}_arm64-setup.exe.sig"
       - name: Upload desktop assets to Aliyun OSS (if configured)
         if: env.HAS_OSS_CREDENTIALS == 'true' && env.OSS_BUCKET != '' && env.OSS_REGION != ''
         run: |

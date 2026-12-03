@@ -10,7 +10,7 @@ export const STALE_UPDATE_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_CLEANUP_SCAN_ENTRIES = 512;
 
 const UPDATER_TEMP_DIR_OR_SCRIPT = /^neko-harness-\d+\.\d+\.\d+-updater-[A-Za-z0-9._-]+(?:\.cmd)?$/;
-const WINDOWS_SETUP_ARTIFACT = /^neko-harness_\d+\.\d+\.\d+_x64-setup\.exe$/;
+const WINDOWS_SETUP_ARTIFACT = /^neko-harness_\d+\.\d+\.\d+_(?:x64|arm64)-setup\.exe$/;
 
 export function isDesktopUpdaterTempName(name: string): boolean {
 	return UPDATER_TEMP_DIR_OR_SCRIPT.test(name) || WINDOWS_SETUP_ARTIFACT.test(name);

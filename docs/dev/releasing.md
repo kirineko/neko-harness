@@ -19,9 +19,9 @@
 3. 提交到 `main`，然后 `git tag vX.Y.Z && git push origin main vX.Y.Z`。
 4. 流水线自动执行：
    - `preflight`：tag 等于 `v<package.json 版本>`、版本是稳定版、tag 提交在 `origin/main` 上、发布说明文件存在且非空。任何一条不满足，后续 job 都不运行。
-   - `verify`（Linux / macOS / Windows）：`pnpm install --frozen-lockfile`、`pnpm build:release`、`pnpm test`、安装冒烟（npm 安装，Node 24.x 运行；Linux 另用声明的下限 Node 22.19.0 再跑一次）；`pnpm check` 只在 Linux 跑。`android-check` / `android-build` 与 `desktop-check` / `desktop-build`（`darwin-arm64` `.dmg` + `.app.tar.gz` + `.sig`、`win32-x64` NSIS `*-setup.exe` + `.sig`）并行运行。
+   - `verify`（Linux / macOS / Windows）：`pnpm install --frozen-lockfile`、`pnpm build:release`、`pnpm test`、安装冒烟（npm 安装，Node 24.x 运行；Linux 另用声明的下限 Node 22.19.0 再跑一次）；`pnpm check` 只在 Linux 跑。`android-check` / `android-build` 与 `desktop-check` / `desktop-build`（`darwin-arm64` `.dmg` + `.app.tar.gz` + `.sig`、`win32-x64` NSIS `_x64-setup.exe` + `.sig`、`win32-arm64` NSIS `_arm64-setup.exe` + `.sig`）并行运行。
    - 以上全部通过后 `publish` 才上传 Linux 上验证过的同一份 tarball 到 npm `latest`（附 provenance）；版本已在 npm 上则跳过。
-   - `github-release` 汇总双平台签名生成 `latest.json`；若配置了 OSS Secrets，同步上传桌面产物至 `oss://<bucket>/releases/vX.Y.Z/` 并将 `latest.json` 以 `Cache-Control: no-cache` 上传至 `oss://<bucket>/latest.json`；随后创建或更新 GitHub Release（标题 `neko-harness X.Y.Z`），上传 APK、桌面安装包、更新包、`.sig` 与 `latest.json`。
+   - `github-release` 汇总三平台签名生成 `latest.json`；若配置了 OSS Secrets，同步上传桌面产物至 `oss://<bucket>/releases/vX.Y.Z/` 并将 `latest.json` 以 `Cache-Control: no-cache` 上传至 `oss://<bucket>/latest.json`；随后创建或更新 GitHub Release（标题 `neko-harness X.Y.Z`），上传 APK、桌面安装包、更新包、`.sig` 与 `latest.json`。
 
 发布流程使用 GitHub-hosted runner（Linux 为 `ubuntu-26.04`）和 `npm` environment，不保存长期 npm token。需先完成上面的 Trusted Publisher 配置（workflow 文件名 `release.yml`、environment `npm`），提交 workflow 本身不会自动建立信任关系；因此不要重命名 `release.yml` 或 `npm` environment。
 
@@ -34,7 +34,7 @@
 
 ### 演练
 
-只在修改 `release.yml` 时需要：`gh workflow run release.yml --ref <分支>`（或在 Actions 页面手动运行）。演练执行完整的验证、Android 构建与双平台桌面打包签名校验（未配置 `NEKO_UPDATER_PRIVATE_KEY` 时生成一次性临时密钥对自检），不要求发布说明，也不会发布 npm、改写 OSS 或创建 Release。
+只在修改 `release.yml` 时需要：`gh workflow run release.yml --ref <分支>`（或在 Actions 页面手动运行）。演练执行完整的验证、Android 构建与三平台桌面打包签名校验（未配置 `NEKO_UPDATER_PRIVATE_KEY` 时生成一次性临时密钥对自检），不要求发布说明，也不会发布 npm、改写 OSS 或创建 Release。
 
 `artifacts/`、`dist/` 不提交。实际 npm 包只包含构建产物、README、LICENSE 和 package.json。
 

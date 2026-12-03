@@ -7,7 +7,9 @@ import { buildLatestManifest, deriveOssBaseUrl } from "../../../scripts/generate
 import { signDesktopArtifact } from "../../../scripts/sign-desktop-artifact.ts";
 import {
 	computeFileSha512,
+	currentDesktopPlatformKey,
 	generateEd25519KeyPair,
+	isDesktopPlatformKey,
 	isValidEd25519PublicKey,
 	signUpdatePayload,
 	verifyUpdateFile,
@@ -27,6 +29,10 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 
 	it("verifies valid signatures and rejects tampering, cross-version, and cross-platform replays", async () => {
 		expect(isValidEd25519PublicKey(DEFAULT_UPDATER_PUBLIC_KEY)).toBe(true);
+		expect(isDesktopPlatformKey("win32-arm64")).toBe(true);
+		expect(currentDesktopPlatformKey("win32", "arm64")).toBe("win32-arm64");
+		expect(currentDesktopPlatformKey("win32", "x64")).toBe("win32-x64");
+		expect(currentDesktopPlatformKey("darwin", "arm64")).toBe("darwin-arm64");
 
 		const keys = generateEd25519KeyPair();
 		const otherKeys = generateEd25519KeyPair();
@@ -67,11 +73,20 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 			}),
 		).toBe(false);
 
-		// Cross-platform replay rejected
+		// Cross-platform replay rejected (including win32-x64 and win32-arm64)
 		expect(
 			verifyUpdatePayload({
 				version: "0.6.0",
 				platform: "win32-x64",
+				sha512Hex: verified.sha512Hex,
+				signatureBase64: signed.signature,
+				publicKeyBase64: keys.publicKeyBase64,
+			}),
+		).toBe(false);
+		expect(
+			verifyUpdatePayload({
+				version: "0.6.0",
+				platform: "win32-arm64",
 				sha512Hex: verified.sha512Hex,
 				signatureBase64: signed.signature,
 				publicKeyBase64: keys.publicKeyBase64,
@@ -118,10 +133,13 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 		tempDirs.push(dir);
 		const macBundle = join(dir, "neko-harness_0.6.0_arm64.app.tar.gz");
 		const winBundle = join(dir, "neko-harness_0.6.0_x64-setup.exe");
+		const winArmBundle = join(dir, "neko-harness_0.6.0_arm64-setup.exe");
 		await writeFile(macBundle, "mac-bytes");
 		await writeFile(winBundle, "win-bytes");
+		await writeFile(winArmBundle, "win-arm64-bytes");
 		const macHash = await computeFileSha512(macBundle);
 		const winHash = await computeFileSha512(winBundle);
+		const winArmHash = await computeFileSha512(winArmBundle);
 		const macSig = signUpdatePayload({
 			version: "0.6.0",
 			platform: "darwin-arm64",
@@ -134,6 +152,30 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 			sha512Hex: winHash.sha512Hex,
 			privateKeyBase64: keys.privateKeyBase64,
 		});
+		const winArmSig = signUpdatePayload({
+			version: "0.6.0",
+			platform: "win32-arm64",
+			sha512Hex: winArmHash.sha512Hex,
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		expect(
+			verifyUpdatePayload({
+				version: "0.6.0",
+				platform: "win32-arm64",
+				sha512Hex: winArmHash.sha512Hex,
+				signatureBase64: winArmSig,
+				publicKeyBase64: keys.publicKeyBase64,
+			}),
+		).toBe(true);
+		expect(
+			verifyUpdatePayload({
+				version: "0.6.0",
+				platform: "win32-x64",
+				sha512Hex: winArmHash.sha512Hex,
+				signatureBase64: winArmSig,
+				publicKeyBase64: keys.publicKeyBase64,
+			}),
+		).toBe(false);
 
 		expect(deriveOssBaseUrl({ OSS_BUCKET: "neko-dl", OSS_REGION: "cn-shanghai" })).toBe(
 			"https://neko-dl.oss-cn-shanghai.aliyuncs.com",
@@ -170,6 +212,12 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 					signature: winSig,
 					size: winHash.size,
 				},
+				{
+					platform: "win32-arm64",
+					fileName: "neko-harness_0.6.0_arm64-setup.exe",
+					signature: winArmSig,
+					size: winArmHash.size,
+				},
 			],
 		});
 
@@ -186,6 +234,13 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 			fallbackUrl: "https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_x64-setup.exe",
 			signature: winSig,
 			size: winHash.size,
+		});
+		expect(manifest.platforms["win32-arm64"]).toEqual({
+			url: "https://neko-dl.oss-cn-shanghai.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
+			fallbackUrl:
+				"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
+			signature: winArmSig,
+			size: winArmHash.size,
 		});
 
 		// Without OSS base URL, primary URL also points to GitHub Release

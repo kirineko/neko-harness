@@ -48,7 +48,8 @@ function bashBesideGit(gitExe: string): string | undefined {
 	const name = win32.basename(dir).toLowerCase();
 	if (name === "cmd") return win32.join(parent, "bin", "bash.exe");
 	if (name === "bin") {
-		const root = win32.basename(parent).toLowerCase() === "mingw64" ? win32.dirname(parent) : parent;
+		const parentName = win32.basename(parent).toLowerCase();
+		const root = parentName === "mingw64" || parentName === "clangarm64" ? win32.dirname(parent) : parent;
 		return win32.join(root, "bin", "bash.exe");
 	}
 	return undefined;
