@@ -106,8 +106,8 @@ export async function smokeTestPackagedGateway(
 ): Promise<void> {
 	const platform = options.platform ?? process.platform;
 	const ensure = options.ensureGateway ?? ensureNekoGateway;
-	// macOS Unix socket 路径受 sockaddr_un 103 字节上限约束，POSIX 上统一放在短路径 /tmp 下。
-	const tempRoot = platform === "win32" ? tmpdir() : "/tmp";
+	// macOS Unix socket 路径受 sockaddr_un 103 字节上限约束，POSIX 宿主上统一放在短路径 /tmp 下。
+	const tempRoot = process.platform === "win32" ? tmpdir() : "/tmp";
 	const tempDir = await mkdtemp(join(tempRoot, "neko-desktop-smoke-"));
 	const homeDir = join(tempDir, "home");
 	const workspaceDir = join(tempDir, "workspace");

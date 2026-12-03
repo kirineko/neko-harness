@@ -105,8 +105,11 @@ export function Icon({
 	);
 }
 export function useMobile(): boolean {
-	const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
+	const [mobile, setMobile] = useState(() =>
+		typeof window.matchMedia === "function" ? window.matchMedia(MOBILE_QUERY).matches : false,
+	);
 	useEffect(() => {
+		if (typeof window.matchMedia !== "function") return;
 		const query = window.matchMedia(MOBILE_QUERY);
 		const update = () => setMobile(query.matches);
 		query.addEventListener("change", update);
