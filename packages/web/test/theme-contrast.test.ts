@@ -30,8 +30,8 @@ function blockAfter(selector: RegExp): string {
 }
 
 const themeTokens: Record<Theme, Tokens> = {
-	sakura: declarations(blockAfter(/:root,\s*\[data-theme="sakura"\]\s*\{/)),
-	light: declarations(blockAfter(/^\[data-theme="light"\]\s*\{/m)),
+	light: declarations(blockAfter(/:root,\s*\[data-theme="light"\]\s*\{/)),
+	sakura: declarations(blockAfter(/^\[data-theme="sakura"\]\s*\{/m)),
 	dark: declarations(blockAfter(/^\[data-theme="dark"\]\s*\{/m)),
 };
 
@@ -101,10 +101,10 @@ for (const theme of THEMES) {
 	});
 }
 
-it("keeps the sakura copy of the palette identical to the @theme source", () => {
+it("keeps the light default copy of the palette identical to the @theme source", () => {
 	const source = declarations(blockAfter(/@theme\s*\{/));
 	for (const [name, color] of source) {
-		if (name.startsWith("--color-")) expect(themeTokens.sakura.get(name)).toBe(color);
+		if (name.startsWith("--color-")) expect(themeTokens.light.get(name)).toBe(color);
 	}
 });
 
@@ -114,12 +114,13 @@ it("defines the same tokens in every theme block", () => {
 	expect(names("dark").sort()).toEqual(names("sakura").sort());
 	const shadows = (theme: Theme) => [...themeTokens[theme].keys()].filter((name) => name.startsWith("--shadow-"));
 	expect(shadows("dark").sort()).toEqual(shadows("light").sort());
+	expect(shadows("sakura").sort()).toEqual(shadows("light").sort());
 });
 
 it("switches the native color scheme with the theme", () => {
-	expect(blockAfter(/:root,\s*\[data-theme="sakura"\]\s*\{/)).toContain("color-scheme: light");
+	expect(blockAfter(/:root,\s*\[data-theme="light"\]\s*\{/)).toContain("color-scheme: light");
 	expect(blockAfter(/^\[data-theme="dark"\]\s*\{/m)).toContain("color-scheme: dark");
-	expect(blockAfter(/^\[data-theme="light"\]\s*\{/m)).toContain("color-scheme: light");
+	expect(blockAfter(/^\[data-theme="sakura"\]\s*\{/m)).toContain("color-scheme: light");
 });
 
 it("dark: syntax highlight overrides stay readable on the code block background", () => {

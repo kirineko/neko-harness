@@ -12,6 +12,7 @@ import {
 import {
 	DESKTOP_RUNTIME_PACKAGE_NAME,
 	piEnvTargetDirName,
+	pruneRuntimeDependencies,
 	pruneRuntimePlatformBinaries,
 	verifyStagedRuntime,
 } from "../../../scripts/stage-desktop-runtime.ts";
@@ -148,6 +149,38 @@ describe("desktop runtime staging validation and electron-builder configuration"
 			await rm(join(nm, "ws-link"));
 		}
 
+		// Reject if frontend-only package or unpruned .d.ts / .map files leak into node_modules
+		await mkdir(join(nm, "mermaid"), { recursive: true });
+		await writeFile(join(nm, "mermaid", "package.json"), JSON.stringify({ name: "mermaid", version: "12.4.0" }));
+		await expect(
+			verifyStagedRuntime(runtimeDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/frontend-only packages: mermaid/);
+		await rm(join(nm, "mermaid"), { recursive: true, force: true });
+
+		await writeFile(join(nm, "ws", "index.d.ts"), "export type WS = unknown;\n");
+		await expect(
+			verifyStagedRuntime(runtimeDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/unpruned declaration\/sourcemap files/);
+		await rm(join(nm, "ws", "index.d.ts"));
+
+		await writeFile(join(nm, "ws", "index.js.map"), "{}");
+		await expect(
+			verifyStagedRuntime(runtimeDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/unpruned declaration\/sourcemap files/);
+		await rm(join(nm, "ws", "index.js.map"));
+
 		// Verify version mismatch rejection
 		await expect(
 			verifyStagedRuntime(runtimeDir, {
@@ -159,6 +192,94 @@ describe("desktop runtime staging validation and electron-builder configuration"
 
 		const pkgJson = JSON.parse(await readFile(join(runtimeDir, "package.json"), "utf8")) as { name: string };
 		expect(pkgJson.name).toBe(DESKTOP_RUNTIME_PACKAGE_NAME);
+	});
+
+	it("prunes unreachable frontend packages and non-runtime files while preserving transitive deps, LICENSE, and runtime entries", async () => {
+		const nm = await mkdtemp(join(tmpdir(), "neko-runtime-prune-"));
+		tempDirs.push(nm);
+
+		// Reachable root dep: root-a -> trans-b (and optional dep opt-c, plus nested dep -> hoisted-d)
+		await mkdir(join(nm, "root-a", "dist"), { recursive: true });
+		await mkdir(join(nm, "root-a", "src"), { recursive: true });
+		await mkdir(join(nm, "root-a", "node_modules", "nested-x"), { recursive: true });
+		await writeFile(
+			join(nm, "root-a", "package.json"),
+			JSON.stringify({
+				name: "root-a",
+				version: "1.0.0",
+				main: "dist/index.js",
+				dependencies: { "trans-b": "1.0.0" },
+				optionalDependencies: { "opt-c": "1.0.0" },
+			}),
+		);
+		await writeFile(join(nm, "root-a", "dist", "index.js"), "export const a = 1;\n");
+		await writeFile(join(nm, "root-a", "dist", "history.js"), "export const history = [];\n");
+		await writeFile(join(nm, "root-a", "dist", "changes.mjs"), "export const changes = [];\n");
+		await writeFile(join(nm, "root-a", "readme.json"), '{"keep":true}\n');
+		await writeFile(join(nm, "root-a", "dist", "index.d.ts"), "export declare const a: number;\n");
+		await writeFile(join(nm, "root-a", "dist", "index.js.map"), "{}");
+		await writeFile(join(nm, "root-a", "src", "index.ts"), "export const a: number = 1;\n");
+		await writeFile(join(nm, "root-a", "README.md"), "# root-a\n");
+		await writeFile(join(nm, "root-a", "CHANGELOG.md"), "# changes\n");
+		await writeFile(join(nm, "root-a", "HISTORY"), "v1.0.0\n");
+		await writeFile(join(nm, "root-a", "LICENSE"), "MIT\n");
+		await writeFile(
+			join(nm, "root-a", "node_modules", "nested-x", "package.json"),
+			JSON.stringify({ name: "nested-x", version: "1.0.0", dependencies: { "hoisted-d": "1.0.0" } }),
+		);
+		await writeFile(join(nm, "root-a", "node_modules", "nested-x", "types.d.mts"), "export {};\n");
+
+		// Package whose main explicitly points into src/ must keep src/
+		await mkdir(join(nm, "trans-b", "src"), { recursive: true });
+		await writeFile(
+			join(nm, "trans-b", "package.json"),
+			JSON.stringify({ name: "trans-b", version: "1.0.0", main: "src/index.js" }),
+		);
+		await writeFile(join(nm, "trans-b", "src", "index.js"), "export const b = 2;\n");
+
+		await mkdir(join(nm, "opt-c"), { recursive: true });
+		await writeFile(join(nm, "opt-c", "package.json"), JSON.stringify({ name: "opt-c", version: "1.0.0" }));
+		await writeFile(join(nm, "opt-c", "index.cjs"), "module.exports = 3;\n");
+
+		await mkdir(join(nm, "hoisted-d"), { recursive: true });
+		await writeFile(join(nm, "hoisted-d", "package.json"), JSON.stringify({ name: "hoisted-d", version: "1.0.0" }));
+		await writeFile(join(nm, "hoisted-d", "index.js"), "export const d = 4;\n");
+
+		// Unreachable workspace frontend packages & pnpm dot metadata
+		await mkdir(join(nm, "mermaid", "dist"), { recursive: true });
+		await writeFile(join(nm, "mermaid", "package.json"), JSON.stringify({ name: "mermaid", version: "12.4.0" }));
+		await mkdir(join(nm, "@mermaid-js", "parser"), { recursive: true });
+		await writeFile(
+			join(nm, "@mermaid-js", "parser", "package.json"),
+			JSON.stringify({ name: "@mermaid-js/parser", version: "0.6.0" }),
+		);
+		await writeFile(join(nm, ".modules.yaml"), "hoisted: true\n");
+
+		await pruneRuntimeDependencies(nm, { "root-a": "1.0.0" });
+
+		// Unreachable frontend packages and empty scopes are removed
+		expect(existsSync(join(nm, "mermaid"))).toBe(false);
+		expect(existsSync(join(nm, "@mermaid-js"))).toBe(false);
+		expect(existsSync(join(nm, ".modules.yaml"))).toBe(false);
+
+		// Reachable packages, runtime JS/JSON (even named history.js/changes.mjs/readme.json), LICENSE, and referenced src/ are preserved
+		expect(existsSync(join(nm, "root-a", "dist", "index.js"))).toBe(true);
+		expect(existsSync(join(nm, "root-a", "dist", "history.js"))).toBe(true);
+		expect(existsSync(join(nm, "root-a", "dist", "changes.mjs"))).toBe(true);
+		expect(existsSync(join(nm, "root-a", "readme.json"))).toBe(true);
+		expect(existsSync(join(nm, "root-a", "LICENSE"))).toBe(true);
+		expect(existsSync(join(nm, "trans-b", "src", "index.js"))).toBe(true);
+		expect(existsSync(join(nm, "opt-c", "index.cjs"))).toBe(true);
+		expect(existsSync(join(nm, "hoisted-d", "index.js"))).toBe(true);
+
+		// Non-runtime files and unreferenced src/ are removed
+		expect(existsSync(join(nm, "root-a", "dist", "index.d.ts"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "dist", "index.js.map"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "src"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "README.md"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "CHANGELOG.md"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "HISTORY"))).toBe(false);
+		expect(existsSync(join(nm, "root-a", "node_modules", "nested-x", "types.d.mts"))).toBe(false);
 	});
 
 	it("resolves packaged desktop layouts across platforms and catches missing runtime node_modules after packing", async () => {

@@ -128,9 +128,9 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 
 ## Web 外观
 
-- 主题（樱花 sakura 默认 / 纸白 light / 夜墨 dark）与聊天排版（字体、字号、字重、行高）只存浏览器 localStorage `neko.appearance`，不经 gateway、不提升应用协议、不影响 TUI/移动端。设置页 `/settings/appearance`，偏好权威是 `lib/appearance.ts`（取值列表、逐项回落、`storage` 事件跨标签页同步）。
+- 主题（纸白 light 默认 / 樱花 sakura / 夜墨 dark）与聊天排版（字体、字号、字重、行高）只存浏览器 localStorage `neko.appearance`，不经 gateway、不提升应用协议、不影响 TUI/移动端。设置页 `/settings/appearance`，偏好权威是 `lib/appearance.ts`（取值列表、逐项回落、`storage` 事件跨标签页同步）。
 - 生效方式是 `<html>` 上的 `data-theme` / `data-chat-font|size|weight|leading`（默认值省略属性）；`index.html` 首屏内联脚本只搬运匹配 `/^[a-z0-9-]{1,16}$/` 的字符串，样式表不认识的值等于默认。
-- 三套主题共用 `styles.css` 的同一批 token 名，只换值：`[data-theme]` 块覆盖色阶（深色主题色阶反相）、派生 token（渐变、`--on-accent`、`--focus-ring`、diff 色、阴影等）。组件里不要写 `text-white`、`bg-white` 等字面量色（二维码除外），用 token。阴影 token 在每个主题块写字面量（`var()` 会在 `:root` 上提前解析）。sakura 色阶在 `@theme` 与 `[data-theme="sakura"]` 各有一份，由 `theme-contrast.test.ts` 对拍；该测试同时按主题守护关键色对 WCAG 对比度，改色值时以它为准。
+- 三套主题共用 `styles.css` 的同一批 token 名，只换值：`[data-theme]` 块覆盖色阶（深色主题色阶反相）、派生 token（渐变、`--on-accent`、`--focus-ring`、diff 色、阴影等）。组件里不要写 `text-white`、`bg-white` 等字面量色（二维码除外），用 token。阴影 token 在每个主题块写字面量（`var()` 会在 `:root` 上提前解析）。默认主题 light 的色阶在 `@theme` 与 `:root, [data-theme="light"]` 各有一份，由 `theme-contrast.test.ts` 对拍；该测试同时按主题守护关键色对 WCAG 对比度，改色值时以它为准。
 - 聊天排版只作用于 `.bubble-user` / `.bubble-assistant` / `.md` 正文 / `.composer-input`，经 `--chat-*` 变量；代码块、工具卡、侧栏不变。字体只用系统字体栈，不打包字体文件。
 
 ## Web 右侧面板宽度

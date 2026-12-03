@@ -10,6 +10,22 @@ const DEFAULT_REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 export const DESKTOP_RUNTIME_PACKAGE_NAME = "neko-harness-desktop-runtime";
 
+/** 仅用于前端构建的包绝不允许混入桌面端内置运行时 node_modules。 */
+export const DISALLOWED_FRONTEND_RUNTIME_PACKAGES = [
+	"mermaid",
+	"@mermaid-js/parser",
+	"highlight.js",
+	"katex",
+	"react",
+	"react-dom",
+	"es-toolkit",
+	"cytoscape",
+	"elkjs",
+] as const;
+
+const NON_RUNTIME_FILE_RE = /(\.d\.[cm]?ts|\.map)$/i;
+const PRUNABLE_DOC_FILE_RE = /^(readme|changelog|changes|history)(\.(md|markdown|txt|rst))?$/i;
+
 export function piEnvTargetDirName(platform: NodeJS.Platform, arch: string): string {
 	const osName = platform === "win32" ? "windows" : platform;
 	return `pi-env-${osName}-${arch}`;
@@ -30,6 +46,186 @@ export async function findSymlinks(dir: string): Promise<string[]> {
 				found.push(full);
 			} else if (info.isDirectory()) {
 				await walk(full);
+			}
+		}
+	};
+	if (existsSync(dir)) await walk(dir);
+	return found;
+}
+
+type PackageManifest = {
+	readonly main?: unknown;
+	readonly module?: unknown;
+	readonly exports?: unknown;
+	readonly bin?: unknown;
+	readonly dependencies?: Readonly<Record<string, string>>;
+	readonly optionalDependencies?: Readonly<Record<string, string>>;
+};
+
+async function readPackageManifest(pkgDir: string): Promise<PackageManifest | null> {
+	const pkgPath = join(pkgDir, "package.json");
+	if (!existsSync(pkgPath)) return null;
+	try {
+		return JSON.parse(await readFile(pkgPath, "utf8")) as PackageManifest;
+	} catch {
+		return null;
+	}
+}
+
+async function listPackageDirs(nodeModulesDir: string): Promise<{ readonly name: string; readonly dir: string }[]> {
+	if (!existsSync(nodeModulesDir)) return [];
+	const results: { name: string; dir: string }[] = [];
+	for (const entry of await readdir(nodeModulesDir)) {
+		if (entry.startsWith(".")) continue;
+		const full = join(nodeModulesDir, entry);
+		const info = await lstat(full);
+		if (!info.isDirectory()) continue;
+		if (entry.startsWith("@")) {
+			for (const sub of await readdir(full)) {
+				const subFull = join(full, sub);
+				const subInfo = await lstat(subFull);
+				if (subInfo.isDirectory()) {
+					results.push({ name: `${entry}/${sub}`, dir: subFull });
+				}
+			}
+		} else {
+			results.push({ name: entry, dir: full });
+		}
+	}
+	return results;
+}
+
+function enqueueManifestDeps(pkg: PackageManifest, queue: string[], visited: ReadonlySet<string>): void {
+	for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})]) {
+		if (!visited.has(dep)) queue.push(dep);
+	}
+}
+
+async function collectNestedManifestDeps(pkgDir: string, queue: string[], visited: ReadonlySet<string>): Promise<void> {
+	const nestedNm = join(pkgDir, "node_modules");
+	if (!existsSync(nestedNm)) return;
+	for (const nested of await listPackageDirs(nestedNm)) {
+		const nestedPkg = await readPackageManifest(nested.dir);
+		if (nestedPkg) enqueueManifestDeps(nestedPkg, queue, visited);
+		await collectNestedManifestDeps(nested.dir, queue, visited);
+	}
+}
+
+async function shouldPrunePackageSrcDir(pkgDir: string, pkg: PackageManifest | null): Promise<boolean> {
+	const srcDir = join(pkgDir, "src");
+	if (!existsSync(srcDir)) return false;
+	const srcInfo = await lstat(srcDir);
+	if (!srcInfo.isDirectory()) return false;
+	if (!pkg) return false;
+	const entryRefs = JSON.stringify({
+		main: pkg.main ?? null,
+		module: pkg.module ?? null,
+		exports: pkg.exports ?? null,
+		bin: pkg.bin ?? null,
+	});
+	if (/["'./]src(?:["'/\\]|$)/i.test(entryRefs)) return false;
+	const entries = await readdir(pkgDir);
+	const hasCompiledOutput = entries.some(
+		(name) => name === "dist" || name === "lib" || name === "build" || /\.[cm]?js$/i.test(name),
+	);
+	return hasCompiledOutput;
+}
+
+async function prunePackageNonRuntimeFiles(pkgDir: string): Promise<void> {
+	const pkg = await readPackageManifest(pkgDir);
+	if (await shouldPrunePackageSrcDir(pkgDir, pkg)) {
+		await rm(join(pkgDir, "src"), { recursive: true, force: true });
+	}
+	const walk = async (current: string): Promise<void> => {
+		for (const name of await readdir(current)) {
+			const full = join(current, name);
+			const info = await lstat(full);
+			if (info.isDirectory()) {
+				if (name === "node_modules") {
+					for (const nested of await listPackageDirs(full)) {
+						await prunePackageNonRuntimeFiles(nested.dir);
+					}
+				} else {
+					await walk(full);
+				}
+			} else if (info.isFile()) {
+				if (NON_RUNTIME_FILE_RE.test(name) || PRUNABLE_DOC_FILE_RE.test(name)) {
+					await rm(full, { force: true });
+				}
+			}
+		}
+	};
+	await walk(pkgDir);
+}
+
+/**
+ * 精简桌面内置运行时 node_modules：
+ * 1. 从根生产依赖出发沿 dependencies / optionalDependencies 做 BFS，只保留可达包，剔除被 workspace hoist 进来的前端构建包；
+ * 2. 在保留的包内安全删除 .d.ts / .d.mts / .d.cts / .map、文档与未被引用的 TypeScript src/ 源码目录（保留 LICENSE / package.json）。
+ */
+export async function pruneRuntimeDependencies(
+	nodeModulesDir: string,
+	rootDependencies: Readonly<Record<string, string>> = manifest.dependencies,
+): Promise<void> {
+	if (!existsSync(nodeModulesDir)) return;
+
+	const reachable = new Set<string>();
+	const queue = Object.keys(rootDependencies);
+	while (queue.length > 0) {
+		const name = queue.shift();
+		if (!name || reachable.has(name)) continue;
+		const pkgDir = join(nodeModulesDir, ...name.split("/"));
+		const pkg = await readPackageManifest(pkgDir);
+		if (!pkg) continue;
+		reachable.add(name);
+		enqueueManifestDeps(pkg, queue, reachable);
+		await collectNestedManifestDeps(pkgDir, queue, reachable);
+	}
+
+	for (const entry of await readdir(nodeModulesDir)) {
+		const full = join(nodeModulesDir, entry);
+		if (entry.startsWith(".")) {
+			await rm(full, { recursive: true, force: true });
+			continue;
+		}
+		const info = await lstat(full);
+		if (!info.isDirectory()) {
+			await rm(full, { force: true });
+			continue;
+		}
+		if (entry.startsWith("@")) {
+			const subs = await readdir(full);
+			for (const sub of subs) {
+				const pkgName = `${entry}/${sub}`;
+				if (!reachable.has(pkgName)) {
+					await rm(join(full, sub), { recursive: true, force: true });
+				}
+			}
+			const remaining = await readdir(full);
+			if (remaining.length === 0) {
+				await rm(full, { recursive: true, force: true });
+			}
+		} else if (!reachable.has(entry)) {
+			await rm(full, { recursive: true, force: true });
+		}
+	}
+
+	for (const pkg of await listPackageDirs(nodeModulesDir)) {
+		await prunePackageNonRuntimeFiles(pkg.dir);
+	}
+}
+
+async function findDisallowedNonRuntimeFiles(dir: string): Promise<string[]> {
+	const found: string[] = [];
+	const walk = async (current: string): Promise<void> => {
+		for (const name of await readdir(current)) {
+			const full = join(current, name);
+			const info = await lstat(full);
+			if (info.isDirectory()) {
+				await walk(full);
+			} else if (info.isFile() && NON_RUNTIME_FILE_RE.test(name)) {
+				found.push(full);
+				if (found.length >= 10) return;
 			}
 		}
 	};
@@ -112,6 +308,20 @@ export async function verifyStagedRuntime(
 	const symlinks = await findSymlinks(nodeModulesDir);
 	if (symlinks.length > 0) {
 		throw new Error(`Staged runtime node_modules contains symlinks: ${symlinks.slice(0, 5).join(", ")}`);
+	}
+
+	const leakedFrontend = DISALLOWED_FRONTEND_RUNTIME_PACKAGES.filter((name) =>
+		existsSync(join(nodeModulesDir, ...name.split("/"))),
+	);
+	if (leakedFrontend.length > 0) {
+		throw new Error(`Staged runtime node_modules contains frontend-only packages: ${leakedFrontend.join(", ")}`);
+	}
+
+	const nonRuntimeFiles = await findDisallowedNonRuntimeFiles(nodeModulesDir);
+	if (nonRuntimeFiles.length > 0) {
+		throw new Error(
+			`Staged runtime node_modules contains unpruned declaration/sourcemap files: ${nonRuntimeFiles.slice(0, 5).join(", ")}`,
+		);
 	}
 
 	// 验证目标平台 pi-env 守护进程二进制存在且无异平台残留
@@ -290,6 +500,7 @@ export async function stageDesktopRuntime(
 	await mkdir(dirname(nodeModulesDir), { recursive: true });
 	await runPnpmHoistedProdInstall(repoRoot, nodeModulesDir, options.offline ?? true);
 	await pruneRuntimePlatformBinaries(nodeModulesDir, platform, arch);
+	await pruneRuntimeDependencies(nodeModulesDir, manifest.dependencies);
 	await verifyStagedRuntime(runtimeDir, { platform, arch });
 	return runtimeDir;
 }

@@ -15,8 +15,8 @@ import { type PlainKey, type Translate, useT } from "../lib/i18n/index.ts";
 import { Markdown } from "./markdown";
 
 const THEME_OPTIONS: readonly { id: Theme; label: PlainKey; blurb: PlainKey }[] = [
-	{ id: "sakura", label: "appearance.theme.sakura", blurb: "appearance.theme.sakuraBlurb" },
 	{ id: "light", label: "appearance.theme.light", blurb: "appearance.theme.lightBlurb" },
+	{ id: "sakura", label: "appearance.theme.sakura", blurb: "appearance.theme.sakuraBlurb" },
 	{ id: "dark", label: "appearance.theme.dark", blurb: "appearance.theme.darkBlurb" },
 ];
 

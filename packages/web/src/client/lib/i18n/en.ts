@@ -166,9 +166,9 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 
 	"appearance.theme": "Theme",
 	"appearance.theme.sakura": "Sakura",
-	"appearance.theme.sakuraBlurb": "Blue-pink-white light theme, default",
+	"appearance.theme.sakuraBlurb": "Blue-pink-white light theme",
 	"appearance.theme.light": "Paper",
-	"appearance.theme.lightBlurb": "Neutral cool grey-white, restrained",
+	"appearance.theme.lightBlurb": "Neutral cool grey-white, default",
 	"appearance.theme.dark": "Ink",
 	"appearance.theme.darkBlurb": "Dark blue-grey, easy on the eyes at night",
 	"appearance.previewUser": "Hi",

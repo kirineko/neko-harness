@@ -9,8 +9,9 @@ import type { BrowserWindowConstructorOptions, TitleBarOverlayOptions } from "el
 
 export const DESKTOP_TITLEBAR_HEIGHT = 44;
 
-export const DESKTOP_THEMES = ["sakura", "light", "dark"] as const;
+export const DESKTOP_THEMES = ["light", "sakura", "dark"] as const;
 export type DesktopThemeId = (typeof DESKTOP_THEMES)[number];
+export const DEFAULT_DESKTOP_THEME: DesktopThemeId = "light";
 
 export type DesktopWindowChromePalette = {
 	readonly backgroundColor: string;
@@ -50,7 +51,7 @@ export function parseDesktopTheme(raw: unknown): DesktopThemeId {
 	if (typeof raw === "string" && (DESKTOP_THEMES as readonly string[]).includes(raw)) {
 		return raw as DesktopThemeId;
 	}
-	return "sakura";
+	return DEFAULT_DESKTOP_THEME;
 }
 
 export function desktopTitleBarOverlay(theme: DesktopThemeId): TitleBarOverlayOptions {
@@ -64,7 +65,7 @@ export function desktopTitleBarOverlay(theme: DesktopThemeId): TitleBarOverlayOp
 
 export function buildWindowChromeOptions(
 	platform: NodeJS.Platform,
-	theme: DesktopThemeId = "sakura",
+	theme: DesktopThemeId = DEFAULT_DESKTOP_THEME,
 ): Pick<
 	BrowserWindowConstructorOptions,
 	"backgroundColor" | "titleBarStyle" | "trafficLightPosition" | "titleBarOverlay" | "autoHideMenuBar"

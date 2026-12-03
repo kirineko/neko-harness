@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_STORAGE_PATH, normalizeWorkspace } from "@neko-harness/core/workspace";
+import { DEFAULT_STORAGE_PATH } from "@neko-harness/core/workspace";
 import {
 	createDesktopLocalApiContext,
 	createOpenService,
@@ -25,6 +24,7 @@ import { WINDOWS_UPDATE_ENV } from "./updater-apply.ts";
 import { cleanupStaleUpdateTempFiles } from "./updater-cleanup.ts";
 import {
 	buildWindowChromeOptions,
+	DEFAULT_DESKTOP_THEME,
 	DESKTOP_THEME_PALETTES,
 	type DesktopThemeId,
 	type DesktopWindowState,
@@ -38,6 +38,7 @@ import {
 	windowStatePath,
 	writeWindowState,
 } from "./window-state.ts";
+import { resolveDesktopWorkspaceRoot } from "./workspace-root.ts";
 
 const APP_NAME = "neko harness";
 const APP_URL = `${DESKTOP_APP_ORIGIN}/`;
@@ -95,7 +96,7 @@ async function bootstrap(): Promise<void> {
 	const runtimePaths = resolveRuntimePaths();
 	const storagePath = process.env.NEKO_STORAGE_PATH ?? DEFAULT_STORAGE_PATH;
 	const nekoDir = dirname(storagePath);
-	const workspaceRoot = normalizeWorkspace(process.env.NEKO_DESKTOP_CWD ?? homedir());
+	const workspaceRoot = resolveDesktopWorkspaceRoot();
 	const mergedEnv = await loadLoginShellEnv();
 
 	const gatewayState: DesktopGatewayState = await startDesktopGateway({
@@ -158,7 +159,7 @@ async function bootstrap(): Promise<void> {
 
 	const stateFile = windowStatePath(nekoDir);
 	const initialWindowState = await readWindowState(stateFile);
-	let currentTheme: DesktopThemeId = initialWindowState?.theme ?? "sakura";
+	let currentTheme: DesktopThemeId = initialWindowState?.theme ?? DEFAULT_DESKTOP_THEME;
 	nativeTheme.themeSource = DESKTOP_THEME_PALETTES[currentTheme].nativeThemeSource;
 
 	const persistWindow = (win: BrowserWindow): void => {

@@ -162,9 +162,9 @@ export const zh = {
 
 	"appearance.theme": "主题",
 	"appearance.theme.sakura": "樱花",
-	"appearance.theme.sakuraBlurb": "蓝粉白浅色，默认",
+	"appearance.theme.sakuraBlurb": "蓝粉白浅色",
 	"appearance.theme.light": "纸白",
-	"appearance.theme.lightBlurb": "中性冷灰白，克制",
+	"appearance.theme.lightBlurb": "中性冷灰白，默认",
 	"appearance.theme.dark": "夜墨",
 	"appearance.theme.darkBlurb": "深蓝灰深色，夜间友好",
 	"appearance.previewUser": "你好",

@@ -273,7 +273,7 @@ it("renders nested mermaid blocks via Portal and re-renders when theme changes",
 		await flush();
 		const svgInList = mounted.host.querySelector('ul li [data-testid="mermaid-svg"] svg');
 		expect(svgInList).not.toBeNull();
-		expect(svgInList?.getAttribute("data-theme")).toBe("#eff8fe");
+		expect(svgInList?.getAttribute("data-theme")).toBe("#ecfafb");
 
 		await act(async () => {
 			appearanceStore().set({ theme: "dark" });

@@ -11,47 +11,47 @@
  */
 
 @theme {
-	/* 基底：白 / 近白 */
-	--color-base: #fefcfe;
+	/* 基底：纸白（默认主题基准色，与 :root, [data-theme="light"] 严格对齐） */
+	--color-base: #f7f8fa;
 	--color-surface: #ffffff;
 	/* 强调底色（如 tianyi-700 徽章）上的文字色；随主题变化 */
 	--color-on-accent: #ffffff;
 
-	/* 樱花粉 sakura（H 6.2） */
-	--color-sakura-50: #fff1f3;
-	--color-sakura-100: #ffe5ea;
-	--color-sakura-200: #ffd1da;
-	--color-sakura-300: #ffb7c5;
-	--color-sakura-400: #ed9bac;
-	--color-sakura-500: #da7f93;
-	--color-sakura-600: #c26279;
-	--color-sakura-700: #a74660;
-	--color-sakura-800: #8b314a;
-	--color-sakura-900: #6e1d36;
+	/* 主强调色阶（纸白主题占 sakura 位：靛蓝） */
+	--color-sakura-50: #f1f2fe;
+	--color-sakura-100: #e5e7fd;
+	--color-sakura-200: #cfd3fb;
+	--color-sakura-300: #aab1f5;
+	--color-sakura-400: #8b93ec;
+	--color-sakura-500: #6c73de;
+	--color-sakura-600: #5559c9;
+	--color-sakura-700: #4343ab;
+	--color-sakura-800: #363788;
+	--color-sakura-900: #2a2b6a;
 
-	/* 天依蓝 tianyi（H 232.7） */
-	--color-tianyi-50: #eff8fe;
-	--color-tianyi-100: #dcf3ff;
-	--color-tianyi-200: #b4e6ff;
-	--color-tianyi-300: #66ccff;
-	--color-tianyi-400: #3db5eb;
-	--color-tianyi-500: #059fd7;
-	--color-tianyi-600: #0086bf;
-	--color-tianyi-700: #006ea7;
-	--color-tianyi-800: #00598f;
-	--color-tianyi-900: #004778;
+	/* 辅助强调色阶（纸白主题占 tianyi 位：青） */
+	--color-tianyi-50: #ecfafb;
+	--color-tianyi-100: #d3f3f6;
+	--color-tianyi-200: #a8e6ec;
+	--color-tianyi-300: #6dd1db;
+	--color-tianyi-400: #38b8c6;
+	--color-tianyi-500: #1d9bab;
+	--color-tianyi-600: #0f7f8f;
+	--color-tianyi-700: #0b6676;
+	--color-tianyi-800: #0a5160;
+	--color-tianyi-900: #093f4b;
 
-	/* 正文墨色（带一点紫灰倾向，H 320） */
-	--color-ink-50: #f7f4f8;
-	--color-ink-100: #f0ebf1;
-	--color-ink-200: #e2dbe4;
-	--color-ink-300: #c9bfcb;
-	--color-ink-400: #9e95a0;
-	--color-ink-500: #7a717c;
-	--color-ink-600: #6a5f6c;
-	--color-ink-700: #554857;
-	--color-ink-800: #443947;
-	--color-ink-900: #322b34;
+	/* 正文墨色（中性冷灰） */
+	--color-ink-50: #f6f7f9;
+	--color-ink-100: #eceef2;
+	--color-ink-200: #dde0e6;
+	--color-ink-300: #c2c7d0;
+	--color-ink-400: #98a0ad;
+	--color-ink-500: #68707e;
+	--color-ink-600: #565d6b;
+	--color-ink-700: #434956;
+	--color-ink-800: #323843;
+	--color-ink-900: #222731;
 
 	/*
 	 * 字号阶梯（全站唯一来源，组件只引用档位，不写一次性 px）：
@@ -79,13 +79,12 @@
 	--radius-card: 1rem;
 	--radius-bubble: 1.25rem;
 
-	/* 柔和投影：粉调为主，气泡按角色分色 */
-	--shadow-soft: 0 2px 10px 0 oklch(0.53 0.13 6.2 / 0.08);
-	--shadow-bubble: 0 2px 14px 0 oklch(0.53 0.13 6.2 / 0.1), 0 1px 3px 0 oklch(0.43 0.14 232.7 / 0.06);
-	--shadow-bubble-user: 0 3px 16px 0 oklch(0.53 0.13 6.2 / 0.16), 0 1px 4px 0 oklch(0.53 0.13 6.2 / 0.1);
-	--shadow-bubble-assistant:
-		0 3px 16px 0 oklch(0.43 0.14 232.7 / 0.12), 0 1px 4px 0 oklch(0.53 0.13 6.2 / 0.06);
-	--shadow-lift: 0 10px 32px 0 oklch(0.53 0.13 6.2 / 0.14);
+	/* 柔和投影：中性冷灰与靛蓝调（纸白默认） */
+	--shadow-soft: 0 2px 10px 0 rgb(30 40 70 / 0.07);
+	--shadow-bubble: 0 2px 14px 0 rgb(30 40 70 / 0.08), 0 1px 3px 0 rgb(30 40 70 / 0.05);
+	--shadow-bubble-user: 0 3px 16px 0 rgb(67 67 171 / 0.14), 0 1px 4px 0 rgb(67 67 171 / 0.08);
+	--shadow-bubble-assistant: 0 3px 16px 0 rgb(30 40 70 / 0.09), 0 1px 4px 0 rgb(30 40 70 / 0.05);
+	--shadow-lift: 0 10px 32px 0 rgb(30 40 70 / 0.14);
 
 	--font-sans:
 		"SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system,
@@ -116,77 +115,16 @@
 }
 
 /*
- * 主题（外观设置，lib/appearance.ts）：<html data-theme="sakura|light|dark">，缺省 = sakura。
- * 三块共用同一批 token 名，只换值：色阶、派生 token 与阴影。sakura 的色阶在 @theme 里是 Tailwind
+ * 主题（外观设置，lib/appearance.ts）：<html data-theme="light|sakura|dark">，缺省 = light（纸白）。
+ * 三块共用同一批 token 名，只换值：色阶、派生 token 与阴影。light 的色阶在 @theme 里是 Tailwind
  * 生成工具类的来源，这里再复制一份，是为了让设置页预览卡（节点上写 data-theme）在任何当前主题下
- * 都能显示 sakura 本色；两处一致由 test/theme-contrast.test.ts 守护。
+ * 都能显示各主题本色；两处一致由 test/theme-contrast.test.ts 守护。
  * 深色主题的色阶「反相」：50 最接近背景、900 对比最高，使 `bg-sakura-100 text-sakura-800`
  * 这类既有组合在深色下仍是「底色 + 可读文字」。阴影 token 引用不了 var()（会在 :root 上提前解析），
  * 所以在每个主题块里写字面量。
  */
+/* 纸白（默认）：中性冷灰白，靛蓝（占 sakura 位）+ 青（占 tianyi 位） */
 :root,
-[data-theme="sakura"] {
-	color-scheme: light;
-	--color-base: #fefcfe;
-	--color-surface: #ffffff;
-	--color-on-accent: #ffffff;
-	--color-sakura-50: #fff1f3;
-	--color-sakura-100: #ffe5ea;
-	--color-sakura-200: #ffd1da;
-	--color-sakura-300: #ffb7c5;
-	--color-sakura-400: #ed9bac;
-	--color-sakura-500: #da7f93;
-	--color-sakura-600: #c26279;
-	--color-sakura-700: #a74660;
-	--color-sakura-800: #8b314a;
-	--color-sakura-900: #6e1d36;
-	--color-tianyi-50: #eff8fe;
-	--color-tianyi-100: #dcf3ff;
-	--color-tianyi-200: #b4e6ff;
-	--color-tianyi-300: #66ccff;
-	--color-tianyi-400: #3db5eb;
-	--color-tianyi-500: #059fd7;
-	--color-tianyi-600: #0086bf;
-	--color-tianyi-700: #006ea7;
-	--color-tianyi-800: #00598f;
-	--color-tianyi-900: #004778;
-	--color-ink-50: #f7f4f8;
-	--color-ink-100: #f0ebf1;
-	--color-ink-200: #e2dbe4;
-	--color-ink-300: #c9bfcb;
-	--color-ink-400: #9e95a0;
-	--color-ink-500: #7a717c;
-	--color-ink-600: #6a5f6c;
-	--color-ink-700: #554857;
-	--color-ink-800: #443947;
-	--color-ink-900: #322b34;
-	--body-gradient: linear-gradient(150deg, #ffffff 0%, #fff5f8 42%, #eff9ff 100%);
-	--logo-gradient: linear-gradient(115deg, #c26279 0%, #da7f93 35%, #059fd7 100%);
-	--whale-outline: #12265e;
-	--whale-eye: #0b1942;
-	--whale-body: #356bf6;
-	--whale-shine: #82b4ff;
-	--whale-spout: #7cc8ff;
-	--whale-belly: #ffffff;
-	--whale-belly-shade: #bce4ff;
-	--whale-cheek: #ff9bb3;
-	--wordmark-top: #2862df;
-	--wordmark-start: #3874eb;
-	--wordmark-mid: #7aa9f7;
-	--wordmark-end: #bfd9fa;
-	--highlight-inset: rgb(255 255 255 / 0.75);
-	--mix-base: white;
-	--overlay: rgb(50 43 52 / 0.33);
-	--diff-add: #117555;
-	--diff-add-bg: oklch(0.5 0.1 165 / 0.08);
-	--diff-del: #8b314a;
-	--diff-del-bg: oklch(0.53 0.13 6.2 / 0.08);
-	--focus-ring: #d0728a;
-	--scrollbar: #ffd1da;
-	--scrollbar-hover: #ffb7c5;
-}
-
-/* 纸白：中性冷灰白，靛蓝（占 sakura 位）+ 青（占 tianyi 位） */
 [data-theme="light"] {
 	color-scheme: light;
 	--color-base: #f7f8fa;
@@ -251,6 +189,74 @@
 	--shadow-bubble-user: 0 3px 16px 0 rgb(67 67 171 / 0.14), 0 1px 4px 0 rgb(67 67 171 / 0.08);
 	--shadow-bubble-assistant: 0 3px 16px 0 rgb(30 40 70 / 0.09), 0 1px 4px 0 rgb(30 40 70 / 0.05);
 	--shadow-lift: 0 10px 32px 0 rgb(30 40 70 / 0.14);
+}
+
+/* 樱花：蓝粉白浅色，樱花粉 + 天依蓝 */
+[data-theme="sakura"] {
+	color-scheme: light;
+	--color-base: #fefcfe;
+	--color-surface: #ffffff;
+	--color-on-accent: #ffffff;
+	--color-sakura-50: #fff1f3;
+	--color-sakura-100: #ffe5ea;
+	--color-sakura-200: #ffd1da;
+	--color-sakura-300: #ffb7c5;
+	--color-sakura-400: #ed9bac;
+	--color-sakura-500: #da7f93;
+	--color-sakura-600: #c26279;
+	--color-sakura-700: #a74660;
+	--color-sakura-800: #8b314a;
+	--color-sakura-900: #6e1d36;
+	--color-tianyi-50: #eff8fe;
+	--color-tianyi-100: #dcf3ff;
+	--color-tianyi-200: #b4e6ff;
+	--color-tianyi-300: #66ccff;
+	--color-tianyi-400: #3db5eb;
+	--color-tianyi-500: #059fd7;
+	--color-tianyi-600: #0086bf;
+	--color-tianyi-700: #006ea7;
+	--color-tianyi-800: #00598f;
+	--color-tianyi-900: #004778;
+	--color-ink-50: #f7f4f8;
+	--color-ink-100: #f0ebf1;
+	--color-ink-200: #e2dbe4;
+	--color-ink-300: #c9bfcb;
+	--color-ink-400: #9e95a0;
+	--color-ink-500: #7a717c;
+	--color-ink-600: #6a5f6c;
+	--color-ink-700: #554857;
+	--color-ink-800: #443947;
+	--color-ink-900: #322b34;
+	--body-gradient: linear-gradient(150deg, #ffffff 0%, #fff5f8 42%, #eff9ff 100%);
+	--logo-gradient: linear-gradient(115deg, #c26279 0%, #da7f93 35%, #059fd7 100%);
+	--whale-outline: #12265e;
+	--whale-eye: #0b1942;
+	--whale-body: #356bf6;
+	--whale-shine: #82b4ff;
+	--whale-spout: #7cc8ff;
+	--whale-belly: #ffffff;
+	--whale-belly-shade: #bce4ff;
+	--whale-cheek: #ff9bb3;
+	--wordmark-top: #2862df;
+	--wordmark-start: #3874eb;
+	--wordmark-mid: #7aa9f7;
+	--wordmark-end: #bfd9fa;
+	--highlight-inset: rgb(255 255 255 / 0.75);
+	--mix-base: white;
+	--overlay: rgb(50 43 52 / 0.33);
+	--diff-add: #117555;
+	--diff-add-bg: oklch(0.5 0.1 165 / 0.08);
+	--diff-del: #8b314a;
+	--diff-del-bg: oklch(0.53 0.13 6.2 / 0.08);
+	--focus-ring: #d0728a;
+	--scrollbar: #ffd1da;
+	--scrollbar-hover: #ffb7c5;
+	--shadow-soft: 0 2px 10px 0 oklch(0.53 0.13 6.2 / 0.08);
+	--shadow-bubble: 0 2px 14px 0 oklch(0.53 0.13 6.2 / 0.1), 0 1px 3px 0 oklch(0.43 0.14 232.7 / 0.06);
+	--shadow-bubble-user: 0 3px 16px 0 oklch(0.53 0.13 6.2 / 0.16), 0 1px 4px 0 oklch(0.53 0.13 6.2 / 0.1);
+	--shadow-bubble-assistant:
+		0 3px 16px 0 oklch(0.43 0.14 232.7 / 0.12), 0 1px 4px 0 oklch(0.53 0.13 6.2 / 0.06);
+	--shadow-lift: 0 10px 32px 0 oklch(0.53 0.13 6.2 / 0.14);
 }
 
 /*
@@ -2130,4 +2136,29 @@ body.is-resizing-panel * {
 }
 [data-desktop-platform="win32"] .skills-detail-header :is(a, button) {
 	-webkit-app-region: no-drag;
+}
+
+/* 聊天页右侧面板（工作区 / 后台任务 / 子智能体）：44px 拖拽区 + 避让系统窗口控制按钮 */
+[data-desktop-platform] .right-panel-header {
+	min-height: var(--desktop-titlebar-h);
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform] .right-panel-header :is(button, a, input, select) {
+	-webkit-app-region: no-drag;
+}
+[data-desktop-platform="win32"] .right-panel-header {
+	padding-right: calc(16px + var(--desktop-inset-right));
+}
+@media (min-width: 1024px) {
+	/* 宽屏展开右侧面板时主顶栏不再贴窗口最右边，释放原本为窗口按钮预留的右侧空白 */
+	[data-desktop-platform="win32"] .topbar[data-right-panel-open="true"] {
+		padding-right: 16px;
+	}
+}
+@media (max-width: 1023.999px) {
+	/* 900px–1023px 覆盖层态下 macOS 左侧同步避让红绿灯 */
+	[data-desktop-platform="darwin"] .right-panel-header {
+		padding-left: calc(16px + var(--desktop-inset-left));
+	}
 }

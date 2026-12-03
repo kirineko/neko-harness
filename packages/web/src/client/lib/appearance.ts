@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 
 export const APPEARANCE_KEY = "neko.appearance";
 
-export const THEMES = ["sakura", "light", "dark"] as const;
+export const THEMES = ["light", "sakura", "dark"] as const;
 export const FONTS = ["sans", "serif", "mono"] as const;
 export const SIZES = ["13", "14", "16", "18"] as const;
 export const WEIGHTS = ["regular", "medium", "semibold"] as const;
@@ -29,7 +29,7 @@ export type Appearance = {
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
-	theme: "sakura",
+	theme: "light",
 	font: "sans",
 	size: "14",
 	weight: "regular",

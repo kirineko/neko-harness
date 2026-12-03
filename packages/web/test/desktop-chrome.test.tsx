@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +48,9 @@ const { TopBar } = await import("../src/client/components/top-bar.tsx");
 const { SessionList } = await import("../src/client/components/session-list.tsx");
 const { SettingsShell } = await import("../src/client/components/settings-shell.tsx");
 const { SkillsPage } = await import("../src/client/pages/skills-page.tsx");
+const { WorkspacePanel } = await import("../src/client/components/workspace-panel.tsx");
+const { JobPanel } = await import("../src/client/components/job-panel.tsx");
+const { SubagentPanel } = await import("../src/client/components/subagent-panel.tsx");
 
 function makeMemoryStorage(): Storage {
 	const map = new Map<string, string>();
@@ -161,7 +165,7 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		expect(document.documentElement.getAttribute(DESKTOP_PLATFORM_ATTR)).toBe("darwin");
 		expect(document.documentElement.hasAttribute(DESKTOP_FULLSCREEN_ATTR)).toBe(false);
 		expect(setWindowTheme).toHaveBeenCalledTimes(1);
-		expect(setWindowTheme).toHaveBeenLastCalledWith("sakura");
+		expect(setWindowTheme).toHaveBeenLastCalledWith("light");
 
 		emitWindowState({ platform: "darwin", fullScreen: true });
 		expect(document.documentElement.getAttribute(DESKTOP_FULLSCREEN_ATTR)).toBe("true");
@@ -177,9 +181,9 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		expect(setWindowTheme).toHaveBeenCalledTimes(2);
 		expect(setWindowTheme).toHaveBeenLastCalledWith("dark");
 
-		appearance.set({ theme: "light" });
+		appearance.set({ theme: "sakura" });
 		expect(setWindowTheme).toHaveBeenCalledTimes(3);
-		expect(setWindowTheme).toHaveBeenLastCalledWith("light");
+		expect(setWindowTheme).toHaveBeenLastCalledWith("sakura");
 
 		stop();
 		expect(document.documentElement.hasAttribute(DESKTOP_PLATFORM_ATTR)).toBe(false);
@@ -194,13 +198,13 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		const win = makeBridge("win32");
 		const stopWin = startDesktopChrome({ bridge: win.bridge, doc: document, appearance });
 		expect(document.documentElement.getAttribute(DESKTOP_PLATFORM_ATTR)).toBe("win32");
-		expect(win.setWindowTheme).toHaveBeenCalledWith("sakura");
+		expect(win.setWindowTheme).toHaveBeenCalledWith("light");
 		stopWin();
 
 		const linux = makeBridge("linux");
 		const stopLinux = startDesktopChrome({ bridge: linux.bridge, doc: document, appearance });
 		expect(document.documentElement.hasAttribute(DESKTOP_PLATFORM_ATTR)).toBe(false);
-		expect(linux.setWindowTheme).toHaveBeenCalledWith("sakura");
+		expect(linux.setWindowTheme).toHaveBeenCalledWith("light");
 		stopLinux();
 		appearance.stop();
 	});
@@ -273,5 +277,65 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		const skills = await mount(React.createElement(SkillsPage));
 		expect(skills.host.querySelector("header.skills-header")).not.toBeNull();
 		await skills.unmount();
+	});
+
+	it("marks right panel headers and topbar right-panel state for Windows/macOS window-button avoidance", async () => {
+		const topbarClosed = await mount(
+			React.createElement(TopBar, { conn: "ready", rightPanelOpen: false, onToggleSessions: () => {} }),
+		);
+		expect(topbarClosed.host.querySelector("header.topbar")?.getAttribute("data-right-panel-open")).toBe("false");
+		await topbarClosed.unmount();
+
+		const topbarOpen = await mount(
+			React.createElement(TopBar, { conn: "ready", rightPanelOpen: true, onToggleSessions: () => {} }),
+		);
+		expect(topbarOpen.host.querySelector("header.topbar")?.getAttribute("data-right-panel-open")).toBe("true");
+		await topbarOpen.unmount();
+
+		const workspace = await mount(
+			React.createElement(WorkspacePanel, {
+				sessionId: "s1",
+				open: true,
+				onClose: () => {},
+				changes: undefined,
+			}),
+		);
+		const wsHeader = workspace.host.querySelector(".right-panel-header[data-right-panel-header]");
+		expect(wsHeader).not.toBeNull();
+		expect(wsHeader?.querySelector("button")).not.toBeNull();
+		await workspace.unmount();
+
+		const jobs = await mount(
+			React.createElement(JobPanel, {
+				sessionId: "s1",
+				jobs: [],
+				open: true,
+				onClose: () => {},
+			}),
+		);
+		const jobsHeader = jobs.host.querySelector(".right-panel-header[data-right-panel-header]");
+		expect(jobsHeader).not.toBeNull();
+		expect(jobsHeader?.querySelector("button")).not.toBeNull();
+		await jobs.unmount();
+
+		const subagents = await mount(
+			React.createElement(SubagentPanel, {
+				entries: [],
+				selected: null,
+				open: true,
+				onSelect: () => {},
+				onClose: () => {},
+			}),
+		);
+		const subHeader = subagents.host.querySelector(".right-panel-header[data-right-panel-header]");
+		expect(subHeader).not.toBeNull();
+		expect(subHeader?.querySelector("button")).not.toBeNull();
+		await subagents.unmount();
+
+		const css = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+		expect(css).toContain('[data-desktop-platform="win32"] .right-panel-header');
+		expect(css).toContain("padding-right: calc(16px + var(--desktop-inset-right));");
+		expect(css).toContain('[data-desktop-platform="win32"] .topbar[data-right-panel-open="true"]');
+		expect(css).toContain('[data-desktop-platform="darwin"] .right-panel-header');
 	});
 });

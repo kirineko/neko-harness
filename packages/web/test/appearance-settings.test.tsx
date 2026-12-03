@@ -56,7 +56,7 @@ beforeEach(() => {
 it("shows the defaults, with a disabled reset and no text inputs", async () => {
 	const view = await mount(React.createElement(AppearancePanel, { store: newStore() }));
 	expect(view.host.querySelector('input[type="text"], textarea')).toBeNull();
-	expect(radio(view.host, "appearance-theme", "sakura").checked).toBe(true);
+	expect(radio(view.host, "appearance-theme", "light").checked).toBe(true);
 	expect(radio(view.host, "appearance-font", "sans").checked).toBe(true);
 	expect(radio(view.host, "appearance-size", "14").checked).toBe(true);
 	expect(radio(view.host, "appearance-weight", "regular").checked).toBe(true);
@@ -69,19 +69,19 @@ it("shows the defaults, with a disabled reset and no text inputs", async () => {
 it("saves and applies each choice immediately and updates the sample", async () => {
 	const store = newStore();
 	const view = await mount(React.createElement(AppearancePanel, { store }));
-	await click(radio(view.host, "appearance-theme", "light"));
+	await click(radio(view.host, "appearance-theme", "sakura"));
 	await click(radio(view.host, "appearance-size", "16"));
 	await click(radio(view.host, "appearance-font", "serif"));
 	await click(radio(view.host, "appearance-weight", "semibold"));
 	await click(radio(view.host, "appearance-leading", "relaxed"));
 	const html = document.documentElement;
-	expect(html.getAttribute("data-theme")).toBe("light");
+	expect(html.getAttribute("data-theme")).toBe("sakura");
 	expect(html.getAttribute("data-chat-size")).toBe("16");
 	expect(html.getAttribute("data-chat-font")).toBe("serif");
 	expect(html.getAttribute("data-chat-weight")).toBe("semibold");
 	expect(html.getAttribute("data-chat-leading")).toBe("relaxed");
 	expect(JSON.parse(dom.window.localStorage.getItem(APPEARANCE_KEY) ?? "{}")).toMatchObject({
-		theme: "light",
+		theme: "sakura",
 		size: "16",
 		font: "serif",
 	});
@@ -103,7 +103,7 @@ it("restores the defaults and clears the saved preference", async () => {
 	expect(store.get()).toEqual(DEFAULT_APPEARANCE);
 	expect(dom.window.localStorage.getItem(APPEARANCE_KEY)).toBeNull();
 	expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
-	expect(radio(view.host, "appearance-theme", "sakura").checked).toBe(true);
+	expect(radio(view.host, "appearance-theme", "light").checked).toBe(true);
 	expect(resetButton(view.host).disabled).toBe(true);
 	await view.unmount();
 });
@@ -111,7 +111,7 @@ it("restores the defaults and clears the saved preference", async () => {
 it("previews every theme with its own data-theme regardless of the active one", async () => {
 	const view = await mount(React.createElement(AppearancePanel, { store: newStore() }));
 	const previews = [...view.host.querySelectorAll("[data-theme]")].map((el) => el.getAttribute("data-theme"));
-	expect(previews).toEqual(["sakura", "light", "dark"]);
+	expect(previews).toEqual(["light", "sakura", "dark"]);
 	await view.unmount();
 });
 

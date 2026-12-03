@@ -59,10 +59,10 @@ it("persists changes, removes the item on reset and notifies subscribers", () =>
 	});
 	let calls = 0;
 	store.subscribe(() => calls++);
-	store.set({ theme: "light" });
-	expect(store.get().theme).toBe("light");
-	expect(JSON.parse(dom.window.localStorage.getItem(APPEARANCE_KEY) ?? "{}").theme).toBe("light");
-	store.set({ theme: "light" });
+	store.set({ theme: "sakura" });
+	expect(store.get().theme).toBe("sakura");
+	expect(JSON.parse(dom.window.localStorage.getItem(APPEARANCE_KEY) ?? "{}").theme).toBe("sakura");
+	store.set({ theme: "sakura" });
 	expect(calls).toBe(1);
 	store.reset();
 	expect(dom.window.localStorage.getItem(APPEARANCE_KEY)).toBeNull();

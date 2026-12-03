@@ -238,7 +238,10 @@ export function SubagentPanel({
 				onCommit={panelWidth.commit}
 				onReset={panelWidth.reset}
 			/>
-			<div className="flex items-center justify-between border-b border-sakura-200 px-4 py-1.5">
+			<div
+				data-right-panel-header
+				className="right-panel-header flex items-center justify-between border-b border-sakura-200 px-4 py-1.5"
+			>
 				<strong className="text-sm text-ink-800">{t("subagent.title")}</strong>
 				<button
 					ref={closeButton}

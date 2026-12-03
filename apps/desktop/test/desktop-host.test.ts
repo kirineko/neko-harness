@@ -1,4 +1,5 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ApplicationProtocolError } from "@neko-harness/core/application-version";
@@ -15,6 +16,7 @@ import { createNekoAppRequestHandler } from "../src/protocol-handler.ts";
 import { loadLoginShellEnv, parseDelimitedEnvOutput } from "../src/shell-env.ts";
 import {
 	buildWindowChromeOptions,
+	DEFAULT_DESKTOP_THEME,
 	DESKTOP_THEME_PALETTES,
 	DESKTOP_TITLEBAR_HEIGHT,
 	desktopTitleBarOverlay,
@@ -26,6 +28,7 @@ import {
 	resolveWindowBounds,
 	writeWindowState,
 } from "../src/window-state.ts";
+import { DEFAULT_DESKTOP_WORKSPACE_DIR_NAME, resolveDesktopWorkspaceRoot } from "../src/workspace-root.ts";
 
 describe("desktop host core modules", () => {
 	const tempDirs: string[] = [];
@@ -379,14 +382,15 @@ describe("desktop host core modules", () => {
 
 	describe("integrated desktop window chrome configuration", () => {
 		it("builds hidden titlebar options per platform and aligns theme palettes", () => {
+			expect(DEFAULT_DESKTOP_THEME).toBe("light");
 			expect(parseDesktopTheme("sakura")).toBe("sakura");
 			expect(parseDesktopTheme("light")).toBe("light");
 			expect(parseDesktopTheme("dark")).toBe("dark");
-			expect(parseDesktopTheme("unknown")).toBe("sakura");
-			expect(parseDesktopTheme(null)).toBe("sakura");
+			expect(parseDesktopTheme("unknown")).toBe("light");
+			expect(parseDesktopTheme(null)).toBe("light");
 
-			expect(buildWindowChromeOptions("darwin", "sakura")).toEqual({
-				backgroundColor: DESKTOP_THEME_PALETTES.sakura.backgroundColor,
+			expect(buildWindowChromeOptions("darwin")).toEqual({
+				backgroundColor: DESKTOP_THEME_PALETTES.light.backgroundColor,
 				titleBarStyle: "hidden",
 				trafficLightPosition: { x: 16, y: 16 },
 			});
@@ -414,6 +418,52 @@ describe("desktop host core modules", () => {
 			});
 			expect(DESKTOP_THEME_PALETTES.dark.nativeThemeSource).toBe("dark");
 			expect(DESKTOP_THEME_PALETTES.sakura.nativeThemeSource).toBe("light");
+		});
+	});
+
+	describe("default isolated desktop workspace root", () => {
+		it("creates ~/neko_workspace when absent, reuses it when present, honors NEKO_DESKTOP_CWD, and fails on file conflict", async () => {
+			const fakeHome = await mkdtemp(join(tmpdir(), "neko-desk-home-"));
+			const customDir = await mkdtemp(join(tmpdir(), "neko-desk-custom-"));
+			tempDirs.push(fakeHome, customDir);
+
+			const expectedDefault = join(fakeHome, DEFAULT_DESKTOP_WORKSPACE_DIR_NAME);
+			expect(existsSync(expectedDefault)).toBe(false);
+
+			// First launch creates ~/neko_workspace automatically instead of using fakeHome directly
+			const first = resolveDesktopWorkspaceRoot({ homeDir: fakeHome, env: {} });
+			expect(existsSync(expectedDefault)).toBe(true);
+			expect(first).toBe(await realpath(expectedDefault));
+			expect(first).not.toBe(await realpath(fakeHome));
+
+			// Subsequent launch reuses existing directory idempotently
+			const second = resolveDesktopWorkspaceRoot({ homeDir: fakeHome, env: {} });
+			expect(second).toBe(first);
+
+			// Explicit NEKO_DESKTOP_CWD overrides default without creating neko_workspace in another home
+			const anotherHome = await mkdtemp(join(tmpdir(), "neko-desk-home2-"));
+			tempDirs.push(anotherHome);
+			const overridden = resolveDesktopWorkspaceRoot({
+				homeDir: anotherHome,
+				env: { NEKO_DESKTOP_CWD: customDir },
+			});
+			expect(overridden).toBe(await realpath(customDir));
+			expect(existsSync(join(anotherHome, DEFAULT_DESKTOP_WORKSPACE_DIR_NAME))).toBe(false);
+
+			// Regular file occupying ~/neko_workspace must fail cleanly instead of falling back to homeDir
+			const conflictHome = await mkdtemp(join(tmpdir(), "neko-desk-conflict-"));
+			tempDirs.push(conflictHome);
+			await writeFile(join(conflictHome, DEFAULT_DESKTOP_WORKSPACE_DIR_NAME), "not a directory");
+			expect(() => resolveDesktopWorkspaceRoot({ homeDir: conflictHome, env: {} })).toThrow(
+				/Default desktop workspace is not available/,
+			);
+
+			// Also ensure an existing nested workspace passed via env works cleanly
+			const nested = join(customDir, "project-a");
+			await mkdir(nested, { recursive: true });
+			expect(resolveDesktopWorkspaceRoot({ homeDir: anotherHome, env: { NEKO_DESKTOP_CWD: nested } })).toBe(
+				await realpath(nested),
+			);
 		});
 	});
 });

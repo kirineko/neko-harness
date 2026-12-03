@@ -119,7 +119,9 @@ export function ChatPage() {
 	useEffect(() => {
 		setSidebarOpen(!mobile);
 	}, [mobile]);
-	const approvalInPanel = narrow && !!panels[currentSessionId ?? ""]?.open;
+	const subagentOpen = !!panels[currentSessionId ?? ""]?.open;
+	const rightPanelOpen = jobsOpen || workspaceOpen || subagentOpen;
+	const approvalInPanel = narrow && subagentOpen;
 	const busy = view?.busy ?? false;
 	const status = view?.status ?? null;
 
@@ -132,6 +134,7 @@ export function ChatPage() {
 			<div className="flex min-w-0 flex-1 flex-col">
 				<TopBar
 					sidebarOpen={sidebarOpen}
+					rightPanelOpen={rightPanelOpen}
 					conn={phase}
 					onToggleSessions={() => setSidebarOpen(!sidebarOpen)}
 					jobsOpen={jobsOpen}

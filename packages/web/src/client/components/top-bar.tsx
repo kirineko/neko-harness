@@ -19,6 +19,7 @@ export function TopBar(props: {
 	conn: ConnPhase;
 	onToggleSessions: () => void;
 	sidebarOpen?: boolean;
+	rightPanelOpen?: boolean;
 	onToggleJobs?: () => void;
 	jobsOpen?: boolean;
 	todos?: { open: boolean; onToggle: () => void; panelId: string };
@@ -36,7 +37,11 @@ export function TopBar(props: {
 	const hideDesktopToggle = getDesktopPlatform() !== null && desktopSidebarOpen;
 	return (
 		<>
-			<header className="chrome topbar" data-sidebar-open={desktopSidebarOpen ? "true" : "false"}>
+			<header
+				className="chrome topbar"
+				data-sidebar-open={desktopSidebarOpen ? "true" : "false"}
+				data-right-panel-open={props.rightPanelOpen ? "true" : "false"}
+			>
 				{!hideDesktopToggle && (
 					<button
 						type="button"
