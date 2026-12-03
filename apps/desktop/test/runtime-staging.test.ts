@@ -1,7 +1,14 @@
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { GatewayHandle } from "@neko-harness/web";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+	resolvePackagedDesktopLayout,
+	smokeTestPackagedGateway,
+	verifyPackagedDesktopRuntime,
+} from "../../../scripts/package-desktop.ts";
 import {
 	DESKTOP_RUNTIME_PACKAGE_NAME,
 	piEnvTargetDirName,
@@ -24,8 +31,6 @@ const builderConfig = JSON.parse(readFileSyncHelper()) as {
 	nsis: { oneClick: boolean; perMachine: boolean; allowToChangeInstallationDirectory: boolean; artifactName: string };
 };
 
-import { readFileSync } from "node:fs";
-
 function readFileSyncHelper(): string {
 	return readFileSync(new URL("../electron-builder.json", import.meta.url), "utf8");
 }
@@ -45,6 +50,10 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		expect(builderConfig.productName).toBe("neko harness");
 		expect(builderConfig.asar).toBe(true);
 		expect(builderConfig.extraResources).toContainEqual({ from: "build/runtime", to: "runtime" });
+		expect(builderConfig.extraResources).toContainEqual({
+			from: "build/runtime/node_modules",
+			to: "runtime/node_modules",
+		});
 		expect(builderConfig.mac.identity).toBe("-");
 		expect(builderConfig.mac.artifactName).toMatch(/^neko-harness_/);
 		expect(builderConfig.mac.artifactName).not.toContain(" ");
@@ -150,5 +159,146 @@ describe("desktop runtime staging validation and electron-builder configuration"
 
 		const pkgJson = JSON.parse(await readFile(join(runtimeDir, "package.json"), "utf8")) as { name: string };
 		expect(pkgJson.name).toBe(DESKTOP_RUNTIME_PACKAGE_NAME);
+	});
+
+	it("resolves packaged desktop layouts across platforms and catches missing runtime node_modules after packing", async () => {
+		const releaseDir = await mkdtemp(join(tmpdir(), "neko-packaged-verify-"));
+		tempDirs.push(releaseDir);
+
+		const macLayout = resolvePackagedDesktopLayout(releaseDir, "darwin", "arm64");
+		expect(macLayout).toEqual({
+			appDir: join(releaseDir, "mac-arm64", "neko harness.app"),
+			runtimeDir: join(releaseDir, "mac-arm64", "neko harness.app", "Contents", "Resources", "runtime"),
+			binaryPath: join(releaseDir, "mac-arm64", "neko harness.app", "Contents", "MacOS", "neko harness"),
+		});
+		const winLayout = resolvePackagedDesktopLayout(releaseDir, "win32", "x64");
+		expect(winLayout).toEqual({
+			appDir: join(releaseDir, "win-unpacked"),
+			runtimeDir: join(releaseDir, "win-unpacked", "resources", "runtime"),
+			binaryPath: join(releaseDir, "win-unpacked", "neko harness.exe"),
+		});
+		const linuxLayout = resolvePackagedDesktopLayout(releaseDir, "linux", "x64");
+		expect(linuxLayout).toEqual({
+			appDir: join(releaseDir, "linux-unpacked"),
+			runtimeDir: join(releaseDir, "linux-unpacked", "resources", "runtime"),
+			binaryPath: join(releaseDir, "linux-unpacked", "neko harness"),
+		});
+
+		// Missing packaged app fails cleanly
+		await expect(
+			verifyPackagedDesktopRuntime(releaseDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/Packaged desktop app directory not found/);
+
+		// Create packaged macOS bundle WITHOUT runtime/node_modules (reproduces the electron-builder filter bug)
+		await mkdir(join(macLayout.runtimeDir, "skills"), { recursive: true });
+		await mkdir(join(macLayout.runtimeDir, "client"), { recursive: true });
+		await mkdir(dirname(macLayout.binaryPath), { recursive: true });
+		await writeFile(macLayout.binaryPath, "bin");
+		await writeFile(join(macLayout.runtimeDir, "gateway.js"), "export {};\n");
+		await writeFile(join(macLayout.runtimeDir, "gateway-main.js"), "export {};\n");
+		await writeFile(join(macLayout.runtimeDir, "client", "index.html"), "<!doctype html>");
+		await writeFile(
+			join(macLayout.runtimeDir, "package.json"),
+			JSON.stringify({ name: DESKTOP_RUNTIME_PACKAGE_NAME, type: "module", version: "0.6.0" }),
+		);
+
+		await expect(
+			verifyPackagedDesktopRuntime(releaseDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/missing required path: node_modules/);
+
+		// Populate runtime/node_modules -> post-pack verification passes
+		const nm = join(macLayout.runtimeDir, "node_modules");
+		await mkdir(join(nm, "@earendil-works/pi-codemode/dist/runtime"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-codemode/dist/runtime/worker.js"), "export {};\n");
+		await mkdir(join(nm, "@silvia-odwyer/photon"), { recursive: true });
+		await writeFile(join(nm, "@silvia-odwyer/photon/photon_rs_bg.wasm"), "wasm");
+		await mkdir(join(nm, "@earendil-works/pi-env/bin/pi-env-darwin-arm64"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-env/bin/pi-env-darwin-arm64/pi-env"), "bin");
+		await mkdir(join(nm, "@img/sharp-darwin-arm64"), { recursive: true });
+		await mkdir(join(nm, "ws"), { recursive: true });
+		await writeFile(join(nm, "ws/package.json"), JSON.stringify({ name: "ws", version: "8.21.0" }));
+
+		await expect(
+			verifyPackagedDesktopRuntime(releaseDir, {
+				platform: "darwin",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).resolves.toEqual(macLayout);
+	});
+
+	it("runs packaged gateway smoke test with ELECTRON_RUN_AS_NODE, isolated storage, and clear failure diagnostics", async () => {
+		const layout = resolvePackagedDesktopLayout("/fake/release", "darwin", "arm64");
+		let closed = 0;
+		let observedTempDir = "";
+
+		await smokeTestPackagedGateway(layout, {
+			platform: "darwin",
+			port: 19999,
+			ensureGateway: async (opts) => {
+				observedTempDir = dirname(opts.storagePath);
+				expect(existsSync(observedTempDir)).toBe(true);
+				expect(opts.env?.ELECTRON_RUN_AS_NODE).toBe("1");
+				expect(opts.env?.HOME).toBe(join(observedTempDir, "home"));
+				expect(opts.env?.USERPROFILE).toBe(join(observedTempDir, "home"));
+				expect(opts.credentialsPath).toBe(join(observedTempDir, "credentials.json"));
+				expect(opts.port).toBe(19999);
+				expect(opts.command?.(["--host", "127.0.0.1"])).toEqual({
+					binary: layout.binaryPath,
+					args: [join(layout.runtimeDir, "gateway.js"), "--host", "127.0.0.1"],
+				});
+				return {
+					serverId: "smoke-srv",
+					socketPath: join(observedTempDir, "smoke-srv.sock"),
+					wsUrl: "ws://127.0.0.1:19999",
+					spawned: {} as GatewayHandle["spawned"],
+					async close() {
+						closed++;
+					},
+				};
+			},
+		});
+		expect(closed).toBe(1);
+		expect(existsSync(observedTempDir)).toBe(false);
+
+		// Reusing an existing gateway must be rejected
+		await expect(
+			smokeTestPackagedGateway(layout, {
+				platform: "win32",
+				ensureGateway: async (opts) => {
+					expect(opts.port).toBeUndefined();
+					return {
+						serverId: "reused-srv",
+						socketPath: undefined,
+						wsUrl: "ws://127.0.0.1:45678",
+						spawned: null,
+						async close() {},
+					};
+				},
+			}),
+		).rejects.toThrow(/reused an existing gateway/);
+
+		// Startup failure includes captured gateway log tail and cleans up temp dir
+		let failedTempDir = "";
+		await expect(
+			smokeTestPackagedGateway(layout, {
+				platform: "darwin",
+				port: 19998,
+				ensureGateway: async (opts) => {
+					failedTempDir = dirname(opts.storagePath);
+					opts.onLog?.("ERR_MODULE_NOT_FOUND: Cannot find package '@earendil-works/chord'");
+					throw new Error("neko gateway 子进程提前退出（code 1）");
+				},
+			}),
+		).rejects.toThrow(/Packaged desktop gateway smoke test failed:.*ERR_MODULE_NOT_FOUND/s);
+		expect(existsSync(failedTempDir)).toBe(false);
 	});
 });

@@ -1,7 +1,9 @@
 import * as childProcess from "node:child_process";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectNekoGateway, startGateway } from "@neko-harness/gateway";
 import { describe, expect, it, vi } from "vitest";
@@ -158,4 +160,69 @@ describe.skipIf(IS_WINDOWS)("POSIX Web gateway readiness", () => {
 			await cleanup(target);
 		}
 	}, 15_000);
+});
+
+describe("gateway early-exit diagnostics", () => {
+	it("includes bounded stderr diagnostics on early exit even without onLog, and falls back when silent", async () => {
+		const dir = await mkdtemp(join(IS_WINDOWS ? tmpdir() : "/tmp", "neko-gw-early-exit-"));
+		try {
+			// 1. Node-style stack trace on stderr -> surfaces the real error message, not just stack frames
+			await expect(
+				ensureNekoGateway({
+					storagePath: join(dir, "neko.sqlite"),
+					serverId: "diag-stack",
+					socketPath: join(dir, "diag-stack.sock"),
+					port: 18991,
+					spawnTimeoutMs: 5_000,
+					command: () => ({
+						binary: process.execPath,
+						args: [
+							"-e",
+							[
+								"console.error(\"Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@earendil-works/chord'\");",
+								"for (let i = 0; i < 12; i++) console.error('    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:763:56)');",
+								"console.error('Node.js v24.22.3');",
+								"process.exit(1);",
+							].join("\n"),
+						],
+					}),
+				}),
+			).rejects.toThrow(/neko gateway 子进程提前退出（code 1）：.*ERR_MODULE_NOT_FOUND.*@earendil-works\/chord/);
+
+			// 2. Oversized stderr output is bounded
+			const hugeErr = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-huge",
+				socketPath: join(dir, "diag-huge.sock"),
+				port: 18992,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: ["-e", "console.error('FATAL_PREFIX:' + 'x'.repeat(2000)); process.exit(2);"],
+				}),
+			}).catch((error: unknown) => error);
+			expect(hugeErr).toBeInstanceOf(Error);
+			const hugeMessage = (hugeErr as Error).message;
+			expect(hugeMessage).toContain("neko gateway 子进程提前退出（code 2）：");
+			expect(hugeMessage).toContain("FATAL_PREFIX:");
+			expect(hugeMessage.length).toBeLessThan(460);
+
+			// 3. Silent early exit retains the fallback hint
+			await expect(
+				ensureNekoGateway({
+					storagePath: join(dir, "neko.sqlite"),
+					serverId: "diag-silent",
+					socketPath: join(dir, "diag-silent.sock"),
+					port: 18993,
+					spawnTimeoutMs: 5_000,
+					command: () => ({
+						binary: process.execPath,
+						args: ["-e", "process.exit(1);"],
+					}),
+				}),
+			).rejects.toThrow(/neko gateway 子进程提前退出（code 1），详见上方日志。/);
+		} finally {
+			await rm(dir, { recursive: true, force: true }).catch(() => {});
+		}
+	});
 });

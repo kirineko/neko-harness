@@ -14,6 +14,10 @@
 			"to": "runtime"
 		},
 		{
+			"from": "build/runtime/node_modules",
+			"to": "runtime/node_modules"
+		},
+		{
 			"from": "build/icons/icon.png",
 			"to": "icons/icon.png"
 		}

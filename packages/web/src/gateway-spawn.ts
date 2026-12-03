@@ -59,6 +59,10 @@ export type GatewayHandle = {
 const SERVER_ID_FILENAME = "gateway-server-id";
 const PROBE_INTERVAL_MS = 400;
 const PROBE_TIMEOUT_MS = 5_000;
+const EARLY_EXIT_CLOSE_GRACE_MS = 200;
+const MAX_CAPTURED_LOG_LINES = 40;
+const MAX_CAPTURED_LINE_CHARS = 300;
+const MAX_EARLY_EXIT_DIAGNOSTIC_CHARS = 400;
 
 export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<GatewayHandle> {
 	const timeoutMs = options.spawnTimeoutMs ?? 30_000;
@@ -74,7 +78,7 @@ export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<
 		}
 		throwIfAborted(options.signal);
 		const child = spawnGatewayProcess(options, null, serverId);
-		pipeChildLogs(child, options.onLog);
+		const logs = captureChildLogs(child, options.onLog);
 		let spawnError: Error | undefined;
 		child.on("error", (error: Error) => {
 			spawnError = error;
@@ -85,9 +89,7 @@ export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<
 				throwIfAborted(options.signal);
 				if (spawnError !== undefined) throw spawnError;
 				if (child.exitCode !== null || child.signalCode !== null) {
-					throw new Error(
-						`neko gateway 子进程提前退出（code ${child.exitCode}），详见上方日志。端口文件可能被其他实例占用。`,
-					);
+					throw formatEarlyExitError(child, await logs.summary(), "端口文件可能被其他实例占用。");
 				}
 				const wsUrl = await readGatewayPortFile(nekoDir, serverId);
 				if (wsUrl !== undefined) {
@@ -126,7 +128,7 @@ export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<
 
 	throwIfAborted(options.signal);
 	const child = spawnGatewayProcess(options, socketPath, serverId);
-	pipeChildLogs(child, options.onLog);
+	const logs = captureChildLogs(child, options.onLog);
 	let spawnError: Error | undefined;
 	child.on("error", (error: Error) => {
 		spawnError = error;
@@ -138,9 +140,7 @@ export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<
 			throwIfAborted(options.signal);
 			if (spawnError !== undefined) throw spawnError;
 			if (child.exitCode !== null || child.signalCode !== null) {
-				throw new Error(
-					`neko gateway 子进程提前退出（code ${child.exitCode}），详见上方日志。地址可能被其他实例占用。`,
-				);
+				throw formatEarlyExitError(child, await logs.summary(), "地址可能被其他实例占用。");
 			}
 			try {
 				if ((await probeGateway(socketPath, serverId, timeoutAt)) && (await probeWs(wsUrl, serverId, timeoutAt)))
@@ -188,18 +188,98 @@ function spawnGatewayProcess(options: GatewayEnsureOptions, socketPath: string |
 	});
 }
 
-function pipeChildLogs(child: ChildProcess, onLog: ((line: string) => void) | undefined): void {
-	if (onLog === undefined) return;
-	child.stdout?.on("data", (chunk: Buffer) => {
-		for (const line of chunk.toString("utf8").split("\n")) {
-			if (line.trim() !== "") onLog(line);
+type ChildLogCapture = {
+	summary(): Promise<string>;
+};
+
+function pushBoundedLine(target: string[], rawLine: string): void {
+	const trimmed = rawLine.trim();
+	if (trimmed === "") return;
+	const bounded = trimmed.length > MAX_CAPTURED_LINE_CHARS ? `${trimmed.slice(0, MAX_CAPTURED_LINE_CHARS)}…` : trimmed;
+	target.push(bounded);
+	if (target.length > MAX_CAPTURED_LOG_LINES) target.shift();
+}
+
+function summarizeCapturedLines(lines: readonly string[]): string {
+	if (lines.length === 0) return "";
+	const meaningful = lines.filter(
+		(line) => !/^at\s+/.test(line) && !/^Node\.js v\d/.test(line) && !/^[\^{}]+$/.test(line),
+	);
+	const source = meaningful.length > 0 ? meaningful : lines;
+	const selected: string[] = [];
+	let length = 0;
+	for (let i = source.length - 1; i >= 0; i--) {
+		const line = source[i]!;
+		const nextLength = selected.length === 0 ? line.length : length + 3 + line.length;
+		if (nextLength > MAX_EARLY_EXIT_DIAGNOSTIC_CHARS) {
+			if (selected.length === 0) {
+				selected.unshift(`${line.slice(0, MAX_EARLY_EXIT_DIAGNOSTIC_CHARS - 1)}…`);
+			}
+			break;
 		}
+		selected.unshift(line);
+		length = nextLength;
+	}
+	return selected.join(" | ");
+}
+
+function captureChildLogs(child: ChildProcess, onLog: ((line: string) => void) | undefined): ChildLogCapture {
+	const stderrLines: string[] = [];
+	const stdoutLines: string[] = [];
+	const attach = (stream: NodeJS.ReadableStream | null, target: string[]): void => {
+		if (stream === null) return;
+		let pending = "";
+		stream.on("data", (chunk: Buffer | string) => {
+			pending += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+			const parts = pending.split(/\r?\n/);
+			pending = parts.pop() ?? "";
+			for (const line of parts) {
+				pushBoundedLine(target, line);
+				if (onLog !== undefined && line.trim() !== "") onLog(line);
+			}
+		});
+		stream.on("end", () => {
+			if (pending !== "") {
+				pushBoundedLine(target, pending);
+				if (onLog !== undefined && pending.trim() !== "") onLog(pending);
+				pending = "";
+			}
+		});
+	};
+	attach(child.stdout, stdoutLines);
+	attach(child.stderr, stderrLines);
+
+	let closed = false;
+	const closedPromise = new Promise<void>((resolve) => {
+		child.once("close", () => {
+			closed = true;
+			resolve();
+		});
 	});
-	child.stderr?.on("data", (chunk: Buffer) => {
-		for (const line of chunk.toString("utf8").split("\n")) {
-			if (line.trim() !== "") onLog(line);
-		}
-	});
+
+	return {
+		async summary(): Promise<string> {
+			if (!closed) {
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, EARLY_EXIT_CLOSE_GRACE_MS);
+					timer.unref?.();
+					void closedPromise.then(() => {
+						clearTimeout(timer);
+						resolve();
+					});
+				});
+			}
+			return summarizeCapturedLines(stderrLines.length > 0 ? stderrLines : stdoutLines);
+		},
+	};
+}
+
+function formatEarlyExitError(child: ChildProcess, diagnostic: string, fallbackHint: string): Error {
+	const exitLabel = child.exitCode !== null ? `code ${child.exitCode}` : `signal ${child.signalCode}`;
+	if (diagnostic !== "") {
+		return new Error(`neko gateway 子进程提前退出（${exitLabel}）：${diagnostic}`);
+	}
+	return new Error(`neko gateway 子进程提前退出（${exitLabel}），详见上方日志。${fallbackHint}`);
 }
 
 /** 探活：在 Unix socket 上完成 pi 握手 + 服务目录绑定即认为网关存活且身份匹配。 */
