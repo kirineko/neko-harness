@@ -1981,4 +1981,153 @@ body.is-resizing-panel * {
 		margin-top: 4px;
 		color: var(--color-ink-500);
 	}
+
+	.sidebar-chrome-bar,
+	.settings-desktop-drag-bar {
+		display: none;
+	}
+}
+
+/*
+ * 桌面端一体化无白条标题栏（由 lib/desktop-chrome.ts 在 Electron 宿主下写入 <html data-desktop-platform>）。
+ * 浏览器 neko web 不挂该属性，以下规则完全不生效，保证浏览器端零回归。
+ * 置于 @layer 之外以便覆盖设置页/技能市场的 Tailwind padding utility 类，且不使用 !important。
+ */
+[data-desktop-platform] {
+	--desktop-titlebar-h: 44px;
+	--desktop-inset-left: 0px;
+	--desktop-inset-right: 0px;
+}
+[data-desktop-platform="darwin"] {
+	--desktop-inset-left: 78px;
+}
+[data-desktop-platform="darwin"][data-desktop-fullscreen="true"] {
+	--desktop-inset-left: 0px;
+}
+[data-desktop-platform="win32"] {
+	--desktop-inset-right: 138px;
+}
+
+[data-desktop-platform] .desktop-drag {
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform]
+	.desktop-drag
+	:is(button, a, input, select, textarea, [role="button"], [role="menuitem"], .open-split),
+[data-desktop-platform] .desktop-no-drag {
+	-webkit-app-region: no-drag;
+}
+
+/* macOS 侧栏顶部的交通灯同行拖拽栏（44px 高，左侧避让交通灯，右侧放折叠按钮） */
+[data-desktop-platform="darwin"] .sidebar .sidebar-chrome-bar {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	height: var(--desktop-titlebar-h);
+	flex-shrink: 0;
+	padding: 0 10px 0 calc(10px + var(--desktop-inset-left));
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform="darwin"] .sidebar .sidebar-chrome-bar :is(button, a) {
+	-webkit-app-region: no-drag;
+}
+[data-desktop-platform="darwin"] .sidebar .sidebar-top {
+	padding-top: 4px;
+}
+[data-desktop-platform="darwin"] .sidebar .workspace-heading .sidebar-collapse-inline {
+	display: none;
+}
+
+/* Windows 侧栏无左侧交通灯，顶行直接融入 44px 拖拽区 */
+[data-desktop-platform="win32"] .sidebar .sidebar-top {
+	padding-top: 0;
+}
+[data-desktop-platform="win32"] .sidebar .workspace-heading {
+	min-height: var(--desktop-titlebar-h);
+	margin-bottom: 8px;
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform="win32"] .sidebar .workspace-heading :is(button, a, input) {
+	-webkit-app-region: no-drag;
+}
+
+/* 窄屏移动端抽屉在 macOS 桌面端避让左上角交通灯 */
+[data-desktop-platform="darwin"] .drawer .sidebar-top {
+	padding-top: calc(var(--desktop-titlebar-h) + 4px);
+}
+
+/* 桌面端主顶栏：44px 一体化拖拽区 + 无硬底边通透融合 + 自动避让交通灯 / Windows 窗口按钮 */
+[data-desktop-platform] .topbar {
+	min-height: var(--desktop-titlebar-h);
+	padding: 6px calc(16px + var(--desktop-inset-right)) 6px 16px;
+	border-bottom-color: transparent;
+	background: transparent;
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform] .topbar :is(button, a, input, select, [role="button"], .open-split) {
+	-webkit-app-region: no-drag;
+}
+[data-desktop-platform="darwin"] .topbar[data-sidebar-open="false"] {
+	padding-left: calc(12px + var(--desktop-inset-left));
+}
+@media (max-width: 48rem) {
+	[data-desktop-platform] .topbar {
+		padding: 6px calc(8px + var(--desktop-inset-right)) 6px calc(8px + var(--desktop-inset-left));
+	}
+}
+
+/* 设置页桌面一体化：左侧导航预留顶部安全区 + 右侧内容贯通顶部拖拽条 */
+[data-desktop-platform] .settings-desktop-drag-bar {
+	display: block;
+	height: var(--desktop-titlebar-h);
+	flex-shrink: 0;
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform] .settings-nav {
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform] .settings-nav :is(a, button) {
+	-webkit-app-region: no-drag;
+}
+@media (min-width: 40rem) {
+	[data-desktop-platform] .settings-nav {
+		padding-top: calc(var(--desktop-titlebar-h) + 8px);
+	}
+}
+@media (max-width: 39.999rem) {
+	[data-desktop-platform] .settings-nav {
+		min-height: var(--desktop-titlebar-h);
+		padding-left: calc(16px + var(--desktop-inset-left));
+		padding-right: calc(16px + var(--desktop-inset-right));
+	}
+	[data-desktop-platform] .settings-desktop-drag-bar {
+		display: none;
+	}
+}
+
+/* 技能市场桌面一体化：sticky 顶栏与右侧详情抽屉顶栏避让平台窗口按钮 */
+[data-desktop-platform] .skills-header {
+	min-height: var(--desktop-titlebar-h);
+	padding-left: calc(16px + var(--desktop-inset-left));
+	padding-right: calc(16px + var(--desktop-inset-right));
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform] .skills-header :is(a, button, input, select) {
+	-webkit-app-region: no-drag;
+}
+[data-desktop-platform="win32"] .skills-detail-header {
+	min-height: var(--desktop-titlebar-h);
+	padding-right: calc(16px + var(--desktop-inset-right));
+	-webkit-app-region: drag;
+	user-select: none;
+}
+[data-desktop-platform="win32"] .skills-detail-header :is(a, button) {
+	-webkit-app-region: no-drag;
 }

@@ -1,10 +1,11 @@
 import { sessionName } from "@neko-harness/core/session-display";
+import { getDesktopPlatform } from "../lib/desktop-bridge.ts";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
 import type { ConnPhase } from "../lib/store";
 import { useNekoState } from "../lib/store";
 import { ExportMenu } from "./export-menu";
 import { OpenWorkspaceMenu } from "./open-workspace-menu";
-import { folderName, Icon } from "./primitives";
+import { folderName, Icon, useMobile } from "./primitives";
 import { TodoButton } from "./todo-panel";
 import { UpdateNotice } from "./update-notice";
 
@@ -25,24 +26,29 @@ export function TopBar(props: {
 	workspace?: { open: boolean; count: number; onToggle: () => void };
 }) {
 	const t = useT();
+	const mobile = useMobile();
 	const { workspaceRoot, currentSessionId, operating, sessions, view } = useNekoState();
 	// `jobs` is absent on a gateway without background jobs, so the entry stays hidden there.
 	const jobs = view?.jobs;
 	const running = jobs?.filter((job) => job.status === "running").length ?? 0;
 	const current = sessions.find((session) => session.id === currentSessionId);
+	const desktopSidebarOpen = !mobile && props.sidebarOpen === true;
+	const hideDesktopToggle = getDesktopPlatform() !== null && desktopSidebarOpen;
 	return (
 		<>
-			<header className="chrome topbar">
-				<button
-					type="button"
-					className="icon-btn"
-					aria-label={t("topbar.toggleSidebar")}
-					title={t("topbar.toggleSidebar")}
-					aria-expanded={props.sidebarOpen}
-					onClick={props.onToggleSessions}
-				>
-					<Icon name="panel" />
-				</button>
+			<header className="chrome topbar" data-sidebar-open={desktopSidebarOpen ? "true" : "false"}>
+				{!hideDesktopToggle && (
+					<button
+						type="button"
+						className="icon-btn"
+						aria-label={t("topbar.toggleSidebar")}
+						title={t("topbar.toggleSidebar")}
+						aria-expanded={props.sidebarOpen}
+						onClick={props.onToggleSessions}
+					>
+						<Icon name="panel" />
+					</button>
+				)}
 				<span className="topbar-path" title={workspaceRoot}>
 					<Icon name="folder" />
 					<span className="truncate min-w-0">{folderName(workspaceRoot) || t("common.workspace")}</span>

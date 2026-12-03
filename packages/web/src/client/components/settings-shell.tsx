@@ -41,7 +41,7 @@ export function SettingsShell({ active, children }: { active: SettingsSection; c
 		<div className="flex min-h-dvh flex-col bg-base sm:flex-row">
 			<nav
 				aria-label={t("settings.menuLabel")}
-				className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-sakura-100 px-4 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:gap-1 sm:border-r sm:border-b-0 sm:px-3 sm:py-5"
+				className="settings-nav flex shrink-0 items-center gap-1 overflow-x-auto border-b border-sakura-100 px-4 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:gap-1 sm:border-r sm:border-b-0 sm:px-3 sm:py-5"
 			>
 				<Link
 					to="/"
@@ -65,7 +65,10 @@ export function SettingsShell({ active, children }: { active: SettingsSection; c
 					</Link>
 				))}
 			</nav>
-			<div className="min-w-0 flex-1">{children}</div>
+			<div className="flex min-w-0 flex-1 flex-col">
+				<div className="settings-desktop-drag-bar" data-settings-drag-bar aria-hidden="true" />
+				<div className="min-w-0 flex-1">{children}</div>
+			</div>
 		</div>
 	);
 }

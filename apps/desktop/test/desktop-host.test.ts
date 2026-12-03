@@ -14,6 +14,13 @@ import { classifyNavigation, installNavigationGuard } from "../src/navigation-gu
 import { createNekoAppRequestHandler } from "../src/protocol-handler.ts";
 import { loadLoginShellEnv, parseDelimitedEnvOutput } from "../src/shell-env.ts";
 import {
+	buildWindowChromeOptions,
+	DESKTOP_THEME_PALETTES,
+	DESKTOP_TITLEBAR_HEIGHT,
+	desktopTitleBarOverlay,
+	parseDesktopTheme,
+} from "../src/window-chrome.ts";
+import {
 	DEFAULT_WINDOW_DIMENSIONS,
 	readWindowState,
 	resolveWindowBounds,
@@ -89,9 +96,16 @@ describe("desktop host core modules", () => {
 			tempDirs.push(dir);
 			const file = join(dir, "desktop-window.json");
 
-			await writeWindowState(file, { x: 100, y: 120, width: 1400, height: 900, maximized: true });
+			await writeWindowState(file, { x: 100, y: 120, width: 1400, height: 900, maximized: true, theme: "dark" });
 			const loaded = await readWindowState(file);
-			expect(loaded).toEqual({ x: 100, y: 120, width: 1400, height: 900, maximized: true });
+			expect(loaded).toEqual({ x: 100, y: 120, width: 1400, height: 900, maximized: true, theme: "dark" });
+
+			// Unknown theme strings are ignored cleanly without discarding bounds
+			await writeFile(
+				file,
+				JSON.stringify({ x: 100, y: 120, width: 1400, height: 900, maximized: false, theme: "bogus" }),
+			);
+			expect(await readWindowState(file)).toEqual({ x: 100, y: 120, width: 1400, height: 900, maximized: false });
 
 			const primary = [{ x: 0, y: 0, width: 1920, height: 1080 }];
 			expect(resolveWindowBounds(loaded, primary)).toEqual({
@@ -360,6 +374,46 @@ describe("desktop host core modules", () => {
 			});
 			win.onWindowAllClosed();
 			expect(winQuit).toBe(1);
+		});
+	});
+
+	describe("integrated desktop window chrome configuration", () => {
+		it("builds hidden titlebar options per platform and aligns theme palettes", () => {
+			expect(parseDesktopTheme("sakura")).toBe("sakura");
+			expect(parseDesktopTheme("light")).toBe("light");
+			expect(parseDesktopTheme("dark")).toBe("dark");
+			expect(parseDesktopTheme("unknown")).toBe("sakura");
+			expect(parseDesktopTheme(null)).toBe("sakura");
+
+			expect(buildWindowChromeOptions("darwin", "sakura")).toEqual({
+				backgroundColor: DESKTOP_THEME_PALETTES.sakura.backgroundColor,
+				titleBarStyle: "hidden",
+				trafficLightPosition: { x: 16, y: 16 },
+			});
+
+			expect(buildWindowChromeOptions("win32", "dark")).toEqual({
+				backgroundColor: DESKTOP_THEME_PALETTES.dark.backgroundColor,
+				titleBarStyle: "hidden",
+				autoHideMenuBar: true,
+				titleBarOverlay: {
+					color: "#00000000",
+					symbolColor: DESKTOP_THEME_PALETTES.dark.symbolColor,
+					height: DESKTOP_TITLEBAR_HEIGHT,
+				},
+			});
+
+			expect(buildWindowChromeOptions("linux", "light")).toEqual({
+				backgroundColor: DESKTOP_THEME_PALETTES.light.backgroundColor,
+				autoHideMenuBar: true,
+			});
+
+			expect(desktopTitleBarOverlay("light")).toEqual({
+				color: "#00000000",
+				symbolColor: DESKTOP_THEME_PALETTES.light.symbolColor,
+				height: 44,
+			});
+			expect(DESKTOP_THEME_PALETTES.dark.nativeThemeSource).toBe("dark");
+			expect(DESKTOP_THEME_PALETTES.sakura.nativeThemeSource).toBe("light");
 		});
 	});
 });

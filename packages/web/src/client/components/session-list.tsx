@@ -2,6 +2,7 @@ import { matchesSession, messageTime, sessionName } from "@neko-harness/core/ses
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { appActions, reportError } from "../lib/bootstrap";
+import { getDesktopPlatform } from "../lib/desktop-bridge.ts";
 import { workspaceSessions } from "../lib/gateway";
 import { localizeCoreError } from "../lib/i18n/core-text.ts";
 import { formatDateTime, formatRelative } from "../lib/i18n/format.ts";
@@ -18,6 +19,7 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 	const state = useNekoState();
 	const now = useSessionTime();
 	const mobile = useMobile();
+	const macDesktop = !mobile && getDesktopPlatform() === "darwin";
 	const [menu, setMenu] = useState<{ anchor: HTMLElement; id?: string } | null>(null);
 	const menuSession = state.sessions.find((session) => session.id === menu?.id);
 	const [picker, setPicker] = useState(false);
@@ -46,6 +48,19 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 	if (!open) return null;
 	const content = (
 		<>
+			{macDesktop && (
+				<div className="sidebar-chrome-bar" data-sidebar-chrome-bar>
+					<button
+						type="button"
+						className="icon-btn"
+						aria-label={t("sessions.collapse")}
+						title={t("sessions.collapse")}
+						onClick={onClose}
+					>
+						<Icon name="panel" />
+					</button>
+				</div>
+			)}
 			<div className="sidebar-top">
 				<div className="workspace-heading">
 					<button
@@ -62,10 +77,10 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 						<span className="truncate min-w-0">{folderName(state.workspaceRoot) || t("common.workspace")}</span>
 						<Icon name="chevron" />
 					</button>
-					{!mobile && (
+					{!mobile && !macDesktop && (
 						<button
 							type="button"
-							className="icon-btn"
+							className="icon-btn sidebar-collapse-inline"
 							aria-label={t("sessions.collapse")}
 							title={t("sessions.collapse")}
 							onClick={onClose}

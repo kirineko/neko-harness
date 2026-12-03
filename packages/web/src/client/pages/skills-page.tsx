@@ -279,7 +279,7 @@ function SkillDrawer({ name, onClose, onChanged }: { name: string; onClose: () =
 				aria-label={t("skills.detailAria", { name })}
 				className="fixed inset-0 z-50 flex flex-col bg-base sm:inset-y-0 sm:left-auto sm:right-0 sm:w-[26rem] sm:border-l sm:border-sakura-200 sm:shadow-lift"
 			>
-				<header className="flex items-center justify-between gap-2 border-b border-sakura-100 px-4 py-3">
+				<header className="skills-detail-header flex items-center justify-between gap-2 border-b border-sakura-100 px-4 py-3">
 					<div className="flex min-w-0 items-center gap-2">
 						<span className="text-sakura-500">
 							<Icon name="sparkles" size={16} />
@@ -453,7 +453,7 @@ export function SkillsPage() {
 
 	return (
 		<div className="flex min-h-dvh flex-col bg-base">
-			<header className="sticky top-0 z-10 border-b border-sakura-100 bg-surface/90 px-4 py-3 backdrop-blur-md sm:px-6">
+			<header className="skills-header sticky top-0 z-10 border-b border-sakura-100 bg-surface/90 px-4 py-3 backdrop-blur-md sm:px-6">
 				<div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3">
 					<Link
 						to="/"

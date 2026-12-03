@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { UpdateProgressOverlay } from "./components/update-progress-overlay";
 import { appearanceStore } from "./lib/appearance";
 import { startNekoApp } from "./lib/bootstrap";
+import { startDesktopChrome } from "./lib/desktop-chrome.ts";
 import { languageStore } from "./lib/language.ts";
 import { AboutPage } from "./pages/about-page";
 import { ChatPage } from "./pages/chat-page";
@@ -88,6 +89,7 @@ declare module "@tanstack/react-router" {
 }
 
 appearanceStore().start();
+startDesktopChrome();
 languageStore().start();
 startNekoApp();
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { DESKTOP_THEMES, type DesktopThemeId } from "./window-chrome.ts";
 
 /**
  * 窗口位置、尺寸与最大化状态的原子持久化（~/.neko/desktop-window.json），
@@ -20,6 +21,7 @@ export type PersistedWindowState = {
 	readonly width: number;
 	readonly height: number;
 	readonly maximized?: boolean;
+	readonly theme?: DesktopThemeId;
 };
 
 export type WindowDefaults = {
@@ -88,12 +90,17 @@ export async function readWindowState(filePath: string): Promise<PersistedWindow
 		if (typeof raw !== "object" || raw === null) return null;
 		const obj = raw as Record<string, unknown>;
 		if (!isFiniteNumber(obj.width) || !isFiniteNumber(obj.height)) return null;
+		const theme =
+			typeof obj.theme === "string" && (DESKTOP_THEMES as readonly string[]).includes(obj.theme)
+				? (obj.theme as DesktopThemeId)
+				: undefined;
 		return {
 			...(isFiniteNumber(obj.x) ? { x: obj.x } : {}),
 			...(isFiniteNumber(obj.y) ? { y: obj.y } : {}),
 			width: obj.width,
 			height: obj.height,
 			maximized: obj.maximized === true,
+			...(theme !== undefined ? { theme } : {}),
 		};
 	} catch {
 		return null;

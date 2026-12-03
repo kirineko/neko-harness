@@ -1,11 +1,22 @@
 import type { DesktopUpdateErrorCode, DesktopUpdateState } from "@neko-harness/core/application-version";
 import type { PlainKey, Translate } from "./i18n/index.ts";
 
+export type DesktopWindowState = {
+	readonly platform: string;
+	readonly fullScreen: boolean;
+};
+
+export type IntegratedDesktopPlatform = "darwin" | "win32";
+
 export type NekoDesktopBridge = {
+	readonly platform?: string;
 	getUpdateState(): Promise<DesktopUpdateState>;
 	subscribeUpdateState(cb: (state: DesktopUpdateState) => void): () => void;
 	checkForUpdates(): Promise<DesktopUpdateState>;
 	startUpdate(): Promise<void>;
+	getWindowState?(): Promise<DesktopWindowState>;
+	subscribeWindowState?(cb: (state: DesktopWindowState) => void): () => void;
+	setWindowTheme?(theme: string): void;
 };
 
 declare global {
@@ -21,6 +32,14 @@ export function getDesktopBridge(): NekoDesktopBridge | null {
 
 export function isDesktopHost(): boolean {
 	return getDesktopBridge() !== null;
+}
+
+export function parseIntegratedDesktopPlatform(platform: string | undefined): IntegratedDesktopPlatform | null {
+	return platform === "darwin" || platform === "win32" ? platform : null;
+}
+
+export function getDesktopPlatform(): IntegratedDesktopPlatform | null {
+	return parseIntegratedDesktopPlatform(getDesktopBridge()?.platform);
 }
 
 const DESKTOP_UPDATE_ERROR_KEYS = {

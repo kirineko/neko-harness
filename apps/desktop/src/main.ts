@@ -9,7 +9,7 @@ import {
 	DESKTOP_APP_ORIGIN,
 	type LocalApiContext,
 } from "@neko-harness/web";
-import { app, BrowserWindow, ipcMain, protocol, screen, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, protocol, screen, shell } from "electron";
 import {
 	type DesktopGatewayLaunch,
 	type DesktopGatewayState,
@@ -23,6 +23,14 @@ import { loadLoginShellEnv } from "./shell-env.ts";
 import { DesktopUpdater } from "./updater.ts";
 import { WINDOWS_UPDATE_ENV } from "./updater-apply.ts";
 import { cleanupStaleUpdateTempFiles } from "./updater-cleanup.ts";
+import {
+	buildWindowChromeOptions,
+	DESKTOP_THEME_PALETTES,
+	type DesktopThemeId,
+	type DesktopWindowState,
+	desktopTitleBarOverlay,
+	parseDesktopTheme,
+} from "./window-chrome.ts";
 import {
 	DEFAULT_WINDOW_DIMENSIONS,
 	readWindowState,
@@ -80,6 +88,10 @@ async function bootstrap(): Promise<void> {
 	// 由 Windows 更新脚本重启时会继承这些变量；不清掉就会一路传给网关和 agent 的子进程。
 	for (const name of Object.values(WINDOWS_UPDATE_ENV)) delete process.env[name];
 	app.setName(APP_NAME);
+	// 非 macOS 移除默认应用菜单栏（macOS 需保留默认应用菜单以维持 Cmd+C/V/A/Q/W 等快捷键）。
+	if (process.platform !== "darwin") {
+		Menu.setApplicationMenu(null);
+	}
 	const runtimePaths = resolveRuntimePaths();
 	const storagePath = process.env.NEKO_STORAGE_PATH ?? DEFAULT_STORAGE_PATH;
 	const nekoDir = dirname(storagePath);
@@ -143,6 +155,44 @@ async function bootstrap(): Promise<void> {
 	ipcMain.handle(DESKTOP_IPC.getUpdateState, () => updater.getState());
 	ipcMain.handle(DESKTOP_IPC.checkForUpdates, () => updater.checkForUpdates());
 	ipcMain.handle(DESKTOP_IPC.startUpdate, () => updater.startUpdate());
+
+	const stateFile = windowStatePath(nekoDir);
+	const initialWindowState = await readWindowState(stateFile);
+	let currentTheme: DesktopThemeId = initialWindowState?.theme ?? "sakura";
+	nativeTheme.themeSource = DESKTOP_THEME_PALETTES[currentTheme].nativeThemeSource;
+
+	const persistWindow = (win: BrowserWindow): void => {
+		if (win.isDestroyed()) return;
+		const normal = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
+		void writeWindowState(stateFile, {
+			x: normal.x,
+			y: normal.y,
+			width: normal.width,
+			height: normal.height,
+			maximized: win.isMaximized(),
+			theme: currentTheme,
+		}).catch(() => {});
+	};
+
+	const currentWindowState = (): DesktopWindowState => ({
+		platform: process.platform,
+		fullScreen: mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow.isFullScreen() : false,
+	});
+	ipcMain.handle(DESKTOP_IPC.getWindowState, () => currentWindowState());
+	ipcMain.on(DESKTOP_IPC.setWindowTheme, (_event, rawTheme: unknown) => {
+		const theme = parseDesktopTheme(rawTheme);
+		const changed = theme !== currentTheme;
+		currentTheme = theme;
+		const palette = DESKTOP_THEME_PALETTES[theme];
+		nativeTheme.themeSource = palette.nativeThemeSource;
+		if (mainWindow !== null && !mainWindow.isDestroyed()) {
+			mainWindow.setBackgroundColor(palette.backgroundColor);
+			if (process.platform === "win32") {
+				mainWindow.setTitleBarOverlay(desktopTitleBarOverlay(theme));
+			}
+			if (changed) persistWindow(mainWindow);
+		}
+	});
 	updater.startPolling();
 	void cleanupStaleUpdateTempFiles();
 
@@ -154,13 +204,15 @@ async function bootstrap(): Promise<void> {
 		}),
 	);
 
-	const stateFile = windowStatePath(nekoDir);
+	let pendingInitialState = initialWindowState;
 	const createMainWindow = async (): Promise<BrowserWindow> => {
-		const saved = await readWindowState(stateFile);
+		const saved = pendingInitialState ?? (await readWindowState(stateFile));
+		pendingInitialState = null;
 		const workAreas = screen.getAllDisplays().map((display) => display.workArea);
 		const bounds = resolveWindowBounds(saved, workAreas, DEFAULT_WINDOW_DIMENSIONS);
 		const win = new BrowserWindow({
 			title: APP_NAME,
+			...buildWindowChromeOptions(process.platform, currentTheme),
 			width: bounds.width,
 			height: bounds.height,
 			...(bounds.x !== undefined && bounds.y !== undefined ? { x: bounds.x, y: bounds.y } : {}),
@@ -175,6 +227,9 @@ async function bootstrap(): Promise<void> {
 				...(existsSync(runtimePaths.preloadPath) ? { preload: runtimePaths.preloadPath } : {}),
 			},
 		});
+		if (process.platform !== "darwin") {
+			win.removeMenu();
+		}
 
 		installNavigationGuard(win.webContents, (url) => shell.openExternal(url));
 
@@ -182,35 +237,26 @@ async function bootstrap(): Promise<void> {
 		const scheduleSave = (): void => {
 			if (persistTimer !== undefined) clearTimeout(persistTimer);
 			persistTimer = setTimeout(() => {
-				if (win.isDestroyed()) return;
-				const normal = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
-				void writeWindowState(stateFile, {
-					x: normal.x,
-					y: normal.y,
-					width: normal.width,
-					height: normal.height,
-					maximized: win.isMaximized(),
-				}).catch(() => {});
+				persistWindow(win);
 			}, 250);
 		};
 		win.on("resize", scheduleSave);
 		win.on("move", scheduleSave);
 		win.on("close", () => {
 			if (persistTimer !== undefined) clearTimeout(persistTimer);
-			if (!win.isDestroyed()) {
-				const normal = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
-				void writeWindowState(stateFile, {
-					x: normal.x,
-					y: normal.y,
-					width: normal.width,
-					height: normal.height,
-					maximized: win.isMaximized(),
-				}).catch(() => {});
-			}
+			persistWindow(win);
 		});
 		win.on("focus", () => {
 			updater.onWindowFocus();
 		});
+		const emitWindowState = (): void => {
+			if (!win.isDestroyed()) {
+				const state: DesktopWindowState = { platform: process.platform, fullScreen: win.isFullScreen() };
+				win.webContents.send(DESKTOP_IPC.windowStateChanged, state);
+			}
+		};
+		win.on("enter-full-screen", emitWindowState);
+		win.on("leave-full-screen", emitWindowState);
 		win.on("closed", () => {
 			if (mainWindow === win) mainWindow = null;
 		});
