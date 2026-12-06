@@ -8,6 +8,7 @@ import {
 	resolvePackagedDesktopLayout,
 	resolveTargetArch,
 	smokeTestPackagedGateway,
+	verifyInstallerOutputs,
 	verifyPackagedDesktopRuntime,
 } from "../../../scripts/package-desktop.ts";
 import {
@@ -28,7 +29,7 @@ const builderConfig = JSON.parse(readFileSyncHelper()) as {
 		artifactName: string;
 		signAndEditExecutable?: boolean;
 		signExecutable?: boolean;
-		target: { target: string; arch: string[] }[];
+		target: { target: string; arch?: string[] }[];
 	};
 	nsis: { oneClick: boolean; perMachine: boolean; allowToChangeInstallationDirectory: boolean; artifactName: string };
 };
@@ -60,7 +61,8 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		expect(builderConfig.mac.artifactName).toMatch(/^neko-harness_/);
 		expect(builderConfig.mac.artifactName).not.toContain(" ");
 		expect(builderConfig.mac.target).toEqual([{ target: "dmg", arch: ["arm64"] }]);
-		expect(builderConfig.win.target).toEqual([{ target: "nsis", arch: ["x64", "arm64"] }]);
+		// A per-target arch list overrides --x64/--arm64 and makes every Windows job build both architectures.
+		expect(builderConfig.win.target).toEqual([{ target: "nsis" }]);
 		// false also skips rcedit, leaving the exe with Electron's default icon and version info.
 		expect(builderConfig.win.signAndEditExecutable).not.toBe(false);
 		expect(builderConfig.win.signExecutable).toBe(false);
@@ -402,6 +404,82 @@ describe("desktop runtime staging validation and electron-builder configuration"
 				expectedDependencies: { ws: "8.21.0" },
 			}),
 		).resolves.toEqual(winArm64Layout);
+	});
+
+	it("accepts a Windows release directory holding only the target-arch installer and unpacked app", async () => {
+		for (const [arch, unpacked] of [
+			["x64", "win-unpacked"],
+			["arm64", "win-arm64-unpacked"],
+		] as const) {
+			const releaseDir = await mkdtemp(join(tmpdir(), "neko-installer-ok-"));
+			tempDirs.push(releaseDir);
+			await mkdir(join(releaseDir, unpacked));
+			await writeFile(join(releaseDir, `neko-harness_1.2.3_${arch}-setup.exe`), "x");
+			await writeFile(join(releaseDir, `neko-harness_1.2.3_${arch}-setup.exe.blockmap`), "x");
+			await expect(
+				verifyInstallerOutputs(releaseDir, { platform: "win32", arch, version: "1.2.3" }),
+			).resolves.toBeUndefined();
+		}
+	});
+
+	it("rejects Windows builds that also produced another architecture, a merged installer, or a foreign unpacked app", async () => {
+		const build = async (files: readonly string[], dirs: readonly string[]): Promise<string> => {
+			const releaseDir = await mkdtemp(join(tmpdir(), "neko-installer-bad-"));
+			tempDirs.push(releaseDir);
+			for (const dir of dirs) await mkdir(join(releaseDir, dir));
+			for (const file of files) await writeFile(join(releaseDir, file), "x");
+			return releaseDir;
+		};
+		const options = { platform: "win32", arch: "x64", version: "1.2.3" } as const;
+
+		const extraArm64 = await build(
+			["neko-harness_1.2.3_x64-setup.exe", "neko-harness_1.2.3_arm64-setup.exe"],
+			["win-unpacked"],
+		);
+		await expect(verifyInstallerOutputs(extraArm64, options)).rejects.toThrow(
+			/unexpected installer neko-harness_1\.2\.3_arm64-setup\.exe/,
+		);
+
+		const merged = await build(["neko-harness_1.2.3_x64-setup.exe", "neko-harness_1.2.3-setup.exe"], ["win-unpacked"]);
+		await expect(verifyInstallerOutputs(merged, options)).rejects.toThrow(
+			/unexpected installer neko-harness_1\.2\.3-setup\.exe/,
+		);
+
+		const strayExe = await build(
+			["neko-harness_1.2.3_x64-setup.exe", "neko harness Setup 1.2.3.exe"],
+			["win-unpacked"],
+		);
+		await expect(verifyInstallerOutputs(strayExe, options)).rejects.toThrow(
+			/unexpected installer neko harness Setup 1\.2\.3\.exe/,
+		);
+
+		const foreignUnpacked = await build(["neko-harness_1.2.3_x64-setup.exe"], ["win-unpacked", "win-arm64-unpacked"]);
+		await expect(verifyInstallerOutputs(foreignUnpacked, options)).rejects.toThrow(
+			/unexpected unpacked directory win-arm64-unpacked/,
+		);
+
+		const missing = await build([], ["win-unpacked"]);
+		await expect(verifyInstallerOutputs(missing, options)).rejects.toThrow(
+			/missing neko-harness_1\.2\.3_x64-setup\.exe/,
+		);
+
+		// arm64 job must not leave the x64 app behind either
+		const arm64WithX64 = await build(
+			["neko-harness_1.2.3_arm64-setup.exe", "neko-harness_1.2.3_x64-setup.exe"],
+			["win-arm64-unpacked", "win-unpacked"],
+		);
+		await expect(verifyInstallerOutputs(arm64WithX64, { ...options, arch: "arm64" })).rejects.toThrow(
+			/unexpected unpacked directory win-unpacked/,
+		);
+	});
+
+	it("does not inspect installers on non-Windows platforms", async () => {
+		const releaseDir = await mkdtemp(join(tmpdir(), "neko-installer-mac-"));
+		tempDirs.push(releaseDir);
+		await writeFile(join(releaseDir, "neko-harness_1.2.3_x64-setup.exe"), "x");
+		await expect(
+			verifyInstallerOutputs(releaseDir, { platform: "darwin", arch: "arm64", version: "1.2.3" }),
+		).resolves.toBeUndefined();
 	});
 
 	it("runs packaged gateway smoke test with ELECTRON_RUN_AS_NODE, isolated storage, and clear failure diagnostics", async () => {

@@ -63,6 +63,8 @@ const EARLY_EXIT_CLOSE_GRACE_MS = 200;
 const MAX_CAPTURED_LOG_LINES = 40;
 const MAX_CAPTURED_LINE_CHARS = 300;
 const MAX_EARLY_EXIT_DIAGNOSTIC_CHARS = 400;
+const MAX_EARLY_EXIT_HEAD_CHARS = 160;
+const EARLY_EXIT_ELISION = " … ";
 
 export async function ensureNekoGateway(options: GatewayEnsureOptions): Promise<GatewayHandle> {
 	const timeoutMs = options.spawnTimeoutMs ?? 30_000;
@@ -202,25 +204,60 @@ function pushBoundedLine(target: string[], rawLine: string): void {
 
 function summarizeCapturedLines(lines: readonly string[]): string {
 	if (lines.length === 0) return "";
-	const meaningful = lines.filter(
-		(line) => !/^at\s+/.test(line) && !/^Node\.js v\d/.test(line) && !/^[\^{}]+$/.test(line),
-	);
-	const source = meaningful.length > 0 ? meaningful : lines;
+	const isNoise = (line: string): boolean =>
+		/^at\s+/.test(line) || /^Node\.js v\d/.test(line) || /^[\^{}]+$/.test(line);
+	const meaningful = lines.filter((line) => !isNoise(line));
+	const plain = meaningful.length > 0 ? meaningful : lines;
+	const whole = joinFromTail(plain, MAX_EARLY_EXIT_DIAGNOSTIC_CHARS);
+	if (whole.count === plain.length) return whole.text;
+	// 需要截断时才跳过 Node 未捕获异常在错误标题前打印的 `<文件>:<行号>`、源码行与 `^` 指针行，以免它们抢占「首个错误行」的位置。
+	const preambleIndices = new Set<number>();
+	for (let i = 0; i < lines.length; i++) {
+		if (/^\^+$/.test(lines[i]!) && i + 1 < lines.length) {
+			preambleIndices.add(i);
+			if (i >= 1) preambleIndices.add(i - 1);
+			if (i >= 2 && /:\d+$/.test(lines[i - 2]!)) preambleIndices.add(i - 2);
+		}
+	}
+	const trimmed = lines.filter((line, index) => !preambleIndices.has(index) && !isNoise(line));
+	const source = trimmed.length > 0 ? trimmed : plain;
+	if (source !== plain) {
+		const trimmedWhole = joinFromTail(source, MAX_EARLY_EXIT_DIAGNOSTIC_CHARS);
+		if (trimmedWhole.count === source.length) return trimmedWhole.text;
+	}
+	// 尾部装不下时保留首个错误行：它通常是错误标题，而后面多是建议文字。
+	const head = source[0]!;
+	const headTruncated = head.length > MAX_EARLY_EXIT_HEAD_CHARS;
+	const headPrefix = headTruncated ? head.slice(0, MAX_EARLY_EXIT_HEAD_CHARS - 1) : head;
+	const rest = source.slice(1);
+	const tailBudget =
+		MAX_EARLY_EXIT_DIAGNOSTIC_CHARS -
+		(headTruncated ? headPrefix.length + 1 : headPrefix.length) -
+		EARLY_EXIT_ELISION.length;
+	const tail = joinFromTail(rest, tailBudget);
+	if (tail.text === "") return headTruncated ? `${headPrefix}…` : headPrefix;
+	if (tail.count === rest.length) {
+		return `${headTruncated ? `${headPrefix}…` : headPrefix} | ${tail.text}`;
+	}
+	return `${headPrefix}${EARLY_EXIT_ELISION}${tail.text}`;
+}
+
+function joinFromTail(lines: readonly string[], limit: number): { readonly text: string; readonly count: number } {
 	const selected: string[] = [];
 	let length = 0;
-	for (let i = source.length - 1; i >= 0; i--) {
-		const line = source[i]!;
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i]!;
 		const nextLength = selected.length === 0 ? line.length : length + 3 + line.length;
-		if (nextLength > MAX_EARLY_EXIT_DIAGNOSTIC_CHARS) {
-			if (selected.length === 0) {
-				selected.unshift(`${line.slice(0, MAX_EARLY_EXIT_DIAGNOSTIC_CHARS - 1)}…`);
+		if (nextLength > limit) {
+			if (selected.length === 0 && limit > 0) {
+				selected.unshift(`${line.slice(0, limit - 1)}…`);
 			}
 			break;
 		}
 		selected.unshift(line);
 		length = nextLength;
 	}
-	return selected.join(" | ");
+	return { text: selected.join(" | "), count: selected.length };
 }
 
 function captureChildLogs(child: ChildProcess, onLog: ((line: string) => void) | undefined): ChildLogCapture {

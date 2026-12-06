@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -30,6 +30,10 @@ export function resolveTargetArch(
 	return "x64";
 }
 
+export function winUnpackedDirName(arch: string): string {
+	return arch === "x64" ? "win-unpacked" : `win-${arch}-unpacked`;
+}
+
 export function resolvePackagedDesktopLayout(
 	releaseDir: string,
 	platform: NodeJS.Platform = process.platform,
@@ -45,8 +49,7 @@ export function resolvePackagedDesktopLayout(
 		};
 	}
 	if (platform === "win32") {
-		const winDir = arch === "x64" ? "win-unpacked" : `win-${arch}-unpacked`;
-		const appDir = join(releaseDir, winDir);
+		const appDir = join(releaseDir, winUnpackedDirName(arch));
 		return {
 			appDir,
 			runtimeDir: join(appDir, "resources", "runtime"),
@@ -59,6 +62,34 @@ export function resolvePackagedDesktopLayout(
 		runtimeDir: join(appDir, "resources", "runtime"),
 		binaryPath: join(appDir, APP_PRODUCT_NAME),
 	};
+}
+
+/**
+ * electron-builder 一旦在配置里写死多个架构，就会在单个 CI 任务里同时构建所有架构，
+ * 并额外生成无架构后缀的合并安装包；运行时却只按宿主架构组装，其余架构的安装包会带着错误的原生二进制。
+ * 这里在打包后直接检查输出目录，保证 Windows 任务只留下目标架构的一个安装包。
+ */
+export async function verifyInstallerOutputs(
+	releaseDir: string,
+	options: { readonly platform: NodeJS.Platform; readonly arch: string; readonly version: string },
+): Promise<void> {
+	if (options.platform !== "win32") return;
+	const expectedInstaller = `neko-harness_${options.version}_${options.arch}-setup.exe`;
+	const expectedUnpacked = winUnpackedDirName(options.arch);
+	const entries = existsSync(releaseDir) ? await readdir(releaseDir) : [];
+	const installers = entries.filter((name) => name.endsWith(".exe"));
+	const unpackedDirs = entries.filter((name) => /^win(-[a-z0-9]+)?-unpacked$/.test(name));
+	const problems: string[] = [];
+	if (!installers.includes(expectedInstaller)) problems.push(`missing ${expectedInstaller}`);
+	for (const name of installers) {
+		if (name !== expectedInstaller) problems.push(`unexpected installer ${name}`);
+	}
+	for (const name of unpackedDirs) {
+		if (name !== expectedUnpacked) problems.push(`unexpected unpacked directory ${name}`);
+	}
+	if (problems.length > 0) {
+		throw new Error(`Windows ${options.arch} build must produce only ${expectedInstaller}: ${problems.join(", ")}`);
+	}
 }
 
 export async function verifyPackagedDesktopRuntime(
@@ -224,6 +255,11 @@ export async function packageDesktop(
 		throw new Error(`electron-builder exited with code ${String(result.status)}`);
 	}
 
+	await verifyInstallerOutputs(releaseDir, {
+		platform: process.platform,
+		arch: targetArch,
+		version: manifest.version,
+	});
 	const packagedLayout = await verifyPackagedDesktopRuntime(releaseDir, {
 		platform: process.platform,
 		arch: targetArch,

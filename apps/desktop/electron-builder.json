@@ -44,8 +44,7 @@
 		"signExecutable": false,
 		"target": [
 			{
-				"target": "nsis",
-				"arch": ["x64", "arm64"]
+				"target": "nsis"
 			}
 		],
 		"artifactName": "neko-harness_${version}_${arch}-setup.${ext}"

@@ -167,10 +167,13 @@ jobs:
         include:
           - os: macos-latest
             platform: darwin-arm64
+            installer_arch: arm64
           - os: windows-latest
             platform: win32-x64
+            installer_arch: x64
           - os: windows-11-arm
             platform: win32-arm64
+            installer_arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -249,17 +252,51 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.platform }}
+          # 只带走本任务架构的文件：不同任务的同名产物在汇总时会互相覆盖。
           path: |
-            apps/desktop/release/neko-harness_*.dmg
-            apps/desktop/release/neko-harness_*.app.tar.gz
-            apps/desktop/release/neko-harness_*-setup.exe
-            apps/desktop/release/neko-harness_*.sig
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.dmg
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.app.tar.gz
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.app.tar.gz.sig
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}-setup.exe
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}-setup.exe.sig
           if-no-files-found: error
+
+  # 汇总门禁：演练也会运行，且早于不可逆的 npm publish，确保任何外部上传前即拦截产物缺失、多余或同名冲突。
+  desktop-assemble:
+    needs: [preflight, desktop-build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts
+            apps/desktop/src/updater-crypto.ts
+            package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-darwin-arm64
+          path: desktop-parts/darwin-arm64
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-win32-x64
+          path: desktop-parts/win32-x64
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-win32-arm64
+          path: desktop-parts/win32-arm64
+      - name: Assemble desktop release assets
+        run: node scripts/assemble-desktop-release.ts --version "$VERSION" --parts desktop-parts --out desktop-release
 
   # 不可逆步骤：只在所有验证都通过后才执行。
   publish:
     if: github.event_name == 'push'
-    needs: [preflight, verify, android-check, android-build, desktop-check, desktop-build]
+    needs: [preflight, verify, android-check, android-build, desktop-check, desktop-build, desktop-assemble]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: npm
@@ -324,18 +361,21 @@ jobs:
         with:
           name: apk
           path: apk
+      # 各平台产物先下载到独立目录，再由脚本合并；同名、缺失或多余文件都会在任何上传之前失败。
       - uses: actions/download-artifact@v8
         with:
           name: desktop-darwin-arm64
-          path: desktop-release
+          path: desktop-parts/darwin-arm64
       - uses: actions/download-artifact@v8
         with:
           name: desktop-win32-x64
-          path: desktop-release
+          path: desktop-parts/win32-x64
       - uses: actions/download-artifact@v8
         with:
           name: desktop-win32-arm64
-          path: desktop-release
+          path: desktop-parts/win32-arm64
+      - name: Assemble desktop release assets
+        run: node scripts/assemble-desktop-release.ts --version "$VERSION" --parts desktop-parts --out desktop-release
       - name: Check OSS configuration
         run: node scripts/check-desktop-oss-config.ts
       - name: Generate desktop latest.json

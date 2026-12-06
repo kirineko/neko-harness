@@ -207,7 +207,101 @@ describe("gateway early-exit diagnostics", () => {
 			expect(hugeMessage).toContain("FATAL_PREFIX:");
 			expect(hugeMessage.length).toBeLessThan(460);
 
-			// 3. Silent early exit retains the fallback hint
+			// 3. Real uncaught multi-line Error (with file:line + source + caret preamble):
+			//    headline survives together with the trailing lines, rather than being displaced by the file path
+			const sharpLike = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-head",
+				socketPath: join(dir, "diag-head.sock"),
+				port: 18994,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: [
+						"-e",
+						`throw new Error(${JSON.stringify(
+							[
+								'Could not load the "sharp" module using the win32-x64 runtime',
+								"Possible solutions:",
+								"- Ensure optional dependencies can be installed:",
+								"    npm install --include=optional sharp",
+								"- Ensure your package manager supports multi-platform installation:",
+								"    See https://sharp.pixelplumbing.com/install#cross-platform",
+								"- Add platform-specific dependencies:",
+								"    npm install --os=win32 --cpu=x64 sharp",
+								"- Consult the installation documentation:",
+								"    See https://sharp.pixelplumbing.com/install",
+							].join("\n"),
+						)});`,
+					],
+				}),
+			}).catch((error: unknown) => error);
+			const sharpMessage = (sharpLike as Error).message;
+			expect(sharpMessage).toContain(
+				'neko gateway 子进程提前退出（code 1）：Error: Could not load the "sharp" module using the win32-x64 runtime … ',
+			);
+			expect(sharpMessage).toContain("See https://sharp.pixelplumbing.com/install");
+			expect(sharpMessage).not.toContain("throw new Error(");
+			expect(sharpMessage.length).toBeLessThan(460);
+
+			// 4. Oversized headline + multi-line tail avoids double ellipsis
+			const longHeadErr = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-long-head",
+				socketPath: join(dir, "diag-long-head.sock"),
+				port: 18996,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: [
+						"-e",
+						[
+							"console.error('HEAD_ERR:' + 'a'.repeat(220));",
+							"for (let i = 0; i < 6; i++) console.error('middle-' + i + '-' + 'b'.repeat(60));",
+							"console.error('TAIL_HINT');",
+							"process.exit(1);",
+						].join("\n"),
+					],
+				}),
+			}).catch((error: unknown) => error);
+			const longHeadMessage = (longHeadErr as Error).message;
+			expect(longHeadMessage).toContain("HEAD_ERR:");
+			expect(longHeadMessage).toContain("TAIL_HINT");
+			expect(longHeadMessage).not.toContain("… …");
+			expect(longHeadMessage.length).toBeLessThan(460);
+
+			// 5. Uncaught Error whose preamble pushed it over budget keeps the full message once the preamble is stripped
+			const preambleOnlyErr = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-preamble-fit",
+				socketPath: join(dir, "diag-preamble-fit.sock"),
+				port: 18997,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: ["-e", `throw new Error(${JSON.stringify(`PREAMBLE_FIT:${"x".repeat(190)}:END_MARKER`)});`],
+				}),
+			}).catch((error: unknown) => error);
+			const preambleFitMessage = (preambleOnlyErr as Error).message;
+			expect(preambleFitMessage).toContain(`Error: PREAMBLE_FIT:${"x".repeat(190)}:END_MARKER`);
+			expect(preambleFitMessage).not.toContain("…");
+
+			// 6. Short multi-line output is kept whole, without an elision marker
+			const shortErr = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-short",
+				socketPath: join(dir, "diag-short.sock"),
+				port: 18995,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: ["-e", "console.error('first'); console.error('second'); process.exit(1);"],
+				}),
+			}).catch((error: unknown) => error);
+			expect((shortErr as Error).message).toContain("：first | second");
+			expect((shortErr as Error).message).not.toContain("…");
+
+			// 7. Silent early exit retains the fallback hint
 			await expect(
 				ensureNekoGateway({
 					storagePath: join(dir, "neko.sqlite"),
@@ -224,5 +318,5 @@ describe("gateway early-exit diagnostics", () => {
 		} finally {
 			await rm(dir, { recursive: true, force: true }).catch(() => {});
 		}
-	});
+	}, 30_000);
 });
