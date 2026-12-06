@@ -1,12 +1,12 @@
 # neko-harness
 
-[English](../README.md) | **简体中文**
+[English](../README.md) | **简体中文** | [官网](https://kirineko.github.io/neko-harness/)
 
-在终端、浏览器和手机中使用的本地 AI 编程助手：读写项目文件、执行命令、接受图片、联网搜索、调用技能、委派子 agent。会话自动保存。
+在桌面、终端、浏览器和手机中使用的本地 AI 编程助手：读写项目文件、执行命令、接受图片、联网搜索、调用技能、委派子 agent。会话自动保存。
+
+项目官网与桌面端下载：[https://kirineko.github.io/neko-harness/](https://kirineko.github.io/neko-harness/)
 
 > 本页是母版。若与英文版 [README.md](../README.md) 不一致，以本页为准。
-
-![neko 编码助手：终端、桌面 Web 与手机，三端同步](assets/neko-poster-light.webp)
 
 ## 目录
 

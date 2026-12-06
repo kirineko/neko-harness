@@ -1,12 +1,12 @@
 # neko-harness
 
-**English** | [简体中文](docs/README.zh-CN.md)
+**English** | [简体中文](docs/README.zh-CN.md) | [Website](https://kirineko.github.io/neko-harness/)
 
-A local AI coding assistant for the terminal, the browser and your phone: it reads and edits files in your project, runs commands, accepts images, searches the web, calls skills and delegates to subagents. Sessions are saved automatically.
+A local AI coding assistant for the desktop, the terminal, the browser and your phone: it reads and edits files in your project, runs commands, accepts images, searches the web, calls skills and delegates to subagents. Sessions are saved automatically.
+
+Website & desktop downloads: [https://kirineko.github.io/neko-harness/](https://kirineko.github.io/neko-harness/)
 
 > The Chinese version is the master copy. If this page and [`docs/README.zh-CN.md`](docs/README.zh-CN.md) disagree, the Chinese page is correct.
-
-![neko coding assistant: one agent for the terminal, the web UI and the phone](docs/assets/neko-poster-light.webp)
 
 ## Contents
 
