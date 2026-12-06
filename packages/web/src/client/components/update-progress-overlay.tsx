@@ -10,6 +10,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
  * 桌面宿主全局更新进度遮罩：
  * - downloading 且 totalBytes > 0：确定性圆环进度 + 百分比
  * - downloading 且无 totalBytes：旋转圆环 + 正在下载文案（不显示 NaN%）
+ * - extracting 且有 extractPercent：确定性圆环进度 + 正在准备安装百分比文案
+ * - extracting 且无 extractPercent：旋转圆环 + 正在准备安装文案
  * - installing：旋转圆环 + 正在安装即将重启文案
  * - 其余状态立即卸载，不阻断交互
  * 显示期间兄弟节点置 inert：草稿在开始更新时已保存，之后的输入不会被带过重启。
@@ -19,7 +21,7 @@ export function UpdateProgressOverlay() {
 	const t = useT();
 	const overlay = useRef<HTMLDivElement>(null);
 	const phase = desktopUpdate?.phase;
-	const active = phase === "downloading" || phase === "installing";
+	const active = phase === "downloading" || phase === "extracting" || phase === "installing";
 
 	useEffect(() => {
 		if (!active) return;
@@ -42,32 +44,46 @@ export function UpdateProgressOverlay() {
 	}, [active]);
 
 	useEffect(() => {
-		// 草稿有效期从即将重启时起算，下载耗时不计入。
+		// 草稿有效期从即将重启时起算，下载与解压耗时不计入。
 		if (phase === "installing") refreshDesktopUpgradeDraft();
 	}, [phase]);
 
 	if (desktopUpdate === null || !active) {
 		return null;
 	}
-	const hasTotal =
+	const hasDownloadTotal =
 		desktopUpdate.phase === "downloading" &&
 		desktopUpdate.totalBytes !== null &&
 		Number.isFinite(desktopUpdate.totalBytes) &&
 		desktopUpdate.totalBytes > 0;
-	const percent = hasTotal
+	const hasExtractPercent =
+		desktopUpdate.phase === "extracting" &&
+		desktopUpdate.extractPercent !== undefined &&
+		desktopUpdate.extractPercent !== null &&
+		Number.isFinite(desktopUpdate.extractPercent);
+	const percent = hasDownloadTotal
 		? Math.min(100, Math.max(0, Math.round((desktopUpdate.downloadedBytes / desktopUpdate.totalBytes!) * 100)))
-		: null;
+		: hasExtractPercent
+			? Math.min(100, Math.max(0, Math.round(desktopUpdate.extractPercent!)))
+			: null;
 	const dashOffset = percent !== null ? RING_CIRCUMFERENCE * (1 - percent / 100) : RING_CIRCUMFERENCE * 0.72;
 
 	const statusText =
 		desktopUpdate.phase === "installing"
 			? t("update.overlay.installing")
-			: percent !== null
-				? t("update.overlay.downloadingPercent", {
-						version: desktopUpdate.latestVersion ?? "",
-						percent: String(percent),
-					})
-				: t("update.overlay.downloading");
+			: desktopUpdate.phase === "extracting"
+				? percent !== null
+					? t("update.overlay.extractingPercent", {
+							version: desktopUpdate.latestVersion ?? "",
+							percent: String(percent),
+						})
+					: t("update.overlay.extracting")
+				: percent !== null
+					? t("update.overlay.downloadingPercent", {
+							version: desktopUpdate.latestVersion ?? "",
+							percent: String(percent),
+						})
+					: t("update.overlay.downloading");
 
 	return (
 		<div

@@ -42,6 +42,12 @@
 	"win": {
 		"icon": "build/icons/icon.ico",
 		"signExecutable": false,
+		"extraResources": [
+			{
+				"from": "build/updater/neko-updater.exe",
+				"to": "updater/neko-updater.exe"
+			}
+		],
 		"target": [
 			{
 				"target": "nsis"
@@ -55,6 +61,7 @@
 		"allowToChangeInstallationDirectory": true,
 		"createDesktopShortcut": true,
 		"createStartMenuShortcut": true,
+		"include": "native/installer.nsh",
 		"artifactName": "neko-harness_${version}_${arch}-setup.${ext}"
 	}
 }

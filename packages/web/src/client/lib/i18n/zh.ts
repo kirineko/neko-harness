@@ -342,6 +342,8 @@ export const zh = {
 	"update.overlay.title": "正在更新 neko harness",
 	"update.overlay.downloadingPercent": "正在下载 v{version}… {percent}%",
 	"update.overlay.downloading": "正在下载更新…",
+	"update.overlay.extractingPercent": "正在准备安装 v{version}… {percent}%",
+	"update.overlay.extracting": "正在准备安装…",
 	"update.overlay.installing": "正在安装，即将重启…",
 	"update.refreshPage": "页面已更新",
 	"update.incompatible": "版本不兼容 · 更新并重启 neko",

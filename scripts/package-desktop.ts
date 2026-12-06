@@ -5,9 +5,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createTarGzFromDirectory } from "../apps/desktop/src/tar-archive.ts";
+import { WINDOWS_UPDATER_HELPER_REL } from "../apps/desktop/src/updater-apply.ts";
 import { ensureNekoGateway, type GatewayEnsureOptions, type GatewayHandle } from "../packages/web/src/gateway-spawn.ts";
 import { removeDir } from "../test/temp-dir.ts";
 import { buildDesktop } from "./build-desktop.ts";
+import { buildWindowsUpdater, verifyWindowsUpdaterBinary } from "./build-windows-updater.ts";
 import { generateDesktopIcons } from "./generate-desktop-icons.ts";
 import { manifest } from "./manifest.ts";
 import { stageDesktopRuntime, verifyStagedRuntime } from "./stage-desktop-runtime.ts";
@@ -108,6 +111,10 @@ export async function verifyPackagedDesktopRuntime(
 	}
 	if (!existsSync(layout.binaryPath)) {
 		throw new Error(`Packaged desktop executable not found: ${layout.binaryPath}`);
+	}
+	if (platform === "win32") {
+		const helperPath = join(layout.appDir, WINDOWS_UPDATER_HELPER_REL);
+		await verifyWindowsUpdaterBinary(helperPath, arch === "arm64" ? "arm64" : "x64");
 	}
 	await verifyStagedRuntime(layout.runtimeDir, {
 		platform,
@@ -231,6 +238,13 @@ export async function packageDesktop(
 	const cmd = pnpmExec ? process.execPath : process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 	const platformFlag = process.platform === "darwin" ? "--mac" : process.platform === "win32" ? "--win" : "--linux";
 	const targetArch = options.arch ?? resolveTargetArch(process.platform, process.arch);
+	if (process.platform === "win32") {
+		const helperOut = await buildWindowsUpdater({
+			arch: targetArch,
+			outFile: join(desktopDir, "build", "updater", "neko-updater.exe"),
+		});
+		console.log(`Built native Windows updater helper (${targetArch}) -> ${helperOut}`);
+	}
 	const archFlag = `--${targetArch}`;
 	const builderArgs = [
 		...(pnpmExec ? [pnpmExec] : []),
@@ -280,6 +294,10 @@ export async function packageDesktop(
 			throw new Error(`tar failed creating ${tarOut} (exit ${String(tarRes.status)})`);
 		}
 		console.log(`Created macOS update archive: ${tarOut}`);
+	} else if (process.platform === "win32") {
+		const archiveOut = join(releaseDir, `neko-harness_${manifest.version}_${targetArch}.win.tar.gz`);
+		await createTarGzFromDirectory(packagedLayout.appDir, archiveOut);
+		console.log(`Created Windows update archive: ${archiveOut}`);
 	}
 }
 

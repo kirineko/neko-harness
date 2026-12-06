@@ -238,17 +238,25 @@ jobs:
         run: |
           export NEKO_UPDATER_PRIVATE_KEY="${SECRET_PRIVATE_KEY:-${NEKO_UPDATER_EPHEMERAL_PRIVATE_KEY:-}}"
           if [ "$PLATFORM_KEY" = "darwin-arm64" ]; then
-            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64.app.tar.gz"
+            FILES=("apps/desktop/release/neko-harness_${VERSION}_arm64.app.tar.gz")
           elif [ "$PLATFORM_KEY" = "win32-arm64" ]; then
-            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_arm64-setup.exe"
+            FILES=(
+              "apps/desktop/release/neko-harness_${VERSION}_arm64-setup.exe"
+              "apps/desktop/release/neko-harness_${VERSION}_arm64.win.tar.gz"
+            )
           else
-            BUNDLE="apps/desktop/release/neko-harness_${VERSION}_x64-setup.exe"
+            FILES=(
+              "apps/desktop/release/neko-harness_${VERSION}_x64-setup.exe"
+              "apps/desktop/release/neko-harness_${VERSION}_x64.win.tar.gz"
+            )
           fi
-          node scripts/sign-desktop-artifact.ts \
-            --file "$BUNDLE" \
-            --version "$VERSION" \
-            --platform "$PLATFORM_KEY" \
-            --verify-public-key "$VERIFY_PUBLIC_KEY"
+          for BUNDLE in "${FILES[@]}"; do
+            node scripts/sign-desktop-artifact.ts \
+              --file "$BUNDLE" \
+              --version "$VERSION" \
+              --platform "$PLATFORM_KEY" \
+              --verify-public-key "$VERIFY_PUBLIC_KEY"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.platform }}
@@ -259,6 +267,8 @@ jobs:
             apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.app.tar.gz.sig
             apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}-setup.exe
             apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}-setup.exe.sig
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.win.tar.gz
+            apps/desktop/release/neko-harness_*_${{ matrix.installer_arch }}.win.tar.gz.sig
           if-no-files-found: error
 
   # 汇总门禁：演练也会运行，且早于不可逆的 npm publish，确保任何外部上传前即拦截产物缺失、多余或同名冲突。
@@ -332,7 +342,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [preflight, publish]
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
@@ -388,7 +398,9 @@ jobs:
             --out "desktop-release/latest.json" \
             --artifact "darwin-arm64=desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz:desktop-release/neko-harness_${VERSION}_arm64.app.tar.gz.sig" \
             --artifact "win32-x64=desktop-release/neko-harness_${VERSION}_x64-setup.exe:desktop-release/neko-harness_${VERSION}_x64-setup.exe.sig" \
-            --artifact "win32-arm64=desktop-release/neko-harness_${VERSION}_arm64-setup.exe:desktop-release/neko-harness_${VERSION}_arm64-setup.exe.sig"
+            --archive "win32-x64=desktop-release/neko-harness_${VERSION}_x64.win.tar.gz:desktop-release/neko-harness_${VERSION}_x64.win.tar.gz.sig" \
+            --artifact "win32-arm64=desktop-release/neko-harness_${VERSION}_arm64-setup.exe:desktop-release/neko-harness_${VERSION}_arm64-setup.exe.sig" \
+            --archive "win32-arm64=desktop-release/neko-harness_${VERSION}_arm64.win.tar.gz:desktop-release/neko-harness_${VERSION}_arm64.win.tar.gz.sig"
       - name: Upload desktop assets to Aliyun OSS (if configured)
         if: env.HAS_OSS_CREDENTIALS == 'true' && env.OSS_BUCKET != '' && env.OSS_REGION != ''
         run: |
@@ -398,11 +410,13 @@ jobs:
           chmod +x "$OSSUTIL"
           REGION="${OSS_REGION#oss-}"
           ENDPOINT="https://oss-${REGION}.aliyuncs.com"
-          for file in desktop-release/neko-harness_*; do
-            "$OSSUTIL" cp -f "$file" "oss://${OSS_BUCKET}/releases/v${VERSION}/$(basename "$file")" \
-              --region "$REGION" --endpoint "$ENDPOINT" \
-              --access-key-id "$ALIYUN_ACCESS_KEY_ID" --access-key-secret "$ALIYUN_ACCESS_KEY_SECRET"
-          done
+          rm -rf /tmp/oss-release-upload
+          mkdir -p /tmp/oss-release-upload
+          cp desktop-release/neko-harness_* /tmp/oss-release-upload/
+          "$OSSUTIL" cp -rf /tmp/oss-release-upload/ "oss://${OSS_BUCKET}/releases/v${VERSION}/" \
+            --job 4 --parallel 4 \
+            --region "$REGION" --endpoint "$ENDPOINT" \
+            --access-key-id "$ALIYUN_ACCESS_KEY_ID" --access-key-secret "$ALIYUN_ACCESS_KEY_SECRET"
           "$OSSUTIL" cp -f desktop-release/latest.json "oss://${OSS_BUCKET}/latest.json" \
             --region "$REGION" --endpoint "$ENDPOINT" \
             --access-key-id "$ALIYUN_ACCESS_KEY_ID" --access-key-secret "$ALIYUN_ACCESS_KEY_SECRET" \

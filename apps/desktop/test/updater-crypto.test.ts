@@ -211,12 +211,22 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 					fileName: "neko-harness_0.6.0_x64-setup.exe",
 					signature: winSig,
 					size: winHash.size,
+					archive: {
+						fileName: "neko-harness_0.6.0_x64.win.tar.gz",
+						signature: winSig,
+						size: 12345,
+					},
 				},
 				{
 					platform: "win32-arm64",
 					fileName: "neko-harness_0.6.0_arm64-setup.exe",
 					signature: winArmSig,
 					size: winArmHash.size,
+					archive: {
+						fileName: "neko-harness_0.6.0_arm64.win.tar.gz",
+						signature: winArmSig,
+						size: 23456,
+					},
 				},
 			],
 		});
@@ -234,6 +244,13 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 			fallbackUrl: "https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_x64-setup.exe",
 			signature: winSig,
 			size: winHash.size,
+			archive: {
+				url: "https://neko-dl.oss-cn-shanghai.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_x64.win.tar.gz",
+				fallbackUrl:
+					"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_x64.win.tar.gz",
+				signature: winSig,
+				size: 12345,
+			},
 		});
 		expect(manifest.platforms["win32-arm64"]).toEqual({
 			url: "https://neko-dl.oss-cn-shanghai.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
@@ -241,6 +258,13 @@ describe("desktop updater Ed25519 signing, verification, and latest.json generat
 				"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_arm64-setup.exe",
 			signature: winArmSig,
 			size: winArmHash.size,
+			archive: {
+				url: "https://neko-dl.oss-cn-shanghai.aliyuncs.com/releases/v0.6.0/neko-harness_0.6.0_arm64.win.tar.gz",
+				fallbackUrl:
+					"https://github.com/kirineko/neko-harness/releases/download/v0.6.0/neko-harness_0.6.0_arm64.win.tar.gz",
+				signature: winArmSig,
+				size: 23456,
+			},
 		});
 
 		// Without OSS base URL, primary URL also points to GitHub Release

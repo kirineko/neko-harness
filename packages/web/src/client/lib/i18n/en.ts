@@ -354,6 +354,8 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"update.overlay.title": "Updating neko harness",
 	"update.overlay.downloadingPercent": "Downloading v{version}… {percent}%",
 	"update.overlay.downloading": "Downloading update…",
+	"update.overlay.extractingPercent": "Preparing v{version}… {percent}%",
+	"update.overlay.extracting": "Preparing update…",
 	"update.overlay.installing": "Installing update, restarting soon…",
 	"update.refreshPage": "Page updated",
 	"update.incompatible": "Version incompatible · update and restart neko",

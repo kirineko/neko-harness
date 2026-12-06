@@ -20,8 +20,8 @@ import { installNavigationGuard } from "./navigation-guard.ts";
 import { createNekoAppRequestHandler } from "./protocol-handler.ts";
 import { loadLoginShellEnv } from "./shell-env.ts";
 import { DesktopUpdater } from "./updater.ts";
-import { WINDOWS_UPDATE_ENV } from "./updater-apply.ts";
-import { cleanupStaleUpdateTempFiles } from "./updater-cleanup.ts";
+import { LEGACY_WINDOWS_UPDATE_ENV, WINDOWS_SWAP_ENV } from "./updater-apply.ts";
+import { cleanupCompletedWindowsUpdate, cleanupStaleUpdateTempFiles } from "./updater-cleanup.ts";
 import {
 	buildWindowChromeOptions,
 	DEFAULT_DESKTOP_THEME,
@@ -86,8 +86,10 @@ function resolveRuntimePaths(): {
 let mainWindow: BrowserWindow | null = null;
 
 async function bootstrap(): Promise<void> {
-	// 由 Windows 更新脚本重启时会继承这些变量；不清掉就会一路传给网关和 agent 的子进程。
-	for (const name of Object.values(WINDOWS_UPDATE_ENV)) delete process.env[name];
+	// 由 Windows 更新替换器（或旧版脚本）重启时会继承这些变量；不清掉就会一路传给网关和 agent 的子进程。
+	for (const name of [...Object.values(WINDOWS_SWAP_ENV), ...LEGACY_WINDOWS_UPDATE_ENV]) {
+		delete process.env[name];
+	}
 	app.setName(APP_NAME);
 	// 非 macOS 移除默认应用菜单栏（macOS 需保留默认应用菜单以维持 Cmd+C/V/A/Q/W 等快捷键）。
 	if (process.platform !== "darwin") {
@@ -99,44 +101,67 @@ async function bootstrap(): Promise<void> {
 	const workspaceRoot = resolveDesktopWorkspaceRoot();
 	const mergedEnv = await loadLoginShellEnv();
 
-	const gatewayState: DesktopGatewayState = await startDesktopGateway({
-		storagePath,
-		cwd: workspaceRoot,
-		env: mergedEnv,
-		launch: runtimePaths.gatewayLaunch,
-		onLog: (line) => console.log(`[gateway] ${line}`),
-	});
+	const startGateway = (): Promise<DesktopGatewayState> =>
+		startDesktopGateway({
+			storagePath,
+			cwd: workspaceRoot,
+			env: mergedEnv,
+			launch: runtimePaths.gatewayLaunch,
+			onLog: (line) => console.log(`[gateway] ${line}`),
+		});
+	let gatewayState: DesktopGatewayState = await startGateway();
 
 	const openService = createOpenService({ env: mergedEnv });
-	const localApiContext: LocalApiContext = createDesktopLocalApiContext({
-		gateway: gatewayState.gateway,
-		...(gatewayState.status === "incompatible"
-			? {
-					gatewayIncompatible: true,
-					fallbackWsUrl: gatewayState.fallbackWsUrl,
-					fallbackServerId: gatewayState.fallbackServerId,
-				}
-			: gatewayState.status === "error"
+	const buildLocalApiContext = (state: DesktopGatewayState): LocalApiContext =>
+		createDesktopLocalApiContext({
+			gateway: state.gateway,
+			...(state.status === "incompatible"
 				? {
-						gatewayError: gatewayState.error,
-						fallbackWsUrl: gatewayState.fallbackWsUrl,
-						fallbackServerId: gatewayState.fallbackServerId,
+						gatewayIncompatible: true,
+						fallbackWsUrl: state.fallbackWsUrl,
+						fallbackServerId: state.fallbackServerId,
 					}
-				: {}),
-		workspaceRoot,
-		storagePath,
-		openService,
-		...(app.isPackaged ? { versionOptions: { runningVersion: app.getVersion() } } : {}),
-	});
+				: state.status === "error"
+					? {
+							gatewayError: state.error,
+							fallbackWsUrl: state.fallbackWsUrl,
+							fallbackServerId: state.fallbackServerId,
+						}
+					: {}),
+			workspaceRoot,
+			storagePath,
+			openService,
+			...(app.isPackaged ? { versionOptions: { runningVersion: app.getVersion() } } : {}),
+		});
+	let localApiContext: LocalApiContext = buildLocalApiContext(gatewayState);
+
+	let ownsGateway = gatewayState.gateway !== null && gatewayState.gateway.spawned !== null;
+	const closeOwnedGateway = async (): Promise<void> => {
+		localApiContext.mobileCaller?.abortAll?.();
+		const gw = gatewayState.gateway;
+		if (gw !== null && gw.spawned !== null) {
+			await gw.close();
+			gatewayState = {
+				status: "error",
+				gateway: null,
+				fallbackWsUrl: gw.wsUrl,
+				fallbackServerId: gw.serverId,
+				error: "Gateway stopped for update",
+			};
+		}
+	};
+	const restartOwnedGateway = async (): Promise<void> => {
+		if (!ownsGateway) return;
+		gatewayState = await startGateway();
+		ownsGateway = gatewayState.gateway !== null && gatewayState.gateway.spawned !== null;
+		localApiContext = buildLocalApiContext(gatewayState);
+	};
 
 	const lifecycle = new DesktopLifecycleController({
 		platform: process.platform,
 		async stopResources() {
 			updater.stopPolling();
-			localApiContext.mobileCaller?.abortAll?.();
-			if (gatewayState.gateway !== null && gatewayState.gateway.spawned !== null) {
-				await gatewayState.gateway.close();
-			}
+			await closeOwnedGateway();
 		},
 		quit: () => app.quit(),
 	});
@@ -144,8 +169,20 @@ async function bootstrap(): Promise<void> {
 	const updater = new DesktopUpdater({
 		currentVersion: app.isPackaged ? app.getVersion() : "development",
 		enabled: app.isPackaged,
-		stopOwnedGateway: () => lifecycle.cleanup(),
-		quitApp: () => app.quit(),
+		stopOwnedGateway: () => closeOwnedGateway(),
+		restartOwnedGateway: () => restartOwnedGateway(),
+		quitApp: () => {
+			updater.stopPolling();
+			if (process.platform === "win32") {
+				// Windows 上先落盘最后一次窗口状态再确定性退出，避免残余句柄拖慢替换器的 WaitForSingleObject。
+				if (mainWindow !== null && !mainWindow.isDestroyed()) {
+					persistWindow(mainWindow);
+				}
+				app.exit(0);
+				return;
+			}
+			app.quit();
+		},
 	});
 
 	updater.subscribe((snapshot) => {
@@ -196,6 +233,9 @@ async function bootstrap(): Promise<void> {
 	});
 	updater.startPolling();
 	void cleanupStaleUpdateTempFiles();
+	if (process.platform === "win32" && app.isPackaged) {
+		void cleanupCompletedWindowsUpdate({ installDir: dirname(process.execPath) });
+	}
 
 	protocol.handle(
 		"neko-app",

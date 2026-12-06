@@ -5,6 +5,13 @@ import { dirname, join } from "node:path";
 import type { GatewayHandle } from "@neko-harness/web";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	inspectPeBinary,
+	PE_MACHINE_ARM64,
+	PE_MACHINE_X64,
+	PE_SUBSYSTEM_WINDOWS_GUI,
+	verifyWindowsUpdaterBinary,
+} from "../../../scripts/build-windows-updater.ts";
+import {
 	resolvePackagedDesktopLayout,
 	resolveTargetArch,
 	smokeTestPackagedGateway,
@@ -29,9 +36,16 @@ const builderConfig = JSON.parse(readFileSyncHelper()) as {
 		artifactName: string;
 		signAndEditExecutable?: boolean;
 		signExecutable?: boolean;
+		extraResources?: { from: string; to: string }[];
 		target: { target: string; arch?: string[] }[];
 	};
-	nsis: { oneClick: boolean; perMachine: boolean; allowToChangeInstallationDirectory: boolean; artifactName: string };
+	nsis: {
+		oneClick: boolean;
+		perMachine: boolean;
+		allowToChangeInstallationDirectory: boolean;
+		include?: string;
+		artifactName: string;
+	};
 };
 
 function readFileSyncHelper(): string {
@@ -66,11 +80,61 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		// false also skips rcedit, leaving the exe with Electron's default icon and version info.
 		expect(builderConfig.win.signAndEditExecutable).not.toBe(false);
 		expect(builderConfig.win.signExecutable).toBe(false);
+		expect(builderConfig.win.extraResources).toContainEqual({
+			from: "build/updater/neko-updater.exe",
+			to: "updater/neko-updater.exe",
+		});
 		expect(builderConfig.nsis.oneClick).toBe(false);
 		expect(builderConfig.nsis.perMachine).toBe(false);
 		expect(builderConfig.nsis.allowToChangeInstallationDirectory).toBe(true);
+		expect(builderConfig.nsis.include).toBe("native/installer.nsh");
 		expect(builderConfig.nsis.artifactName).toMatch(/^neko-harness_.*-setup\./);
 		expect(builderConfig.nsis.artifactName).not.toContain(" ");
+
+		const nsh = readFileSync(new URL("../native/installer.nsh", import.meta.url), "utf8");
+		expect(nsh).toContain("!macro customInstallMode");
+		expect(nsh).toContain("!macro customFinishPage");
+		expect(nsh).toContain("!insertmacro skipPageIfUpdated");
+		expect(nsh).toContain("SetAutoClose true");
+		expect(nsh).toContain("Call StartApp");
+	});
+
+	it("validates Windows updater PE architecture and GUI subsystem", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-pe-verify-"));
+		tempDirs.push(dir);
+
+		const makePe = (machine: number, subsystem: number): Buffer => {
+			const peOffset = 0x80;
+			const buf = Buffer.alloc(peOffset + 24 + 96);
+			buf.writeUInt16LE(0x5a4d, 0); // MZ
+			buf.writeUInt32LE(peOffset, 0x3c);
+			buf.writeUInt32LE(0x00004550, peOffset); // PE\0\0
+			buf.writeUInt16LE(machine, peOffset + 4);
+			buf.writeUInt16LE(96, peOffset + 20); // SizeOfOptionalHeader
+			buf.writeUInt16LE(0x20b, peOffset + 24); // PE32+
+			buf.writeUInt16LE(subsystem, peOffset + 24 + 68);
+			return buf;
+		};
+
+		const x64Gui = join(dir, "x64-gui.exe");
+		const arm64Gui = join(dir, "arm64-gui.exe");
+		const x64Cui = join(dir, "x64-cui.exe");
+		await writeFile(x64Gui, makePe(PE_MACHINE_X64, PE_SUBSYSTEM_WINDOWS_GUI));
+		await writeFile(arm64Gui, makePe(PE_MACHINE_ARM64, PE_SUBSYSTEM_WINDOWS_GUI));
+		await writeFile(x64Cui, makePe(PE_MACHINE_X64, 3)); // IMAGE_SUBSYSTEM_WINDOWS_CUI
+
+		expect(await inspectPeBinary(x64Gui)).toEqual({
+			machine: PE_MACHINE_X64,
+			subsystem: PE_SUBSYSTEM_WINDOWS_GUI,
+			arch: "x64",
+		});
+		await expect(verifyWindowsUpdaterBinary(x64Gui, "x64")).resolves.toMatchObject({ arch: "x64", subsystem: 2 });
+		await expect(verifyWindowsUpdaterBinary(arm64Gui, "arm64")).resolves.toMatchObject({
+			arch: "arm64",
+			subsystem: 2,
+		});
+		await expect(verifyWindowsUpdaterBinary(x64Gui, "arm64")).rejects.toThrow(/architecture mismatch/i);
+		await expect(verifyWindowsUpdaterBinary(x64Cui, "x64")).rejects.toThrow(/GUI subsystem/i);
 	});
 
 	it("prunes foreign sharp/pi-env binaries and rejects symlinks, wrong package name, or missing assets", async () => {
@@ -396,6 +460,27 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		await mkdir(join(winArmNm, "ws"), { recursive: true });
 		await writeFile(join(winArmNm, "ws/package.json"), JSON.stringify({ name: "ws", version: "8.21.0" }));
 		await pruneRuntimePlatformBinaries(winArmNm, "win32", "arm64");
+
+		// Missing neko-updater.exe fails Windows post-pack verification
+		await expect(
+			verifyPackagedDesktopRuntime(releaseDir, {
+				platform: "win32",
+				arch: "arm64",
+				expectedDependencies: { ws: "8.21.0" },
+			}),
+		).rejects.toThrow(/Windows updater helper binary not found/);
+
+		// Populate valid arm64 GUI PE helper -> passes
+		const arm64Pe = Buffer.alloc(0x80 + 24 + 96);
+		arm64Pe.writeUInt16LE(0x5a4d, 0);
+		arm64Pe.writeUInt32LE(0x80, 0x3c);
+		arm64Pe.writeUInt32LE(0x00004550, 0x80);
+		arm64Pe.writeUInt16LE(PE_MACHINE_ARM64, 0x80 + 4);
+		arm64Pe.writeUInt16LE(96, 0x80 + 20);
+		arm64Pe.writeUInt16LE(0x20b, 0x80 + 24);
+		arm64Pe.writeUInt16LE(PE_SUBSYSTEM_WINDOWS_GUI, 0x80 + 24 + 68);
+		await mkdir(join(winArm64Layout.appDir, "resources", "updater"), { recursive: true });
+		await writeFile(join(winArm64Layout.appDir, "resources", "updater", "neko-updater.exe"), arm64Pe);
 
 		await expect(
 			verifyPackagedDesktopRuntime(releaseDir, {

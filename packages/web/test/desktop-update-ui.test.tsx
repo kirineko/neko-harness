@@ -205,6 +205,44 @@ describe("desktop update UI integration", () => {
 		expect(mounted.host.textContent).not.toContain("NaN");
 		expect(mounted.host.querySelector("svg.animate-spin")).not.toBeNull();
 
+		// Extracting phase with percentage
+		await act(async () => {
+			storeActions.setDesktopUpdate({
+				checkState: "available",
+				currentVersion: "0.5.9",
+				latestVersion: "0.6.0",
+				notes: null,
+				phase: "extracting",
+				downloadedBytes: 100,
+				totalBytes: 100,
+				extractPercent: 64,
+				error: null,
+				errorCode: null,
+			});
+		});
+		expect(mounted.host.querySelector("[data-update-progress-overlay]")).not.toBeNull();
+		expect(mounted.host.textContent).toContain("64%");
+		expect(mounted.host.textContent).toContain("0.6.0");
+		expect(mounted.host.querySelector("svg.animate-spin")).toBeNull();
+
+		// Extracting phase without percentage -> indeterminate spinner
+		await act(async () => {
+			storeActions.setDesktopUpdate({
+				checkState: "available",
+				currentVersion: "0.5.9",
+				latestVersion: "0.6.0",
+				notes: null,
+				phase: "extracting",
+				downloadedBytes: 100,
+				totalBytes: 100,
+				extractPercent: null,
+				error: null,
+				errorCode: null,
+			});
+		});
+		expect(mounted.host.textContent).not.toContain("NaN");
+		expect(mounted.host.querySelector("svg.animate-spin")).not.toBeNull();
+
 		// Installing phase
 		await act(async () => {
 			storeActions.setDesktopUpdate({

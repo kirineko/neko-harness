@@ -53,10 +53,21 @@ describe("assembleDesktopRelease", () => {
 		await expect(readdir(outDir)).rejects.toThrow();
 	});
 
-	it("fails when an expected file is missing", async () => {
+	it("fails when an expected file or Windows update archive is missing", async () => {
 		const { partsDir, outDir } = await layout({ "win32-x64": [`neko-harness_${VERSION}_x64-setup.exe`] });
+		const error = await assembleDesktopRelease({ partsDir, outDir, version: VERSION }).catch((err: unknown) => err);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).message).toMatch(/win32-x64: missing neko-harness_1\.2\.3_x64-setup\.exe\.sig/);
+		expect((error as Error).message).toMatch(/win32-x64: missing neko-harness_1\.2\.3_x64\.win\.tar\.gz/);
+		expect((error as Error).message).toMatch(/win32-x64: missing neko-harness_1\.2\.3_x64\.win\.tar\.gz\.sig/);
+	});
+
+	it("fails when a Windows platform brings another architecture's .win.tar.gz archive", async () => {
+		const { partsDir, outDir } = await layout({
+			"win32-arm64": [...expectedDesktopFiles("win32-arm64", VERSION), `neko-harness_${VERSION}_x64.win.tar.gz`],
+		});
 		await expect(assembleDesktopRelease({ partsDir, outDir, version: VERSION })).rejects.toThrow(
-			/win32-x64: missing neko-harness_1\.2\.3_x64-setup\.exe\.sig/,
+			/win32-arm64: unexpected file neko-harness_1\.2\.3_x64\.win\.tar\.gz/,
 		);
 	});
 

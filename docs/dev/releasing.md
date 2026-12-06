@@ -19,10 +19,10 @@
 3. 提交到 `main`，然后 `git tag vX.Y.Z && git push origin main vX.Y.Z`。
 4. 流水线自动执行：
    - `preflight`：tag 等于 `v<package.json 版本>`、版本是稳定版、tag 提交在 `origin/main` 上、发布说明文件存在且非空。任何一条不满足，后续 job 都不运行。
-   - `verify`（Linux / macOS / Windows）：`pnpm install --frozen-lockfile`、`pnpm build:release`、`pnpm test`、安装冒烟（npm 安装，Node 24.x 运行；Linux 另用声明的下限 Node 22.19.0 再跑一次）；`pnpm check` 只在 Linux 跑。`android-check` / `android-build` 与 `desktop-check` / `desktop-build`（`darwin-arm64` `.dmg` + `.app.tar.gz` + `.sig`、`win32-x64` NSIS `_x64-setup.exe` + `.sig`、`win32-arm64` NSIS `_arm64-setup.exe` + `.sig`）并行运行。
-   - `desktop-assemble` 在所有对外发布之前把三个桌面 artifact 分别下载到 `desktop-parts/<platform>/`，由 `scripts/assemble-desktop-release.ts` 合并校验：每个平台目录必须恰好是预期的安装包与 `.sig`，缺失、多余（含无架构后缀的合并安装包）或同名冲突都会直接失败，阻止后续 npm 与 Release 上传。
+   - `verify`（Linux / macOS / Windows）：`pnpm install --frozen-lockfile`、`pnpm build:release`、`pnpm test`、安装冒烟（npm 安装，Node 24.x 运行；Linux 另用声明的下限 Node 22.19.0 再跑一次）；`pnpm check` 只在 Linux 跑。`android-check` / `android-build` 与 `desktop-check` / `desktop-build`（`darwin-arm64` `.dmg` + `.app.tar.gz` + `.sig`、`win32-x64` NSIS `_x64-setup.exe` + `_x64.win.tar.gz` + 双 `.sig`、`win32-arm64` NSIS `_arm64-setup.exe` + `_arm64.win.tar.gz` + 双 `.sig`，Windows 同时原生编译并校验 GUI 子系统替换器 `neko-updater.exe`）并行运行。
+   - `desktop-assemble` 在所有对外发布之前把三个桌面 artifact 分别下载到 `desktop-parts/<platform>/`，由 `scripts/assemble-desktop-release.ts` 合并校验（三平台共 11 个文件）：每个平台目录必须恰好是预期的安装包、更新归档与 `.sig`，缺失、多余（含无架构后缀的合并安装包）或同名冲突都会直接失败，阻止后续 npm 与 Release 上传。
    - 以上全部通过后 `publish` 才上传 Linux 上验证过的同一份 tarball 到 npm `latest`（附 provenance）；版本已在 npm 上则跳过。
-   - `github-release` 同样经 `scripts/assemble-desktop-release.ts` 组装 `desktop-release/`，汇总三平台签名生成 `latest.json`；若配置了 OSS Secrets，同步上传桌面产物至 `oss://<bucket>/releases/vX.Y.Z/` 并将 `latest.json` 以 `Cache-Control: no-cache` 上传至 `oss://<bucket>/latest.json`；随后创建或更新 GitHub Release（标题 `neko-harness X.Y.Z`），上传 APK、桌面安装包、更新包、`.sig` 与 `latest.json`。
+   - `github-release` 同样经 `scripts/assemble-desktop-release.ts` 组装 `desktop-release/`，汇总三平台签名生成向后兼容的 `latest.json`（Windows 顶层指向 `*-setup.exe`、`archive` 字段指向 `.win.tar.gz`）；若配置了 OSS Secrets，以 `ossutil cp -rf --job 4 --parallel 4` 并发上传桌面产物至 `oss://<bucket>/releases/vX.Y.Z/`，全部成功后再将 `latest.json` 以 `Cache-Control: no-cache` 上传至 `oss://<bucket>/latest.json`；随后创建或更新 GitHub Release（标题 `neko-harness X.Y.Z`），上传 APK、桌面安装包、更新归档、`.sig` 与 `latest.json`。
 
 发布流程使用 GitHub-hosted runner（Linux 为 `ubuntu-26.04`）和 `npm` environment，不保存长期 npm token。需先完成上面的 Trusted Publisher 配置（workflow 文件名 `release.yml`、environment `npm`），提交 workflow 本身不会自动建立信任关系；因此不要重命名 `release.yml` 或 `npm` environment。
 

@@ -1,18 +1,32 @@
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTarGzFromDirectory } from "../src/tar-archive.ts";
 import { DesktopUpdater, type DesktopUpdateSnapshot, UPDATER_FOCUS_THROTTLE_MS } from "../src/updater.ts";
 import {
 	assertMacAppWritable,
 	buildMacReplaceScript,
-	buildWindowsNsisUpdateScript,
+	checkWindowsInstallWritable,
+	launchWindowsDirectNsisUpdate,
+	launchWindowsSwapHelper,
 	MAC_READONLY_MESSAGE,
 	resolveMacAppBundlePath,
+	WINDOWS_APP_EXE,
+	WINDOWS_BACKUP_PREFIX,
+	WINDOWS_STAGING_PREFIX,
+	WINDOWS_SWAP_ENV,
+	WINDOWS_UNINSTALL_EXE,
+	WINDOWS_UPDATER_HELPER_REL,
 } from "../src/updater-apply.ts";
-import { cleanupStaleUpdateTempFiles, isDesktopUpdaterTempName } from "../src/updater-cleanup.ts";
+import {
+	cleanupCompletedWindowsUpdate,
+	cleanupStaleUpdateTempFiles,
+	isDesktopUpdaterTempName,
+} from "../src/updater-cleanup.ts";
 import { generateEd25519KeyPair, signUpdatePayload } from "../src/updater-crypto.ts";
 
 function makeStreamResponse(payload: Buffer, options: { status?: number; includeLength?: boolean } = {}): Response {
@@ -455,7 +469,7 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		expect(offline.getState().errorCode).toBe("manifest-unavailable");
 	});
 
-	it("generates safe macOS replace script and Windows NSIS /S /D= detached relaunch script", () => {
+	it("generates safe macOS replace script and launches Windows GUI swapper or direct NSIS without cmd.exe", async () => {
 		const macScript = buildMacReplaceScript({
 			pid: 4242,
 			appPath: "/Applications/neko harness.app",
@@ -469,17 +483,266 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		const rollback = macScript.slice(macScript.indexOf('if ! mv "$NEW_APP"'));
 		expect(rollback.indexOf("/usr/bin/open -n")).toBeLessThan(rollback.indexOf("exit 1"));
 
-		const winScript = buildWindowsNsisUpdateScript();
-		// cmd.exe decodes batch files with the OEM code page, so the script must stay ASCII and take paths from env.
-		expect(/^[\x20-\x7e\r\n]*$/.test(winScript)).toBe(true);
-		expect(winScript).toContain('"!NEKO_UPDATE_INSTALLER!" /S /D=!NEKO_UPDATE_INSTALL_DIR!');
-		expect(winScript).toContain('start "" "!NEKO_UPDATE_EXE!"');
-		expect(winScript).toContain("EnableDelayedExpansion");
-		expect(winScript.indexOf("endlocal")).toBeGreaterThan(winScript.indexOf(":cleanup"));
-		expect(winScript.indexOf("endlocal")).toBeLessThan(winScript.indexOf('"%~f0"'));
+		const root = await mkdtemp(join(tmpdir(), "neko-win-launch-"));
+		tempDirs.push(root);
+		const installDir = join(root, "Programs", "neko harness");
+		const stagingDir = join(root, "Programs", `${WINDOWS_STAGING_PREFIX}0.6.5-abc`);
+		const tempDir = join(root, "temp");
+		await mkdir(join(installDir, "resources", "updater"), { recursive: true });
+		await mkdir(stagingDir, { recursive: true });
+		await mkdir(tempDir, { recursive: true });
+		const helperSrc = join(installDir, WINDOWS_UPDATER_HELPER_REL);
+		await writeFile(helperSrc, "fake-gui-pe");
+
+		expect(await checkWindowsInstallWritable(installDir)).toBe(true);
+
+		const spawnedCalls: { command: string; args: readonly string[]; options: Record<string, unknown> }[] = [];
+		const fakeSpawn = ((command: string, args: readonly string[], options: Record<string, unknown>) => {
+			spawnedCalls.push({ command, args, options });
+			const child = new EventEmitter() as EventEmitter & { unref(): void };
+			child.unref = () => {};
+			queueMicrotask(() => child.emit("spawn"));
+			return child;
+		}) as never;
+
+		const swapped = await launchWindowsSwapHelper({
+			version: "0.6.5",
+			pid: 9876,
+			installDir,
+			stagingDir,
+			exePath: join(installDir, WINDOWS_APP_EXE),
+			tempDir,
+			spawnImpl: fakeSpawn,
+		});
+		expect(existsSync(swapped.helperPath)).toBe(true);
+		expect(dirname(swapped.helperPath)).toBe(tempDir);
+		expect(spawnedCalls).toHaveLength(1);
+		expect(spawnedCalls[0]!.command).toBe(swapped.helperPath);
+		expect(spawnedCalls[0]!.command.toLowerCase()).not.toContain("cmd.exe");
+		const env = spawnedCalls[0]!.options.env as Record<string, string>;
+		expect(env[WINDOWS_SWAP_ENV.pid]).toBe("9876");
+		expect(env[WINDOWS_SWAP_ENV.installDir]).toBe(installDir);
+		expect(env[WINDOWS_SWAP_ENV.stagingDir]).toBe(stagingDir);
+		expect(env[WINDOWS_SWAP_ENV.backupDir]).toBe(swapped.backupDir);
+		expect(env[WINDOWS_SWAP_ENV.exe]).toBe(join(installDir, WINDOWS_APP_EXE));
+		expect(env[WINDOWS_SWAP_ENV.version]).toBe("0.6.5");
+
+		const spacedTempDir = join(root, "Users", "John Doe", "Temp");
+		await mkdir(spacedTempDir, { recursive: true });
+		const installerPath = join(spacedTempDir, "neko-harness_0.6.5_x64-setup.exe");
+		await writeFile(installerPath, "fake-nsis-pe");
+		await launchWindowsDirectNsisUpdate({
+			installerPath,
+			exePath: join(installDir, WINDOWS_APP_EXE),
+			tempDir: spacedTempDir,
+			spawnImpl: fakeSpawn,
+		});
+		expect(spawnedCalls).toHaveLength(2);
+		expect(spawnedCalls[1]!.command).toBe(installerPath);
+		expect(spawnedCalls[1]!.args).toEqual(["--updated", `/D=${installDir}`]);
+		expect(spawnedCalls[1]!.options.argv0).toBe(`"${installerPath}"`);
+		expect(spawnedCalls[1]!.options.windowsVerbatimArguments).toBe(true);
+		expect(spawnedCalls[1]!.options.detached).toBe(true);
+
+		// Async spawn errors (e.g., AV or AppLocker blocking %TEMP% .exe) reject cleanly and clean up copied helper.
+		const failingSpawn = (() => {
+			const child = new EventEmitter() as EventEmitter & { unref(): void };
+			child.unref = () => {};
+			queueMicrotask(() => child.emit("error", Object.assign(new Error("blocked by policy"), { code: "EACCES" })));
+			return child;
+		}) as never;
+		const cleanTempDir = join(root, "blocked-temp");
+		await mkdir(cleanTempDir, { recursive: true });
+		await expect(
+			launchWindowsSwapHelper({
+				version: "0.6.5",
+				pid: 9876,
+				installDir,
+				stagingDir,
+				exePath: join(installDir, WINDOWS_APP_EXE),
+				tempDir: cleanTempDir,
+				spawnImpl: failingSpawn,
+			}),
+		).rejects.toMatchObject({ code: "install-failed" });
+		expect(await readdir(cleanTempDir)).toEqual([]);
+
+		await expect(
+			launchWindowsDirectNsisUpdate({
+				installerPath,
+				exePath: join(installDir, WINDOWS_APP_EXE),
+				tempDir: spacedTempDir,
+				spawnImpl: failingSpawn,
+			}),
+		).rejects.toMatchObject({ code: "install-failed" });
 	});
 
-	it("cleans up stale (>24h) updater temp files while preserving recent and unrelated files", async () => {
+	it("extracts Windows .win.tar.gz in-app with progress, preserves uninstaller, and falls back to NSIS when unwritable", async () => {
+		const root = await mkdtemp(join(tmpdir(), "neko-win-dual-path-"));
+		tempDirs.push(root);
+		const installDir = join(root, "Programs", "neko harness");
+		const tempDir = join(root, "temp");
+		const payloadSrc = join(root, "payload-src");
+		await mkdir(join(installDir, "resources", "updater"), { recursive: true });
+		await mkdir(tempDir, { recursive: true });
+		await mkdir(join(payloadSrc, "resources", "runtime"), { recursive: true });
+		await writeFile(join(installDir, WINDOWS_APP_EXE), "old-exe");
+		await writeFile(join(installDir, WINDOWS_UNINSTALL_EXE), "keep-uninstaller");
+		await writeFile(join(installDir, WINDOWS_UPDATER_HELPER_REL), "helper-pe");
+		await writeFile(join(payloadSrc, WINDOWS_APP_EXE), "new-exe-0.6.5");
+		await writeFile(join(payloadSrc, "resources", "runtime", "gateway.js"), "export {};\n");
+
+		const archiveFile = join(root, "built.win.tar.gz");
+		await createTarGzFromDirectory(payloadSrc, archiveFile);
+		const archiveBytes = await readFile(archiveFile);
+		const setupBytes = Buffer.from("signed-nsis-installer-0.6.5");
+		const keys = generateEd25519KeyPair();
+		const archiveSig = signUpdatePayload({
+			version: "0.6.5",
+			platform: "win32-x64",
+			sha512Hex: createHash("sha512").update(archiveBytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		const setupSig = signUpdatePayload({
+			version: "0.6.5",
+			platform: "win32-x64",
+			sha512Hex: createHash("sha512").update(setupBytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		const manifest = {
+			version: "0.6.5",
+			notes: "Release 0.6.5",
+			pub_date: "2026-12-06T12:00:00Z",
+			platforms: {
+				"win32-x64": {
+					url: "https://oss.example/releases/v0.6.5/neko-harness_0.6.5_x64-setup.exe",
+					fallbackUrl: "https://gh.example/releases/download/v0.6.5/neko-harness_0.6.5_x64-setup.exe",
+					signature: setupSig,
+					size: setupBytes.byteLength,
+					archive: {
+						url: "https://oss.example/releases/v0.6.5/neko-harness_0.6.5_x64.win.tar.gz",
+						fallbackUrl: "https://gh.example/releases/download/v0.6.5/neko-harness_0.6.5_x64.win.tar.gz",
+						signature: archiveSig,
+						size: archiveBytes.byteLength,
+					},
+				},
+			},
+		};
+		const fakeFetch: typeof fetch = async (input) => {
+			const url = String(input);
+			if (url.endsWith("latest.json")) return new Response(JSON.stringify(manifest), { status: 200 });
+			if (url.endsWith(".win.tar.gz")) return makeStreamResponse(archiveBytes);
+			if (url.endsWith("-setup.exe")) return makeStreamResponse(setupBytes);
+			return new Response("not found", { status: 404 });
+		};
+
+		// 1. Writable installDir -> uses .win.tar.gz in-app extraction with progress
+		const snapshots: DesktopUpdateSnapshot[] = [];
+		let capturedMode = "";
+		let capturedStaging = "";
+		const writableUpdater = new DesktopUpdater({
+			currentVersion: "0.6.4",
+			enabled: true,
+			platformKey: "win32-x64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir,
+			execPath: join(installDir, WINDOWS_APP_EXE),
+			fetchImpl: fakeFetch,
+			checkWindowsWritable: async () => true,
+			applyPlatformUpdate: async ({ mode, stagingDir }) => {
+				capturedMode = mode;
+				capturedStaging = stagingDir ?? "";
+			},
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		writableUpdater.subscribe((s) => snapshots.push(s));
+		await writableUpdater.startUpdate();
+
+		expect(capturedMode).toBe("win-archive");
+		expect(capturedStaging).not.toBe("");
+		expect(await readFile(join(capturedStaging, WINDOWS_APP_EXE), "utf8")).toBe("new-exe-0.6.5");
+		expect(await readFile(join(capturedStaging, WINDOWS_UNINSTALL_EXE), "utf8")).toBe("keep-uninstaller");
+		expect(snapshots.some((s) => s.phase === "extracting" && typeof s.extractPercent === "number")).toBe(true);
+		expect(snapshots.some((s) => s.phase === "installing")).toBe(true);
+		// Downloaded .win.tar.gz is removed immediately after staging succeeds.
+		expect(existsSync(join(tempDir, "neko-harness_0.6.5_x64.win.tar.gz"))).toBe(false);
+
+		// 2. Unwritable installDir (e.g. Program Files) -> falls back to direct NSIS setup.exe
+		let fallbackMode = "";
+		let fallbackPath = "";
+		const fallbackUpdater = new DesktopUpdater({
+			currentVersion: "0.6.4",
+			enabled: true,
+			platformKey: "win32-x64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir,
+			execPath: join(installDir, WINDOWS_APP_EXE),
+			fetchImpl: fakeFetch,
+			checkWindowsWritable: async () => false,
+			applyPlatformUpdate: async ({ mode, downloadedPath }) => {
+				fallbackMode = mode;
+				fallbackPath = downloadedPath;
+			},
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await fallbackUpdater.startUpdate();
+		expect(fallbackMode).toBe("win-nsis");
+		expect(fallbackPath).toBe(join(tempDir, "neko-harness_0.6.5_x64-setup.exe"));
+
+		// 3. Corrupt archive missing neko harness.exe -> fails with archive-invalid and cleans up staging dir
+		const badSrc = join(root, "bad-src");
+		await mkdir(badSrc, { recursive: true });
+		await writeFile(join(badSrc, "README.txt"), "not an app");
+		const badArchiveFile = join(root, "bad.win.tar.gz");
+		await createTarGzFromDirectory(badSrc, badArchiveFile);
+		const badArchiveBytes = await readFile(badArchiveFile);
+		const badArchiveSig = signUpdatePayload({
+			version: "0.6.5",
+			platform: "win32-x64",
+			sha512Hex: createHash("sha512").update(badArchiveBytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		const badManifest = {
+			...manifest,
+			platforms: {
+				"win32-x64": {
+					...manifest.platforms["win32-x64"],
+					archive: {
+						...manifest.platforms["win32-x64"].archive,
+						signature: badArchiveSig,
+						size: badArchiveBytes.byteLength,
+					},
+				},
+			},
+		};
+		// Clear previous staging dir before testing cleanup
+		await rm(capturedStaging, { recursive: true, force: true });
+		const corruptUpdater = new DesktopUpdater({
+			currentVersion: "0.6.4",
+			enabled: true,
+			platformKey: "win32-x64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir,
+			execPath: join(installDir, WINDOWS_APP_EXE),
+			fetchImpl: async (input) =>
+				String(input).endsWith("latest.json")
+					? new Response(JSON.stringify(badManifest), { status: 200 })
+					: makeStreamResponse(badArchiveBytes),
+			checkWindowsWritable: async () => true,
+			stopOwnedGateway: async () => {},
+			quitApp: () => {},
+		});
+		await expect(corruptUpdater.startUpdate()).rejects.toThrow(/missing neko harness\.exe/i);
+		expect(corruptUpdater.getState().errorCode).toBe("archive-invalid");
+		const siblingsAfterFail = await readdir(dirname(installDir));
+		expect(siblingsAfterFail.filter((name) => name.startsWith(WINDOWS_STAGING_PREFIX))).toEqual([]);
+	});
+
+	it("cleans up stale (>24h) updater temp files and completed Windows swap backups/helpers", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "neko-cleanup-"));
 		tempDirs.push(dir);
 		const now = Date.now();
@@ -488,39 +751,74 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 
 		const oldDir = join(dir, "neko-harness-0.5.8-updater-abc123");
 		const oldCmd = join(dir, "neko-harness-0.5.8-updater-abc123.cmd");
+		const oldHelper = join(dir, "neko-harness-0.5.8-updater-abc123.exe");
 		const oldExe = join(dir, "neko-harness_0.5.8_x64-setup.exe");
 		const oldArm64Exe = join(dir, "neko-harness_0.5.8_arm64-setup.exe");
+		const oldWinArchive = join(dir, "neko-harness_0.5.8_x64.win.tar.gz");
 		const recentDir = join(dir, "neko-harness-0.5.9-updater-recent1");
 		const unrelated = join(dir, "other-program-old.tmp");
 
 		await mkdir(oldDir);
 		await writeFile(join(oldDir, "payload.bin"), "old");
 		await writeFile(oldCmd, "@echo off");
+		await writeFile(oldHelper, "helper");
 		await writeFile(oldExe, "exe");
 		await writeFile(oldArm64Exe, "arm64-exe");
+		await writeFile(oldWinArchive, "tar");
 		await mkdir(recentDir);
 		await writeFile(unrelated, "keep");
 
-		for (const p of [oldDir, oldCmd, oldExe, oldArm64Exe, unrelated]) {
+		for (const p of [oldDir, oldCmd, oldHelper, oldExe, oldArm64Exe, oldWinArchive, unrelated]) {
 			await utimes(p, oldTime, oldTime);
 		}
 		await utimes(recentDir, recentTime, recentTime);
 
 		expect(isDesktopUpdaterTempName("neko-harness-0.5.8-updater-abc123")).toBe(true);
 		expect(isDesktopUpdaterTempName("neko-harness-0.5.8-updater-abc123.cmd")).toBe(true);
+		expect(isDesktopUpdaterTempName("neko-harness-0.5.8-updater-abc123.exe")).toBe(true);
 		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_x64-setup.exe")).toBe(true);
 		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_arm64-setup.exe")).toBe(true);
+		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_x64.win.tar.gz")).toBe(true);
+		expect(isDesktopUpdaterTempName("neko-harness_0.5.8_arm64.win.tar.gz")).toBe(true);
 		expect(isDesktopUpdaterTempName("other-program-old.tmp")).toBe(false);
 
 		const removed = await cleanupStaleUpdateTempFiles({ tempDir: dir, now });
 		expect(removed.sort()).toEqual([
 			"neko-harness-0.5.8-updater-abc123",
 			"neko-harness-0.5.8-updater-abc123.cmd",
+			"neko-harness-0.5.8-updater-abc123.exe",
 			"neko-harness_0.5.8_arm64-setup.exe",
 			"neko-harness_0.5.8_x64-setup.exe",
+			"neko-harness_0.5.8_x64.win.tar.gz",
 		]);
 		expect(existsSync(recentDir)).toBe(true);
 		expect(existsSync(unrelated)).toBe(true);
+
+		// Immediate post-update cleanup removes sibling backup/staging dirs and helper .exe without touching installDir.
+		const programs = join(dir, "Programs");
+		const installDir = join(programs, "neko harness");
+		const backupDir = join(programs, `${WINDOWS_BACKUP_PREFIX}4321-abcd`);
+		const stagingDir = join(programs, `${WINDOWS_STAGING_PREFIX}0.6.4-ef01`);
+		const otherApp = join(programs, "OtherApp");
+		const usedHelper = join(dir, "neko-harness-0.6.5-updater-11223344.exe");
+		await mkdir(installDir, { recursive: true });
+		await mkdir(backupDir, { recursive: true });
+		await mkdir(stagingDir, { recursive: true });
+		await mkdir(otherApp, { recursive: true });
+		await writeFile(join(backupDir, "old.bin"), "x");
+		await writeFile(usedHelper, "helper");
+
+		const cleaned = await cleanupCompletedWindowsUpdate({ installDir, tempDir: dir });
+		expect(cleaned.sort()).toEqual([
+			`${WINDOWS_BACKUP_PREFIX}4321-abcd`,
+			`${WINDOWS_STAGING_PREFIX}0.6.4-ef01`,
+			"neko-harness-0.6.5-updater-11223344.exe",
+		]);
+		expect(existsSync(installDir)).toBe(true);
+		expect(existsSync(otherApp)).toBe(true);
+		expect(existsSync(backupDir)).toBe(false);
+		expect(existsSync(stagingDir)).toBe(false);
+		expect(existsSync(usedHelper)).toBe(false);
 	});
 
 	it("checks, verifies, installs, and cleans up failed downloads for win32-arm64", async () => {
@@ -582,7 +880,8 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		await updater.startUpdate();
 		expect(appliedPath).toBe(join(dir, "neko-harness_0.6.3_arm64-setup.exe"));
 		expect(existsSync(appliedPath)).toBe(true);
-		expect(events).toEqual(["apply", "stop-gateway", "quit"]);
+		// Direct NSIS fallback stops the owned gateway before spawning NSIS to avoid NSIS's ~1.3s force-kill window.
+		expect(events).toEqual(["stop-gateway", "apply", "quit"]);
 
 		// Signature mismatch on win32-arm64 removes the downloaded arm64 setup.exe immediately.
 		const failDir = await mkdtemp(join(tmpdir(), "neko-updater-win-arm64-bad-"));
@@ -604,5 +903,69 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		await expect(failing.startUpdate()).rejects.toThrow(/Ed25519/);
 		expect(failing.getState().errorCode).toBe("signature-invalid");
 		expect(await readdir(failDir)).toEqual([]);
+	});
+
+	it("restarts the owned gateway when win-nsis launch fails, and ignores malformed archive metadata by falling back to setup.exe", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-updater-nsis-recover-"));
+		tempDirs.push(dir);
+		const keys = generateEd25519KeyPair();
+		const setupBytes = Buffer.from("signed-win-setup-0.6.6");
+		const signature = signUpdatePayload({
+			version: "0.6.6",
+			platform: "win32-x64",
+			sha512Hex: createHash("sha512").update(setupBytes).digest("hex"),
+			privateKeyBase64: keys.privateKeyBase64,
+		});
+		// Malformed `archive` object must NOT discard the valid top-level win32-x64 setup.exe entry.
+		const manifest = {
+			version: "0.6.6",
+			notes: "Release 0.6.6",
+			pub_date: "2026-12-06T12:00:00Z",
+			platforms: {
+				"win32-x64": {
+					url: "https://oss.example/releases/v0.6.6/neko-harness_0.6.6_x64-setup.exe",
+					signature,
+					size: setupBytes.byteLength,
+					archive: { url: "", signature: "" },
+				},
+			},
+		};
+		const events: string[] = [];
+		const updater = new DesktopUpdater({
+			currentVersion: "0.6.5",
+			enabled: true,
+			platformKey: "win32-x64",
+			publicKeyBase64: keys.publicKeyBase64,
+			manifestEndpoints: ["https://oss.example/latest.json"],
+			tempDir: dir,
+			fetchImpl: async (input) =>
+				String(input).endsWith("latest.json")
+					? new Response(JSON.stringify(manifest), { status: 200 })
+					: makeStreamResponse(setupBytes),
+			checkWindowsWritable: async () => true,
+			applyPlatformUpdate: async ({ mode }) => {
+				expect(mode).toBe("win-nsis");
+				events.push("apply");
+				throw new Error("blocked by AppLocker");
+			},
+			stopOwnedGateway: async () => {
+				events.push("stop-gateway");
+			},
+			restartOwnedGateway: async () => {
+				events.push("restart-gateway");
+			},
+			quitApp: () => {
+				events.push("quit");
+			},
+		});
+
+		const checked = await updater.checkForUpdates();
+		expect(checked.checkState).toBe("available");
+		expect(checked.latestVersion).toBe("0.6.6");
+
+		await expect(updater.startUpdate()).rejects.toThrow("blocked by AppLocker");
+		expect(events).toEqual(["stop-gateway", "apply", "restart-gateway"]);
+		expect(updater.getState()).toMatchObject({ phase: "error", errorCode: "install-failed" });
+		expect(await readdir(dir)).toEqual([]);
 	});
 });

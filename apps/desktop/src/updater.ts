@@ -1,24 +1,29 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { type DesktopUpdateState, newer, stableVersion } from "@neko-harness/core/application-version";
 import {
 	assertMacAppWritable,
+	checkWindowsInstallWritable,
+	extractAndStageWindowsArchive,
 	extractAndVerifyMacAppArchive,
 	launchMacReplaceScript,
-	launchWindowsNsisUpdate,
+	launchWindowsDirectNsisUpdate,
+	launchWindowsSwapHelper,
 	resolveMacAppBundlePath,
+	WINDOWS_UPDATER_HELPER_REL,
 } from "./updater-apply.ts";
 import {
 	currentDesktopPlatformKey,
 	DESKTOP_PLATFORM_KEYS,
 	type DesktopPlatformKey,
 	type LatestManifest,
+	type LatestManifestAsset,
 	type LatestManifestPlatform,
 	verifyUpdatePayload,
 } from "./updater-crypto.ts";
@@ -54,6 +59,8 @@ export type DesktopUpdaterOptions = {
 	readonly downloadIdleTimeoutMs?: number;
 	readonly now?: () => number;
 	readonly stopOwnedGateway: () => Promise<void>;
+	/** 可选的自管网关恢复钩子：在 win-nsis 提前停网关后拉起安装器失败时恢复网关，避免窗口失联。 */
+	readonly restartOwnedGateway?: () => Promise<void>;
 	readonly quitApp: () => void;
 	/** 测试可注入的平台安装器钩子；缺省使用真实 macOS/Windows 替换流程。 */
 	readonly applyPlatformUpdate?: (context: {
@@ -61,9 +68,15 @@ export type DesktopUpdaterOptions = {
 		readonly version: string;
 		readonly downloadedPath: string;
 		readonly workDir: string;
+		readonly mode: "mac-archive" | "win-archive" | "win-nsis";
+		readonly stagingDir?: string;
 	}) => Promise<void>;
 	/** 测试可注入的 macOS 路径可写性预检；缺省使用 assertMacAppWritable。 */
 	readonly preflightPlatform?: (platform: DesktopPlatformKey) => Promise<void>;
+	/** 测试可注入的 Windows 安装目录可写性探测；缺省使用 checkWindowsInstallWritable。 */
+	readonly checkWindowsWritable?: (installDir: string) => Promise<boolean>;
+	/** 测试可注入的 Windows 替换器路径；缺省使用 <installDir>/resources/updater/neko-updater.exe。 */
+	readonly windowsHelperSourcePath?: string;
 };
 
 export function defaultManifestEndpoints(
@@ -78,26 +91,43 @@ export function defaultManifestEndpoints(
 	return [ghEndpoint];
 }
 
-function isValidPlatformEntry(value: unknown): value is LatestManifestPlatform {
-	if (typeof value !== "object" || value === null) return false;
+function parseAssetEntry(value: unknown): LatestManifestAsset | null {
+	if (typeof value !== "object" || value === null) return null;
 	const obj = value as Record<string, unknown>;
-	return (
-		typeof obj.url === "string" &&
-		obj.url.length > 0 &&
-		typeof obj.signature === "string" &&
-		obj.signature.length > 0 &&
-		(obj.fallbackUrl === undefined || typeof obj.fallbackUrl === "string") &&
-		(obj.size === undefined || (typeof obj.size === "number" && Number.isFinite(obj.size) && obj.size >= 0))
-	);
+	if (typeof obj.url !== "string" || obj.url.length === 0) return null;
+	if (typeof obj.signature !== "string" || obj.signature.length === 0) return null;
+	if (obj.fallbackUrl !== undefined && typeof obj.fallbackUrl !== "string") return null;
+	if (obj.size !== undefined && (typeof obj.size !== "number" || !Number.isFinite(obj.size) || obj.size < 0)) {
+		return null;
+	}
+	return {
+		url: obj.url,
+		fallbackUrl: obj.fallbackUrl ?? "",
+		signature: obj.signature,
+		size: obj.size ?? 0,
+	};
+}
+
+function parsePlatformEntry(value: unknown): LatestManifestPlatform | null {
+	const base = parseAssetEntry(value);
+	if (base === null) return null;
+	const obj = value as Record<string, unknown>;
+	// 若可选 archive 字段格式异常，仅忽略 archive 并回退顶层 setup.exe，避免丢弃整个平台条目导致误报「已是最新」。
+	const archive = parseAssetEntry(obj.archive);
+	return archive !== null ? { ...base, archive } : base;
 }
 
 function isWindowsPlatform(platform: DesktopPlatformKey): boolean {
 	return platform === "win32-x64" || platform === "win32-arm64";
 }
 
-function updateArtifactFilename(platform: DesktopPlatformKey, version: string): string {
-	if (platform === "win32-x64") return `neko-harness_${version}_x64-setup.exe`;
-	if (platform === "win32-arm64") return `neko-harness_${version}_arm64-setup.exe`;
+function updateArtifactFilename(platform: DesktopPlatformKey, version: string, useWinArchive: boolean): string {
+	if (platform === "win32-x64") {
+		return useWinArchive ? `neko-harness_${version}_x64.win.tar.gz` : `neko-harness_${version}_x64-setup.exe`;
+	}
+	if (platform === "win32-arm64") {
+		return useWinArchive ? `neko-harness_${version}_arm64.win.tar.gz` : `neko-harness_${version}_arm64-setup.exe`;
+	}
 	return `neko-harness_${version}_arm64.app.tar.gz`;
 }
 
@@ -109,8 +139,9 @@ function parseLatestManifest(raw: unknown): LatestManifest | null {
 	const platforms = obj.platforms as Record<string, unknown>;
 	const parsedPlatforms: Partial<Record<DesktopPlatformKey, LatestManifestPlatform>> = {};
 	for (const key of DESKTOP_PLATFORM_KEYS) {
-		if (isValidPlatformEntry(platforms[key])) {
-			parsedPlatforms[key] = platforms[key];
+		const entry = parsePlatformEntry(platforms[key]);
+		if (entry !== null) {
+			parsedPlatforms[key] = entry;
 		}
 	}
 	return {
@@ -157,6 +188,7 @@ export class DesktopUpdater {
 			phase: "idle",
 			downloadedBytes: 0,
 			totalBytes: null,
+			extractPercent: null,
 			error: null,
 			errorCode: null,
 		};
@@ -323,31 +355,58 @@ export class DesktopUpdater {
 		this.#updating = true;
 		const baseTemp = this.#options.tempDir ?? tmpdir();
 		const workDir = join(baseTemp, `neko-harness-${target.version}-updater-${randomUUID().slice(0, 8)}`);
-		const downloadPath = isWindowsPlatform(target.platform)
-			? join(baseTemp, updateArtifactFilename(target.platform, target.version))
-			: join(workDir, updateArtifactFilename(target.platform, target.version));
+		const exePath = this.#options.execPath ?? process.execPath;
+		const installDir = dirname(exePath);
+		let useWinArchive = false;
+		let downloadPath = "";
+		let stagingDir: string | null = null;
+		let gatewayStopped = false;
+		const stopGateway = async (): Promise<void> => {
+			if (gatewayStopped) return;
+			gatewayStopped = true;
+			try {
+				await this.#options.stopOwnedGateway();
+			} catch (error) {
+				console.error("[updater] failed to stop owned gateway before update", error);
+			}
+		};
 
 		try {
-			// 前置平台检查（如 macOS 只读 .dmg 挂载卷拦截）在下载前执行。
+			// 前置平台检查：macOS 拦截只读挂载卷；Windows 判定是否满足应用内预解压 + 原子切换条件。
 			if (this.#options.preflightPlatform) {
 				await this.#options.preflightPlatform(target.platform);
 			} else if (target.platform === "darwin-arm64") {
 				await assertMacAppWritable(this.#macAppPath());
 			}
+			if (isWindowsPlatform(target.platform) && target.entry.archive !== undefined) {
+				const helperPath = this.#options.windowsHelperSourcePath ?? join(installDir, WINDOWS_UPDATER_HELPER_REL);
+				const hasHelper = this.#options.applyPlatformUpdate !== undefined || existsSync(helperPath);
+				if (hasHelper) {
+					const checkWritable = this.#options.checkWindowsWritable ?? checkWindowsInstallWritable;
+					useWinArchive = await checkWritable(installDir);
+				}
+			}
+
+			const selectedAsset: LatestManifestAsset = useWinArchive ? target.entry.archive! : target.entry;
+			downloadPath = isWindowsPlatform(target.platform)
+				? join(baseTemp, updateArtifactFilename(target.platform, target.version, useWinArchive))
+				: join(workDir, updateArtifactFilename(target.platform, target.version, false));
 
 			await mkdir(workDir, { recursive: true });
-			const fallbackTotal = typeof target.entry.size === "number" && target.entry.size > 0 ? target.entry.size : null;
+			const fallbackTotal =
+				typeof selectedAsset.size === "number" && selectedAsset.size > 0 ? selectedAsset.size : null;
 			this.#setState({
 				phase: "downloading",
 				downloadedBytes: 0,
 				totalBytes: fallbackTotal,
+				extractPercent: null,
 				error: null,
 				errorCode: null,
 			});
 
-			const candidateUrls = [target.entry.url];
-			if (target.entry.fallbackUrl && target.entry.fallbackUrl !== target.entry.url) {
-				candidateUrls.push(target.entry.fallbackUrl);
+			const candidateUrls = [selectedAsset.url];
+			if (selectedAsset.fallbackUrl && selectedAsset.fallbackUrl !== selectedAsset.url) {
+				candidateUrls.push(selectedAsset.fallbackUrl);
 			}
 			const { sha512Hex } = await this.#downloadWithFallback(candidateUrls, downloadPath, fallbackTotal);
 
@@ -356,22 +415,48 @@ export class DesktopUpdater {
 				version: target.version,
 				platform: target.platform,
 				sha512Hex,
-				signatureBase64: target.entry.signature,
+				signatureBase64: selectedAsset.signature,
 				publicKeyBase64: this.#publicKey,
 			});
 			if (!valid) {
 				throw new DesktopUpdateError("signature-invalid", "Update package failed Ed25519 signature verification");
 			}
 
-			this.#setState({ phase: "installing", error: null, errorCode: null });
+			if (useWinArchive) {
+				this.#setState({ phase: "extracting", extractPercent: 0, error: null, errorCode: null });
+				const staged = await extractAndStageWindowsArchive({
+					archivePath: downloadPath,
+					installDir,
+					version: target.version,
+					onProgress: (extractPercent) => {
+						this.#setState({ phase: "extracting", extractPercent });
+					},
+				});
+				stagingDir = staged.stagingDir;
+				// 归档已完整解压到旁路暂存目录，立即删除临时 .win.tar.gz 释放空间。
+				await rm(downloadPath, { force: true }).catch(() => {});
+			}
 
-			// 平台脚本先等本进程退出再替换，所以先启动脚本、后停网关：启动失败时网关原样保留，不会让窗口失去网关。
+			this.#setState({ phase: "installing", extractPercent: null, error: null, errorCode: null });
+
+			const mode = target.platform === "darwin-arm64" ? "mac-archive" : useWinArchive ? "win-archive" : "win-nsis";
+
+			// NSIS --updated 只给约 1.3 秒宽限期就会强杀同名进程（含 ELECTRON_RUN_AS_NODE 网关），
+			// 因此直启 NSIS 回退路径需先停网关再拉起安装器；
+			// macOS 替换脚本与 Windows 原生替换器都会等待本进程退出，先启动它们、后停网关，
+			// 启动失败时网关原样保留，不会让窗口失去网关。
+			if (mode === "win-nsis") {
+				await stopGateway();
+			}
+
 			if (this.#options.applyPlatformUpdate) {
 				await this.#options.applyPlatformUpdate({
 					platform: target.platform,
 					version: target.version,
 					downloadedPath: downloadPath,
 					workDir,
+					mode,
+					...(stagingDir !== null ? { stagingDir } : {}),
 				});
 			} else if (target.platform === "darwin-arm64") {
 				const extractDir = join(workDir, "extracted");
@@ -383,38 +468,55 @@ export class DesktopUpdater {
 					extractedAppPath,
 					tempDir: workDir,
 				});
-			} else {
-				await launchWindowsNsisUpdate({
+			} else if (useWinArchive && stagingDir !== null) {
+				await launchWindowsSwapHelper({
 					version: target.version,
 					pid: process.pid,
-					installerPath: downloadPath,
-					exePath: this.#options.execPath ?? process.execPath,
+					installDir,
+					stagingDir,
+					exePath,
+					...(this.#options.windowsHelperSourcePath !== undefined
+						? { helperSourcePath: this.#options.windowsHelperSourcePath }
+						: {}),
 					tempDir: baseTemp,
 				});
-				// 只保留临时安装包与 .cmd 脚本，由脚本自删或 24h 清理。
+				await rm(workDir, { recursive: true, force: true }).catch(() => {});
+			} else {
+				await launchWindowsDirectNsisUpdate({
+					installerPath: downloadPath,
+					exePath,
+					tempDir: baseTemp,
+				});
 				await rm(workDir, { recursive: true, force: true }).catch(() => {});
 			}
 		} catch (error) {
 			const code = error instanceof DesktopUpdateError ? error.code : "install-failed";
 			this.#setState({
 				phase: "error",
+				extractPercent: null,
 				error: error instanceof Error ? error.message : String(error),
 				errorCode: code,
 			});
 			this.#updating = false;
 			await rm(workDir, { recursive: true, force: true }).catch(() => {});
-			if (isWindowsPlatform(target.platform)) {
+			if (stagingDir !== null) {
+				await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+			}
+			if (downloadPath !== "" && isWindowsPlatform(target.platform)) {
 				await rm(downloadPath, { force: true }).catch(() => {});
+			}
+			if (gatewayStopped && this.#options.restartOwnedGateway) {
+				try {
+					await this.#options.restartOwnedGateway();
+				} catch (restartError) {
+					console.error("[updater] failed to restart owned gateway after update error", restartError);
+				}
 			}
 			throw error;
 		}
 
-		// 脚本已在等待本进程退出：停网关失败也必须退出，否则更新永远不会执行。
-		try {
-			await this.#options.stopOwnedGateway();
-		} catch (error) {
-			console.error("[updater] failed to stop owned gateway before update", error);
-		}
+		// 脚本或替换器已在等待本进程退出：停网关失败也必须退出，否则更新永远不会执行。
+		await stopGateway();
 		this.#options.quitApp();
 	}
 

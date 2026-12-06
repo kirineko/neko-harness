@@ -1,10 +1,11 @@
-import { execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
-import { access, chmod, readdir, stat, writeFile } from "node:fs/promises";
+import { existsSync, constants as fsConstants } from "node:fs";
+import { access, chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { promisify } from "node:util";
+import { extractTarGzToDirectory } from "./tar-archive.ts";
 import { DesktopUpdateError } from "./updater-errors.ts";
 
 const execFileAsync = promisify(execFile);
@@ -12,10 +13,36 @@ const execFileAsync = promisify(execFile);
 /**
  * 跨平台无商业证书原地更新安装与重启辅助：
  * - macOS：检测只读挂载卷（/Volumes/）与可写权限、解压 .app.tar.gz、xattr -cr、独立 /bin/sh 脚本替换并 open -n 重启
- * - Windows：生成位于 os.tmpdir() 的独立 .cmd 脚本，由 cmd.exe /c（cwd=os.tmpdir()）等待原进程退出、执行 NSIS /S /D=<installDir> 并重启新版
+ * - Windows（默认可写目录）：应用内流式解压 .win.tar.gz 至同盘旁路暂存目录，复制到 %TEMP% 的原生 GUI 替换器
+ *   （neko-updater.exe，SUBSYSTEM:WINDOWS，零黑框）内核等待旧 PID 退出后执行同盘 O(1) 原子目录重命名并拉起新版
+ * - Windows（不可写目录或旧格式清单）：直接 spawn 已验签的 NSIS GUI 安装器（--updated /D=<installDir>），零黑框展示进度条并自动重启
  */
 
 export const MAC_READONLY_MESSAGE = "The app runs from a read-only location or disk image and cannot update in place";
+
+export const WINDOWS_APP_EXE = "neko harness.exe";
+export const WINDOWS_UNINSTALL_EXE = "Uninstall neko harness.exe";
+export const WINDOWS_UPDATER_HELPER_REL = join("resources", "updater", "neko-updater.exe");
+export const WINDOWS_STAGING_PREFIX = "neko harness.neko-staging-";
+export const WINDOWS_BACKUP_PREFIX = "neko harness.neko-backup.";
+
+/** 传给 Windows 原生 GUI 替换器（neko-updater.exe）的 UTF-16 环境变量名。 */
+export const WINDOWS_SWAP_ENV = {
+	pid: "NEKO_SWAP_PID",
+	installDir: "NEKO_SWAP_INSTALL_DIR",
+	stagingDir: "NEKO_SWAP_STAGING_DIR",
+	backupDir: "NEKO_SWAP_BACKUP_DIR",
+	exe: "NEKO_SWAP_EXE",
+	version: "NEKO_SWAP_VERSION",
+} as const;
+
+/** 旧版 v0.6.4 及更早 .cmd 替换脚本遗留的环境变量名；新版启动时一并清理以防继承泄露。 */
+export const LEGACY_WINDOWS_UPDATE_ENV = [
+	"NEKO_UPDATE_PID",
+	"NEKO_UPDATE_INSTALLER",
+	"NEKO_UPDATE_INSTALL_DIR",
+	"NEKO_UPDATE_EXE",
+] as const;
 
 export function resolveMacAppBundlePath(execPath: string): string | null {
 	const marker = ".app/";
@@ -82,6 +109,7 @@ export function buildMacReplaceScript(input: {
 		"",
 	].join("\n");
 }
+
 export async function extractAndVerifyMacAppArchive(archivePath: string, extractDir: string): Promise<string> {
 	await execFileAsync("/usr/bin/tar", ["-xzf", archivePath, "-C", extractDir], { timeout: 120_000 });
 	const entries = await readdir(extractDir);
@@ -104,6 +132,23 @@ export async function extractAndVerifyMacAppArchive(archivePath: string, extract
 	return extractedAppPath;
 }
 
+function waitForDetachedSpawn(child: ChildProcess, description: string): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		const onSpawn = () => {
+			child.off("error", onError);
+			resolve();
+		};
+		const onError = (error: Error) => {
+			child.off("spawn", onSpawn);
+			reject(
+				new DesktopUpdateError("install-failed", `Failed to launch ${description}: ${error.message}`, { cause: error }),
+			);
+		};
+		child.once("spawn", onSpawn);
+		child.once("error", onError);
+	});
+}
+
 export async function launchMacReplaceScript(input: {
 	readonly pid: number;
 	readonly appPath: string;
@@ -118,81 +163,145 @@ export async function launchMacReplaceScript(input: {
 		detached: true,
 		stdio: "ignore",
 	});
+	await waitForDetachedSpawn(child, "macOS update script");
 	child.unref();
 }
 
-/** 传给 Windows 更新脚本的环境变量名；路径经环境变量（UTF-16）传递，脚本本身只含 ASCII。 */
-export const WINDOWS_UPDATE_ENV = {
-	pid: "NEKO_UPDATE_PID",
-	installer: "NEKO_UPDATE_INSTALLER",
-	installDir: "NEKO_UPDATE_INSTALL_DIR",
-	exe: "NEKO_UPDATE_EXE",
-} as const;
-
-/**
- * cmd.exe 按 OEM 代码页读取批处理文件，脚本里出现非 ASCII 路径（如中文用户名下的 %TEMP%）会被解码错。
- * 因此脚本只含 ASCII，路径全部经环境变量传入，并用延迟展开（!VAR!）引用，避免 & ( ) % 等字符被 cmd 再次解析。
- */
-export function buildWindowsNsisUpdateScript(): string {
-	const sys = "%SystemRoot%\\System32";
-	return [
-		"@echo off",
-		"setlocal EnableExtensions EnableDelayedExpansion",
-		"set /a TRIES=0",
-		":wait_loop",
-		// 管道两侧在未开启延迟展开的子 cmd 里执行，只能用 %VAR%；PID 只有数字，百分号展开是安全的。
-		`"${sys}\\tasklist.exe" /FI "PID eq %${WINDOWS_UPDATE_ENV.pid}%" /NH 2>NUL | "${sys}\\find.exe" "%${WINDOWS_UPDATE_ENV.pid}%" >NUL`,
-		"if errorlevel 1 goto run_installer",
-		"set /a TRIES+=1",
-		// 原进程迟迟不退出时放弃安装：此时它仍持有安装目录内的文件锁，NSIS 覆盖必然失败。
-		"if !TRIES! GEQ 120 goto cleanup",
-		`"${sys}\\ping.exe" -n 2 127.0.0.1 >NUL`,
-		"goto wait_loop",
-		":run_installer",
-		// NSIS 约定：/D= 必须是最后一个参数且不能加引号。
-		`"!${WINDOWS_UPDATE_ENV.installer}!" /S /D=!${WINDOWS_UPDATE_ENV.installDir}!`,
-		// 安装失败时旧版本仍在原位，同样重新拉起，避免用户停在没有窗口的状态。
-		`start "" "!${WINDOWS_UPDATE_ENV.exe}!"`,
-		":cleanup",
-		`del /F /Q "!${WINDOWS_UPDATE_ENV.installer}!" >NUL 2>&1`,
-		"endlocal",
-		'(goto) 2>NUL & del /F /Q "%~f0"',
-		"",
-	].join("\r\n");
+async function canWriteInDir(dirPath: string): Promise<boolean> {
+	const probe = join(dirPath, `.neko-write-probe-${randomUUID().slice(0, 8)}`);
+	try {
+		await writeFile(probe, "");
+		await rm(probe, { force: true });
+		return true;
+	} catch {
+		await rm(probe, { force: true }).catch(() => {});
+		return false;
+	}
 }
 
-export async function launchWindowsNsisUpdate(input: {
-	readonly version: string;
-	readonly pid: number;
-	readonly installerPath: string;
-	readonly exePath: string;
-	readonly tempDir?: string;
-}): Promise<{ readonly scriptPath: string }> {
-	const dir = input.tempDir ?? tmpdir();
-	const installDir = dirname(input.exePath);
-	// 确认安装器与临时脚本都不在安装目录内，避免 Windows 锁文件阻止 NSIS 覆盖。
+/**
+ * Windows 上 fs.access(W_OK) 对 NTFS ACL 不可靠，直接对安装目录及其父目录做写删探测：
+ * 同盘原子切换需要对父目录（创建旁路目录与改名）及安装目录均有写权限。
+ */
+export async function checkWindowsInstallWritable(installDir: string): Promise<boolean> {
+	const parentDir = dirname(installDir);
+	if (!parentDir || parentDir === installDir) return false;
+	const [dirOk, parentOk] = await Promise.all([canWriteInDir(installDir), canWriteInDir(parentDir)]);
+	return dirOk && parentOk;
+}
+
+function assertTempOutsideInstallDir(tempDir: string, installDir: string): void {
 	const normalizedInstall = installDir.toLowerCase().endsWith(sep)
 		? installDir.toLowerCase()
 		: `${installDir.toLowerCase()}${sep}`;
-	if (dir.toLowerCase().startsWith(normalizedInstall)) {
+	if (tempDir.toLowerCase().startsWith(normalizedInstall)) {
 		throw new Error("Temporary update directory must be outside the application install directory");
 	}
-	const scriptPath = join(dir, `neko-harness-${input.version}-updater-${randomUUID().slice(0, 8)}.cmd`);
-	await writeFile(scriptPath, buildWindowsNsisUpdateScript(), "ascii");
-	const comspec = process.env.ComSpec || "cmd.exe";
-	const child = spawn(comspec, ["/d", "/c", scriptPath], {
+}
+
+export async function extractAndStageWindowsArchive(input: {
+	readonly archivePath: string;
+	readonly installDir: string;
+	readonly version: string;
+	readonly onProgress?: (percent: number) => void;
+}): Promise<{ readonly stagingDir: string }> {
+	const parentDir = dirname(input.installDir);
+	const stagingDir = join(parentDir, `${WINDOWS_STAGING_PREFIX}${input.version}-${randomUUID().slice(0, 8)}`);
+	await mkdir(stagingDir, { recursive: true });
+	try {
+		await extractTarGzToDirectory(input.archivePath, stagingDir, {
+			...(input.onProgress ? { onProgress: input.onProgress } : {}),
+		});
+		const stagedExe = join(stagingDir, WINDOWS_APP_EXE);
+		const stagedGateway = join(stagingDir, "resources", "runtime", "gateway.js");
+		if (!existsSync(stagedExe) || !(await stat(stagedExe)).isFile()) {
+			throw new DesktopUpdateError("archive-invalid", `Windows update archive is missing ${WINDOWS_APP_EXE}`);
+		}
+		if (!existsSync(stagedGateway) || !(await stat(stagedGateway)).isFile()) {
+			throw new DesktopUpdateError("archive-invalid", "Windows update archive is missing resources/runtime/gateway.js");
+		}
+		// 保留既有 NSIS 卸载程序，使控制面板「应用与功能」卸载入口继续可用。
+		const existingUninstaller = join(input.installDir, WINDOWS_UNINSTALL_EXE);
+		const stagedUninstaller = join(stagingDir, WINDOWS_UNINSTALL_EXE);
+		if (existsSync(existingUninstaller) && !existsSync(stagedUninstaller)) {
+			await copyFile(existingUninstaller, stagedUninstaller);
+		}
+		return { stagingDir };
+	} catch (error) {
+		await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+		throw error;
+	}
+}
+
+export async function launchWindowsSwapHelper(input: {
+	readonly version: string;
+	readonly pid: number;
+	readonly installDir: string;
+	readonly stagingDir: string;
+	readonly exePath: string;
+	readonly helperSourcePath?: string;
+	readonly tempDir?: string;
+	readonly spawnImpl?: typeof spawn;
+}): Promise<{ readonly helperPath: string; readonly backupDir: string }> {
+	const dir = input.tempDir ?? tmpdir();
+	assertTempOutsideInstallDir(dir, input.installDir);
+	const helperSource = input.helperSourcePath ?? join(input.installDir, WINDOWS_UPDATER_HELPER_REL);
+	if (!existsSync(helperSource)) {
+		throw new DesktopUpdateError("install-failed", `Windows updater helper not found: ${helperSource}`);
+	}
+	const helperPath = join(dir, `neko-harness-${input.version}-updater-${randomUUID().slice(0, 8)}.exe`);
+	await copyFile(helperSource, helperPath);
+	const backupDir = join(dirname(input.installDir), `${WINDOWS_BACKUP_PREFIX}${input.pid}-${randomUUID().slice(0, 4)}`);
+	const doSpawn = input.spawnImpl ?? spawn;
+	const child = doSpawn(helperPath, [], {
 		cwd: dir,
 		detached: true,
-		windowsHide: true,
 		stdio: "ignore",
 		env: {
 			...process.env,
-			[WINDOWS_UPDATE_ENV.pid]: String(input.pid),
-			[WINDOWS_UPDATE_ENV.installer]: input.installerPath,
-			[WINDOWS_UPDATE_ENV.installDir]: installDir.replace(/[\\/]+$/, ""),
-			[WINDOWS_UPDATE_ENV.exe]: input.exePath,
+			[WINDOWS_SWAP_ENV.pid]: String(input.pid),
+			[WINDOWS_SWAP_ENV.installDir]: input.installDir.replace(/[\\/]+$/, ""),
+			[WINDOWS_SWAP_ENV.stagingDir]: input.stagingDir.replace(/[\\/]+$/, ""),
+			[WINDOWS_SWAP_ENV.backupDir]: backupDir,
+			[WINDOWS_SWAP_ENV.exe]: input.exePath,
+			[WINDOWS_SWAP_ENV.version]: input.version,
 		},
 	});
+	try {
+		await waitForDetachedSpawn(child, "Windows updater helper");
+	} catch (error) {
+		await rm(helperPath, { force: true }).catch(() => {});
+		throw error;
+	}
 	child.unref();
-	return { scriptPath };
+	return { helperPath, backupDir };
+}
+
+/**
+ * 不可写目录（如 C:\Program Files 需 UAC）或旧格式清单的回退路径：
+ * 直接 spawn NSIS GUI 安装器（不经过 cmd.exe，永不弹黑框），以 --updated /D=<installDir>
+ * 跳过向导页直接展示原生安装进度条，完成后自动关闭并拉起新版。
+ */
+export async function launchWindowsDirectNsisUpdate(input: {
+	readonly installerPath: string;
+	readonly exePath: string;
+	readonly tempDir?: string;
+	readonly spawnImpl?: typeof spawn;
+}): Promise<void> {
+	const dir = input.tempDir ?? tmpdir();
+	const installDir = dirname(input.exePath);
+	assertTempOutsideInstallDir(dir, installDir);
+	const cleanInstallDir = installDir.replace(/[\\/]+$/, "");
+	const doSpawn = input.spawnImpl ?? spawn;
+	// NSIS 约定 /D= 必须是最后一个参数且不能被引号包裹，因此开启 windowsVerbatimArguments；
+	// 该选项下 libuv 也不会给 argv[0] 加引号，需显式把 argv0 引起来，避免用户名带空格时命令行错位。
+	const child = doSpawn(input.installerPath, ["--updated", `/D=${cleanInstallDir}`], {
+		argv0: `"${input.installerPath}"`,
+		cwd: dir,
+		detached: true,
+		stdio: "ignore",
+		windowsVerbatimArguments: true,
+	});
+	await waitForDetachedSpawn(child, "Windows NSIS installer");
+	child.unref();
 }

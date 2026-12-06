@@ -32,7 +32,7 @@ export function newer(left: string | null | undefined, right: string | null | un
 export type UpdateAction = "none" | "install" | "restart-service" | "restart-tui" | "refresh-page" | "incompatible";
 
 export type DesktopUpdateCheckState = "idle" | "checking" | "available" | "up-to-date" | "error";
-export type DesktopUpdatePhase = "idle" | "downloading" | "installing" | "error";
+export type DesktopUpdatePhase = "idle" | "downloading" | "extracting" | "installing" | "error";
 export const DESKTOP_UPDATE_ERROR_CODES = [
 	"no-update",
 	"manifest-unavailable",
@@ -53,6 +53,8 @@ export type DesktopUpdateState = {
 	readonly phase: DesktopUpdatePhase;
 	readonly downloadedBytes: number;
 	readonly totalBytes: number | null;
+	/** 应用内解压准备进度（0–100）；未处于解压阶段或未知总大小时为 null/undefined。 */
+	readonly extractPercent?: number | null;
 	/** 英文技术细节；用户可见文案由前端按 errorCode 翻译。 */
 	readonly error: string | null;
 	readonly errorCode: DesktopUpdateErrorCode | null;

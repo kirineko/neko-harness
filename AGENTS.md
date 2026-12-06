@@ -18,7 +18,7 @@ pnpm check:write           # biome 修复 + 根/Web 客户端类型检查
 pnpm --filter @neko-harness/desktop exec install-electron  # 下载 Electron 二进制：pnpm 默认不跑依赖安装脚本，
                            # 未下载时 apps/desktop 中依赖它的测试在本地跳过（CI 必跑），桌面端构建与打包也需要它
 node scripts/build-desktop.ts      # 编译桌面主进程与 preload（apps/desktop/dist）；开发态网关用 PATH 上的 node 跑网关源码
-node scripts/package-desktop.ts    # 图标 + 编译 + 组装 runtime + electron-builder 打包当前平台（先 pnpm build:release）
+node scripts/package-desktop.ts    # 图标 + 编译（Windows 需 MSVC cl.exe 编 neko-updater.exe）+ 组装 runtime + electron-builder 打包当前平台（Windows 额外产出 .win.tar.gz，先 pnpm build:release）
 
 pnpm neko tui           # 启动终端 UI（自动拉起 gateway；需 DEEPSEEK_API_KEY）
 pnpm neko web           # 启动 Web UI（静态 8322，自动拉起 gateway WS 8321）
@@ -179,4 +179,4 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 - 独立 Electron 桌面端包 `apps/desktop`（产品名 `neko harness`、标识 `com.kirineko.neko-harness`，版本号以根 `package.json` 为单一事实来源，打包时经 `extraMetadata.version` 注入）；与 CLI 共用 `~/.neko` 数据目录，不提升网关 `APPLICATION_PROTOCOL`。
 - 静态前端与本机接口通过特权协议 `neko-app://app` 在主进程内存托管（`packages/web` 抽离的 `local-api.ts` 与 `static-files.ts` 同时服务 HTTP 与桌面端），不占本地 HTTP 端口；固定源持久化 `localStorage` 偏好，窗口阻断外站导航并仅将 `http:`/`https:` 外链交系统浏览器打开。
 - 运行时目录 `extraResources/runtime/` 由 `scripts/stage-desktop-runtime.ts` 组装（含 `gateway.js`、`gateway-main.js`、`skills/`、`client/`、`"type": "module"` 且 `name` 非 `neko-harness` 的 `package.json` 以及按 `pnpm-lock.yaml` hoisted 展开的无符号链接实体 `node_modules`，按平台裁剪 `sharp` 与 `pi-env` 二进制）。主进程用 `ELECTRON_RUN_AS_NODE=1` 拉起内置网关（仅传给子进程 `env`，不污染主进程），网关入口启动后立即删除 `process.env.ELECTRON_RUN_AS_NODE` 防止泄漏给 `bash` / `job` / MCP / 外部应用；遇到外部不兼容网关时仍打开窗口并由 `/api/info` 透传 `gatewayIncompatible`。
-- 应用内更新走自研 `node:crypto` Ed25519 签名（`neko-harness-update-v1\n<version>\n<platform>\n<sha512>`），OSS 主渠道 + GitHub Release 备渠道双源回退；验签通过后先停止自管网关再执行平台原子替换并重启（macOS 独立 `/bin/sh` 替换并 `open -n`，拦截 `/Volumes/` 只读卷；Windows 在 `os.tmpdir()` 生成 `.cmd` 经 `cmd.exe /c` 跑 NSIS `/S /D=<installDir>` 并重启）。前端经受限 preload `window.nekoDesktop` 订阅推送状态，桌面壳屏蔽 `neko update` 命令提示但保留 `incompatible` / `restart-service`；更新前草稿存于 `localStorage`（带短有效期、读后即清）。
+- 应用内更新走自研 `node:crypto` Ed25519 签名（`neko-harness-update-v1\n<version>\n<platform>\n<sha512>`），OSS 主渠道 + GitHub Release 备渠道双源回退；macOS 拦截 `/Volumes/` 只读卷，解压 `.app.tar.gz` 后先启动独立 `/bin/sh` 替换脚本、再停自管网关并退出，脚本等待 PID 退出后替换并 `open -n` 重启；Windows 优先走应用内流式解压 `.win.tar.gz`（`tar-archive.ts`）至同盘旁路暂存目录 + 拷贝到 `%TEMP%` 的原生 Win32 GUI 替换器（`apps/desktop/native/windows-updater.c`，`SUBSYSTEM:WINDOWS` 零黑框，内核等待旧 PID 退出后同盘原子重命名切换、失败自动回滚重开旧版并同步更新 HKCU 卸载版本号，新版启动后异步清理备份目录与已用替换器），不可写安装目录或旧清单自动回退为先停网关再直接 spawn NSIS GUI 安装器（`--updated /D=<installDir>`，配合 `apps/desktop/native/installer.nsh` 跳过向导直显进度条并自动拉起新版，无 `cmd.exe` 黑框）。前端经受限 preload `window.nekoDesktop` 订阅推送状态（含 `extracting` 阶段进度），桌面壳屏蔽 `neko update` 命令提示但保留 `incompatible` / `restart-service`；更新前草稿存于 `localStorage`（带短有效期、读后即清）。

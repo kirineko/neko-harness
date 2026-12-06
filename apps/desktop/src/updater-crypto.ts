@@ -20,11 +20,16 @@ export const UPDATE_SIGNATURE_PREFIX = "neko-harness-update-v1";
 export const DESKTOP_PLATFORM_KEYS = ["darwin-arm64", "win32-x64", "win32-arm64"] as const;
 export type DesktopPlatformKey = (typeof DESKTOP_PLATFORM_KEYS)[number];
 
-export type LatestManifestPlatform = {
+export type LatestManifestAsset = {
 	readonly url: string;
 	readonly fallbackUrl: string;
 	readonly signature: string;
 	readonly size: number;
+};
+
+export type LatestManifestPlatform = LatestManifestAsset & {
+	/** Windows 端优先使用的应用内解压更新归档（.win.tar.gz）；保留顶层安装包字段以向后兼容旧版客户端。 */
+	readonly archive?: LatestManifestAsset;
 };
 
 export type LatestManifest = {

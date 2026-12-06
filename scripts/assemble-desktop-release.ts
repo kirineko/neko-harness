@@ -14,9 +14,19 @@ export function expectedDesktopFiles(platform: DesktopPlatformKey, version: stri
 		case "darwin-arm64":
 			return [`${prefix}_arm64.dmg`, `${prefix}_arm64.app.tar.gz`, `${prefix}_arm64.app.tar.gz.sig`];
 		case "win32-x64":
-			return [`${prefix}_x64-setup.exe`, `${prefix}_x64-setup.exe.sig`];
+			return [
+				`${prefix}_x64-setup.exe`,
+				`${prefix}_x64-setup.exe.sig`,
+				`${prefix}_x64.win.tar.gz`,
+				`${prefix}_x64.win.tar.gz.sig`,
+			];
 		case "win32-arm64":
-			return [`${prefix}_arm64-setup.exe`, `${prefix}_arm64-setup.exe.sig`];
+			return [
+				`${prefix}_arm64-setup.exe`,
+				`${prefix}_arm64-setup.exe.sig`,
+				`${prefix}_arm64.win.tar.gz`,
+				`${prefix}_arm64.win.tar.gz.sig`,
+			];
 	}
 }
 
