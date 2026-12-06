@@ -39,7 +39,7 @@ import {
 	UsageDoc,
 	type UsageState,
 } from "@earendil-works/pi-durable";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { agentChangeFor, agentSyncChange } from "./agent-change.ts";
@@ -154,6 +154,27 @@ import { type DirChildren, type FileContent, WorkspaceFiles } from "./workspace-
 
 /** The built-in DeepSeek chat model used when the caller does not choose one. */
 export const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" } as const;
+
+async function openNekoSqliteStorage(storagePath: string) {
+	try {
+		return await openNodeSqliteStorage(storagePath);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message.includes("lone surrogate or NUL")) {
+			throw new Error(
+				`SQLite 存储迁移失败（${storagePath}）：旧版数据中的索引字符串包含孤立代理字符或 NUL，无法自动迁移至 schema v3。原数据库已回滚且未被修改，请先备份该文件，排查异常记录或使用新的 --storage 路径启动。`,
+				{ cause: error },
+			);
+		}
+		if (/schema version \d+ is newer than supported version \d+/i.test(message)) {
+			throw new Error(
+				`SQLite 存储版本过新（${storagePath}）：该数据库已由更高版本的 neko-harness 迁移，当前版本无法读取。请升级客户端与桌面端至相同或更高版本，或使用备份副本。`,
+				{ cause: error },
+			);
+		}
+		throw error;
+	}
+}
 
 /** Default SQLite storage file: ~/.neko/neko.sqlite. */
 export { DEFAULT_STORAGE_PATH };
@@ -683,7 +704,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		(process.platform === "win32" ? createWindowsShellResolver({ configPath: options.shellPath }) : undefined);
 	const workspaceFiles = new WorkspaceFiles(undefined, shellResolver);
 	const storagePath = options.storagePath ?? DEFAULT_STORAGE_PATH;
-	const storage = options.storage === "memory" ? new MemoryStorage() : await openNodeSqliteStorage(storagePath);
+	const storage = options.storage === "memory" ? new MemoryStorage() : await openNekoSqliteStorage(storagePath);
 	const memMcpDir =
 		options.storage === "memory" && !options.mcpConfigPath && !options.mcpAuthPath
 			? join(tmpdir(), `neko-mem-mcp-${randomUUID()}`)
@@ -700,7 +721,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	});
 
 	const registry = createRegistry();
-	registry.install(createCodingTools({ images: await createNodePhotonImages() }));
+	registry.install(createCodingTools({ images: await createNodePiImages() }));
 	registry.install(ImageDetails);
 	registry.install(AgentFileSearch);
 	const tavily = createTavilyProvider(async () => {

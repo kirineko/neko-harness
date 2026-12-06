@@ -60,6 +60,48 @@ describe("parseMcpConfigText", () => {
 		expect(parsed.entryErrors).toHaveLength(1);
 		expect(parsed.entryErrors[0]).toContain("namespace conflicts");
 	});
+
+	it("parses and preserves optional MCP protocol mode while rejecting invalid protocol values", async () => {
+		const { parsed } = parseMcpConfigText(
+			JSON.stringify({
+				mcpServers: {
+					stateless: { url: "https://stateless.example/mcp", protocol: "2026-07-28" },
+					autoMode: { command: "npx", args: ["-y", "srv"], protocol: "auto" },
+					badProto: { url: "https://bad.example/mcp", protocol: "1999-01-01" },
+				},
+			}),
+		);
+		expect(parsed.servers.map((s) => [s.name, s.input.protocol])).toEqual([
+			["stateless", "2026-07-28"],
+			["autoMode", "auto"],
+		]);
+		expect(parsed.entryErrors).toHaveLength(1);
+		expect(parsed.entryErrors[0]).toContain("protocol");
+
+		const dir = await tempDir();
+		const file = join(dir, "mcp.json");
+		const store = new McpConfigStore(file, { debounceMs: 30 });
+		try {
+			await store.upsertServer("stateless", {
+				transport: "http",
+				url: "https://stateless.example/mcp",
+				protocol: "2026-07-28",
+			});
+			await store.upsertServer("autoMode", {
+				transport: "http",
+				url: "https://auto.example/mcp",
+				protocol: "auto",
+			});
+			const disk = JSON.parse(await readFile(file, "utf8")) as {
+				mcpServers: Record<string, Record<string, unknown>>;
+			};
+			expect(disk.mcpServers.stateless?.protocol).toBe("2026-07-28");
+			// Default "auto" is omitted on write to keep mcp.json concise.
+			expect(disk.mcpServers.autoMode?.protocol).toBeUndefined();
+		} finally {
+			store.close();
+		}
+	});
 });
 
 describe("env templates and cwd resolution", () => {

@@ -284,7 +284,8 @@ export async function verifyStagedRuntime(
 		"client/index.html",
 		"package.json",
 		"node_modules/@earendil-works/pi-codemode/dist/runtime/worker.js",
-		"node_modules/@silvia-odwyer/photon/photon_rs_bg.wasm",
+		"node_modules/@earendil-works/pi-images/pi-images.wasm",
+		"node_modules/@earendil-works/pi-durable/dist/images/pi-images/node-worker.js",
 	];
 	for (const rel of requiredPaths) {
 		const full = join(runtimeDir, rel);

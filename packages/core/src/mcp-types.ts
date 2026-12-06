@@ -5,6 +5,9 @@
 export const MCP_EXPOSURES = ["auto", "direct"] as const;
 export type McpExposure = (typeof MCP_EXPOSURES)[number];
 
+export const MCP_PROTOCOLS = ["auto", "2026-07-28"] as const;
+export type McpProtocolMode = (typeof MCP_PROTOCOLS)[number];
+
 export const MCP_TRANSPORTS = ["stdio", "http"] as const;
 export type McpTransportKind = (typeof MCP_TRANSPORTS)[number];
 
@@ -49,6 +52,7 @@ export type McpServerConfigBase = {
 	readonly description?: string;
 	readonly timeout?: number;
 	readonly exposure?: McpExposure;
+	readonly protocol?: McpProtocolMode;
 };
 
 export type McpStdioConfigInput = McpServerConfigBase & {

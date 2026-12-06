@@ -20,9 +20,9 @@
 		"dev": "vite"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.7.0",
-		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-schema": "1.7.0",
+		"@earendil-works/chord": "1.8.0",
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-schema": "1.8.0",
 		"@floating-ui/react": "0.27.20",
 		"@neko-harness/core": "workspace:*",
 		"@neko-harness/gateway": "workspace:*",

@@ -235,6 +235,71 @@ rl.on("line", (line) => {
 			await manager.close();
 		}
 	});
+
+	it("forwards protocol: 2026-07-28 to McpClient and connects directly via server/discover without initialize", async () => {
+		const dir = await tempDir();
+		const seenMethods: string[] = [];
+		const manager = new McpManager({
+			configPath: join(dir, "mcp.json"),
+			authPath: join(dir, "mcp-auth.json"),
+			disableWatch: true,
+			transportFactory: () => {
+				const { client: clientTransport, server: serverTransport } = createInMemoryTransportPair();
+				void serverTransport.start();
+				serverTransport.onMessage((message: JsonRpcMessage) => {
+					if (!("method" in message) || !("id" in message) || message.id === undefined) return;
+					seenMethods.push(message.method);
+					if (message.method === "server/discover") {
+						void serverTransport.send({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: {
+								supportedVersions: ["2026-07-28"],
+								capabilities: { tools: {} },
+								instructions: "Stateless MCP server",
+								_meta: { "io.modelcontextprotocol/serverInfo": { name: "stateless-fake", version: "1.0.0" } },
+							},
+						});
+						return;
+					}
+					if (message.method === "tools/list") {
+						void serverTransport.send({
+							jsonrpc: "2.0",
+							id: message.id,
+							result: {
+								tools: [
+									{
+										name: "ping",
+										description: "Stateless ping",
+										inputSchema: { type: "object", properties: {} },
+										annotations: { readOnlyHint: true },
+									},
+								],
+							},
+						});
+					}
+				});
+				return clientTransport;
+			},
+		});
+		try {
+			await manager.start();
+			await manager.upsertServer("stateless", {
+				transport: "http",
+				url: "https://stateless.example/mcp",
+				protocol: "2026-07-28",
+			});
+			await manager.waitForReady();
+			const snap = manager.snapshot();
+			expect(snap.servers[0]?.status).toBe("connected");
+			expect(snap.servers[0]?.config.protocol).toBe("2026-07-28");
+			expect(snap.servers[0]?.tools.map((t) => t.registeredName)).toEqual(["mcp__stateless__ping"]);
+			expect(seenMethods).toContain("server/discover");
+			expect(seenMethods).not.toContain("initialize");
+		} finally {
+			await manager.close();
+		}
+	});
 });
 
 async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<void> {

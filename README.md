@@ -185,7 +185,7 @@ CLI flags > config file > built-in defaults. `neko tui --help`, `neko web --help
 
 ### MCP servers (`~/.neko/mcp.json`)
 
-Global MCP servers are configured in `~/.neko/mcp.json` (shared across all workspaces, automatically hot-reloaded on disk changes, and editable from web `/settings/mcp`). Both `stdio` and Streamable HTTP transports are supported (legacy `sse` is rejected); `${ENV_VAR}` placeholders in string values are expanded from the environment at runtime while kept intact on disk:
+Global MCP servers are configured in `~/.neko/mcp.json` (shared across all workspaces, automatically hot-reloaded on disk changes, and editable from web `/settings/mcp`). Both `stdio` and Streamable HTTP transports are supported (legacy `sse` is rejected); `${ENV_VAR}` placeholders in string values are expanded from the environment at runtime while kept intact on disk. Each entry also accepts an optional `protocol` (`"auto"` by default, or `"2026-07-28"` for the stateless MCP revision; set `"protocol": "2026-07-28"` explicitly for stateless-only `stdio` servers that exit if sent `initialize`):
 
 ```json
 {

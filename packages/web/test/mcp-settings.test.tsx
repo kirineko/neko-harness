@@ -262,6 +262,42 @@ it("hides OAuth controls on public unauthenticated HTTP servers and shows compac
 	await view.unmount();
 });
 
+it("preserves protocol mode when editing other fields in the server form modal", async () => {
+	const actions = makeActions();
+	const statelessHttp = makeServer({
+		name: "stateless-api",
+		transport: "http",
+		config: {
+			transport: "http",
+			url: "https://stateless.example.com/mcp",
+			protocol: "2026-07-28",
+			description: "Before edit",
+		},
+		status: "connected",
+	});
+	const view = await mount({
+		state: makeState({ servers: [statelessHttp] }),
+		ready: true,
+		actions,
+	});
+	const editBtn = [...view.host.querySelectorAll("button")].find((b) => b.textContent === "编辑")!;
+	await act(async () => editBtn.click());
+	const dialog = document.querySelector("dialog")!;
+	const form = dialog.querySelector("form")!;
+	await act(async () => {
+		form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+	});
+	expect(actions.upsertServer).toHaveBeenCalledWith(
+		"stateless-api",
+		expect.objectContaining({
+			transport: "http",
+			url: "https://stateless.example.com/mcp",
+			protocol: "2026-07-28",
+		}),
+	);
+	await view.unmount();
+});
+
 it("ignores stale MCP state revisions in store", () => {
 	storeActions.setMcp(makeState({ revision: 5 }));
 	storeActions.setMcp(makeState({ revision: 4 }));

@@ -8,19 +8,29 @@ import {
 	type McpOAuthConfig,
 	type McpStdioServerConfig,
 	mcpNamespace,
+	type McpProtocolMode as UpstreamMcpProtocolMode,
 	validateMcpServerConfig,
 } from "@earendil-works/pi-mcp";
 import {
 	isMcpExposure,
 	isMcpServerName,
 	MCP_LIMITS,
+	MCP_PROTOCOLS,
 	type McpExposure,
 	type McpHttpConfigInput,
 	type McpOAuthSettingsInput,
+	type McpProtocolMode,
 	type McpServerConfigInput,
 	type McpStdioConfigInput,
 } from "./mcp-types.ts";
 import { type RenameWithRetryDeps, renameWithRetry } from "./rename-with-retry.ts";
+
+// Compile-time parity with @earendil-works/pi-mcp's McpProtocolMode (mcp-types.ts stays browser-safe).
+type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+const _MCP_PROTOCOL_PARITY: AssertEqual<McpProtocolMode, UpstreamMcpProtocolMode> = true;
+const _MCP_PROTOCOLS_CHECK: readonly UpstreamMcpProtocolMode[] = MCP_PROTOCOLS;
+void _MCP_PROTOCOL_PARITY;
+void _MCP_PROTOCOLS_CHECK;
 
 export const DEFAULT_MCP_CONFIG_PATH = join(homedir(), ".neko", "mcp.json");
 
@@ -153,6 +163,7 @@ function parseEntry(
 		...(result.config.enabled !== undefined ? { enabled: result.config.enabled } : {}),
 		...(result.config.description !== undefined ? { description: result.config.description } : {}),
 		...(result.config.timeout !== undefined ? { timeout: result.config.timeout } : {}),
+		...(result.config.protocol !== undefined ? { protocol: result.config.protocol } : {}),
 		...(rawExposure !== undefined ? { exposure } : {}),
 	};
 	if (result.kind === "stdio") {
@@ -254,6 +265,7 @@ export function serializeServerInput(name: string, input: McpServerConfigInput):
 	if (input.description !== undefined && input.description.trim() !== "") entry.description = input.description;
 	if (input.enabled === false) entry.enabled = false;
 	if (input.timeout !== undefined) entry.timeout = input.timeout;
+	if (input.protocol !== undefined && input.protocol !== "auto") entry.protocol = input.protocol;
 	if (input.exposure !== undefined && input.exposure !== "auto") entry.exposure = input.exposure;
 	const checked = parseEntry(name, entry);
 	if (checked.kind === "error") throw new Error(checked.error);

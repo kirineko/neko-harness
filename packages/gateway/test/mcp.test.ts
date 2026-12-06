@@ -67,6 +67,21 @@ function createFakeTransportFactory(
 					});
 					return;
 				}
+				if (req.method === "server/discover") {
+					const reply = {
+						jsonrpc: "2.0",
+						id: req.id,
+						result: {
+							supportedVersions: ["2026-07-28"],
+							capabilities: { tools: {} },
+							_meta: { "io.modelcontextprotocol/serverInfo": { name, version: "1.0.0" } },
+						},
+					};
+					queueMicrotask(() => {
+						for (const h of messageHandlers) h(reply);
+					});
+					return;
+				}
 				if (req.method === "tools/list") {
 					const reply = {
 						jsonrpc: "2.0",
@@ -270,18 +285,19 @@ it("synchronizes MCP servers across clients and rejects invalid writes without m
 	try {
 		await waitFor(() => !!web.mcp.snapshot.value && !!unix.mcp.snapshot.value);
 		expect(web.application.info.value?.protocolVersion).toBe(APPLICATION_PROTOCOL);
-		expect(APPLICATION_PROTOCOL).toBe(13);
+		expect(APPLICATION_PROTOCOL).toBe(14);
 		expect(web.mcp.snapshot.value!.servers).toEqual([]);
 
 		await unix.mcp.upsertServer({
 			name: "docs",
-			config: { transport: "stdio", command: "node", args: ["-v"] },
+			config: { transport: "stdio", command: "node", args: ["-v"], protocol: "2026-07-28" },
 		});
 		await waitFor(
 			() => web.mcp.snapshot.value?.servers.some((s) => s.name === "docs" && s.status === "connected") ?? false,
 			"docs connected on web",
 		);
 		expect(web.mcp.snapshot.value!.servers[0]?.tools.map((t) => t.name)).toEqual(["search"]);
+		expect(web.mcp.snapshot.value!.servers[0]?.config.protocol).toBe("2026-07-28");
 
 		const beforeRaw = await readFile(join(dir, "mcp.json"), "utf8");
 		const revBeforeInvalid = web.mcp.snapshot.value!.revision;

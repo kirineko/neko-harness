@@ -185,7 +185,7 @@ Web 界面有中文（默认）与 English 两种语言，在「设置 → 语�
 
 ### MCP 服务器配置（`~/.neko/mcp.json`）
 
-全局 MCP 服务器配置存放在 `~/.neko/mcp.json`（所有工作区共用，修改后自动热重载，也可在 Web `/settings/mcp` 中直接编辑）。支持 `stdio` 与 Streamable HTTP（不支持旧版 `sse`），字符串值中的 `${ENV_VAR}` 在运行时从环境变量展开而磁盘保留原模板：
+全局 MCP 服务器配置存放在 `~/.neko/mcp.json`（所有工作区共用，修改后自动热重载，也可在 Web `/settings/mcp` 中直接编辑）。支持 `stdio` 与 Streamable HTTP（不支持旧版 `sse`），字符串值中的 `${ENV_VAR}` 在运行时从环境变量展开而磁盘保留原模板。每个条目支持可选的 `protocol`（默认 `"auto"`，或显式指定 `"2026-07-28"` 走无状态 MCP 协议；仅支持无状态协议且拒绝 `initialize` 后会退出的 `stdio` 服务器需显式配置 `"protocol": "2026-07-28"`）：
 
 ```json
 {

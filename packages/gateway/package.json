@@ -38,10 +38,10 @@
 		"build": "tsc -p tsconfig.build.json"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.7.0",
-		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-durable": "1.7.0",
-		"@earendil-works/pi-schema": "1.7.0",
+		"@earendil-works/chord": "1.8.0",
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-durable": "1.8.0",
+		"@earendil-works/pi-schema": "1.8.0",
 		"@neko-harness/core": "workspace:*",
 		"fflate": "^0.8.3",
 		"node-forge": "1.4.0",

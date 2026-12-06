@@ -388,3 +388,55 @@ it("keeps native read decode and processing-limit diagnostics without a successf
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+it("re-encodes images whose actual bytes do not match their declared extension MIME type", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-read-mime-mismatch-"));
+	const faux = fauxProvider({
+		models: [{ id: "vision", input: ["text", "image"] }],
+	});
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		cwd: dir,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "vision" },
+	});
+	try {
+		// Valid 2x2 24-bit BMP bytes saved with a misleading .webp extension.
+		const bmp = Buffer.alloc(70);
+		bmp.write("BM");
+		bmp.writeUInt32LE(70, 2);
+		bmp.writeUInt32LE(54, 10);
+		bmp.writeUInt32LE(40, 14);
+		bmp.writeInt32LE(2, 18);
+		bmp.writeInt32LE(2, 22);
+		bmp.writeUInt16LE(1, 26);
+		bmp.writeUInt16LE(24, 28);
+		bmp.writeUInt32LE(16, 34);
+		bmp.fill(160, 54);
+		await writeFile(join(dir, "disguised.webp"), bmp);
+
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("read", { path: "disguised.webp" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("seen")]),
+		]);
+		await runtime.waitAnswer(await runtime.submit("read disguised image"));
+
+		const history = await runtime.conversation.entries({ order: "ascending" }, 100, undefined, runtime.context);
+		const result = history.items.find((entry) => entry.model?.[0]?.role === "toolResult");
+		if (!result) throw new Error("Missing tool result");
+		const message = result.model![0]!;
+		if (message.role !== "toolResult") throw new Error("Expected toolResult");
+		const image = message.content.find((block) => block.type === "image");
+		expect(image?.type).toBe("image");
+		if (!image || image.type !== "image") throw new Error("Missing image block");
+		// Must NOT pass BMP bytes through as fake image/webp; pi-images re-encodes to real PNG.
+		expect(image.mimeType).toBe("image/png");
+		const meta = await sharp(Buffer.from(image.data, "base64")).metadata();
+		expect(meta.format).toBe("png");
+		expect(meta.width).toBe(2);
+		expect(meta.height).toBe(2);
+	} finally {
+		await runtime.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});

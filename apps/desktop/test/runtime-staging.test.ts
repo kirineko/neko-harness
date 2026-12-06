@@ -155,8 +155,10 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		// Create required worker, wasm, dep package, plus multi-platform sharp & pi-env dirs
 		await mkdir(join(nm, "@earendil-works/pi-codemode/dist/runtime"), { recursive: true });
 		await writeFile(join(nm, "@earendil-works/pi-codemode/dist/runtime/worker.js"), "export {};\n");
-		await mkdir(join(nm, "@silvia-odwyer/photon"), { recursive: true });
-		await writeFile(join(nm, "@silvia-odwyer/photon/photon_rs_bg.wasm"), "wasm");
+		await mkdir(join(nm, "@earendil-works/pi-images"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-images/pi-images.wasm"), "wasm");
+		await mkdir(join(nm, "@earendil-works/pi-durable/dist/images/pi-images"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-durable/dist/images/pi-images/node-worker.js"), "export {};\n");
 		await mkdir(join(nm, "ws"), { recursive: true });
 		await writeFile(join(nm, "ws/package.json"), JSON.stringify({ name: "ws", version: "8.21.0" }));
 
@@ -418,8 +420,10 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		const nm = join(macLayout.runtimeDir, "node_modules");
 		await mkdir(join(nm, "@earendil-works/pi-codemode/dist/runtime"), { recursive: true });
 		await writeFile(join(nm, "@earendil-works/pi-codemode/dist/runtime/worker.js"), "export {};\n");
-		await mkdir(join(nm, "@silvia-odwyer/photon"), { recursive: true });
-		await writeFile(join(nm, "@silvia-odwyer/photon/photon_rs_bg.wasm"), "wasm");
+		await mkdir(join(nm, "@earendil-works/pi-images"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-images/pi-images.wasm"), "wasm");
+		await mkdir(join(nm, "@earendil-works/pi-durable/dist/images/pi-images"), { recursive: true });
+		await writeFile(join(nm, "@earendil-works/pi-durable/dist/images/pi-images/node-worker.js"), "export {};\n");
 		await mkdir(join(nm, "@earendil-works/pi-env/bin/pi-env-darwin-arm64"), { recursive: true });
 		await writeFile(join(nm, "@earendil-works/pi-env/bin/pi-env-darwin-arm64/pi-env"), "bin");
 		await mkdir(join(nm, "@img/sharp-darwin-arm64"), { recursive: true });
@@ -448,8 +452,10 @@ describe("desktop runtime staging validation and electron-builder configuration"
 		const winArmNm = join(winArm64Layout.runtimeDir, "node_modules");
 		await mkdir(join(winArmNm, "@earendil-works/pi-codemode/dist/runtime"), { recursive: true });
 		await writeFile(join(winArmNm, "@earendil-works/pi-codemode/dist/runtime/worker.js"), "export {};\n");
-		await mkdir(join(winArmNm, "@silvia-odwyer/photon"), { recursive: true });
-		await writeFile(join(winArmNm, "@silvia-odwyer/photon/photon_rs_bg.wasm"), "wasm");
+		await mkdir(join(winArmNm, "@earendil-works/pi-images"), { recursive: true });
+		await writeFile(join(winArmNm, "@earendil-works/pi-images/pi-images.wasm"), "wasm");
+		await mkdir(join(winArmNm, "@earendil-works/pi-durable/dist/images/pi-images"), { recursive: true });
+		await writeFile(join(winArmNm, "@earendil-works/pi-durable/dist/images/pi-images/node-worker.js"), "export {};\n");
 		for (const p of ["pi-env-windows-arm64", "pi-env-windows-x64", "pi-env-darwin-arm64"]) {
 			await mkdir(join(winArmNm, "@earendil-works/pi-env/bin", p), { recursive: true });
 			await writeFile(join(winArmNm, "@earendil-works/pi-env/bin", p, "pi-env.exe"), "bin");

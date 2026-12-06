@@ -19,7 +19,13 @@ import {
 } from "@earendil-works/pi-schema";
 import { CODEMODE_MODES } from "@neko-harness/core/codemode-mode";
 import { PLAN_LIMITS, QUESTION_LIMITS, TODO_LIMITS } from "@neko-harness/core/interactions";
-import { MCP_EXPOSURES, MCP_SERVER_STATUSES, MCP_SIGN_IN_STATUSES, MCP_TRANSPORTS } from "@neko-harness/core/mcp";
+import {
+	MCP_EXPOSURES,
+	MCP_PROTOCOLS,
+	MCP_SERVER_STATUSES,
+	MCP_SIGN_IN_STATUSES,
+	MCP_TRANSPORTS,
+} from "@neko-harness/core/mcp";
 
 /** Every gateway service lives on the one host kind that serves it; the server id is verified through application info. */
 export const GatewayKind = hostKind("neko");
@@ -950,6 +956,7 @@ export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 });
 
 const mcpExposure = oneOf([...MCP_EXPOSURES]);
+const mcpProtocol = oneOf([...MCP_PROTOCOLS]);
 const mcpTransport = oneOf([...MCP_TRANSPORTS]);
 const mcpServerStatus = oneOf([...MCP_SERVER_STATUSES]);
 const mcpSignInStatus = oneOf([...MCP_SIGN_IN_STATUSES]);
@@ -969,6 +976,7 @@ const mcpBaseConfigFields = {
 	description: opt(text),
 	timeout: opt(num()),
 	exposure: opt(mcpExposure),
+	protocol: opt(mcpProtocol),
 };
 const mcpKeyValue = obj({ key: text, value: text });
 export const McpServerConfigInputSchema = union([

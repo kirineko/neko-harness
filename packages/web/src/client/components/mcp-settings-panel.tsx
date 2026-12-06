@@ -4,6 +4,7 @@ import {
 	isSensitiveFieldKey,
 	MCP_EXPOSURES,
 	type McpExposure,
+	type McpProtocolMode,
 	type McpServerStatus,
 	type McpTransportKind,
 } from "@neko-harness/core/mcp";
@@ -107,6 +108,7 @@ type ServerFormDraft = {
 	transport: McpTransportKind;
 	enabled: boolean;
 	exposure: McpExposure;
+	protocol: McpProtocolMode | undefined;
 	description: string;
 	timeout: string;
 	command: string;
@@ -133,6 +135,7 @@ function emptyDraft(): ServerFormDraft {
 		transport: "stdio",
 		enabled: true,
 		exposure: "auto",
+		protocol: undefined,
 		description: "",
 		timeout: "",
 		command: "",
@@ -163,6 +166,7 @@ function draftFromServer(server: NekoMcpServer): ServerFormDraft {
 		transport: server.transport,
 		enabled: server.enabled,
 		exposure: server.exposure,
+		protocol: cfg.protocol,
 		description: cfg.description ?? "",
 		timeout: cfg.timeout !== undefined ? String(cfg.timeout) : "",
 	};
@@ -195,6 +199,7 @@ function buildConfigInput(draft: ServerFormDraft): NekoMcpServerConfigInput {
 	const base = {
 		enabled: draft.enabled,
 		exposure: draft.exposure,
+		...(draft.protocol !== undefined ? { protocol: draft.protocol } : {}),
 		...(draft.description.trim() ? { description: draft.description.trim() } : {}),
 		...(timeoutNum !== undefined && Number.isFinite(timeoutNum) ? { timeout: timeoutNum } : {}),
 	};

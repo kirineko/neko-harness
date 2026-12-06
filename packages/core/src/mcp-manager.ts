@@ -786,6 +786,7 @@ export class McpManager {
 				name: this.#clientName,
 				version: RUNNING_VERSION,
 				requestTimeoutMs: (rt.server.input.timeout ?? MCP_LIMITS.defaultTimeoutSec) * 1000,
+				...(rt.server.input.protocol !== undefined ? { protocol: rt.server.input.protocol } : {}),
 			});
 
 			client.onError((error) => {
