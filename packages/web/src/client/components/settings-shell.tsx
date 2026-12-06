@@ -32,41 +32,49 @@ const MENU: readonly {
 ];
 
 /**
- * 设置区统一外壳：左侧栏菜单（模型服务 / 联网搜索 / 上下文 / Codemode / 外观 / 语言 / 手机配对 / 关于与更新）+ 右侧内容。
+ * 设置区统一外壳：与技能市场共用的顶部导航栏（返回聊天 / 设置）+ 左侧栏菜单 + 右侧内容。
  * 移动端侧栏转为顶部横排，菜单项保持可点。
  */
 export function SettingsShell({ active, children }: { active: SettingsSection; children: ReactNode }) {
 	const t = useT();
 	return (
-		<div className="flex min-h-dvh flex-col bg-base sm:flex-row">
-			<nav
-				aria-label={t("settings.menuLabel")}
-				className="settings-nav flex shrink-0 items-center gap-1 overflow-x-auto border-b border-sakura-100 px-4 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:gap-1 sm:border-r sm:border-b-0 sm:px-3 sm:py-5"
+		<div className="flex min-h-dvh flex-col bg-base">
+			<header
+				className="subpage-header settings-header sticky top-0 z-10 flex min-h-13 items-center border-b border-sakura-100 bg-surface/90 px-4 py-2 backdrop-blur-md"
+				data-settings-drag-bar
 			>
-				<Link
-					to="/"
-					className="focus-neko mr-2 inline-flex shrink-0 items-center rounded-lg px-2 py-1.5 text-sm text-sakura-700 sm:mr-0 sm:mb-3"
-				>
-					{t("settings.backToChat")}
-				</Link>
-				<span className="hidden px-2 pb-1 text-xs font-medium text-ink-400 sm:block">{t("settings.title")}</span>
-				{MENU.map((item) => (
+				<div className="flex w-full flex-wrap items-center gap-3">
 					<Link
-						key={item.key}
-						to={item.to}
-						activeOptions={{ exact: true }}
-						aria-current={active === item.key ? "page" : undefined}
-						className={`focus-neko inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm ${
-							active === item.key ? "bg-sakura-100 font-semibold text-sakura-800" : "text-ink-600 hover:bg-ink-100"
-						}`}
+						to="/"
+						data-back-to-chat
+						className="focus-neko inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-sakura-700 hover:bg-sakura-50"
 					>
-						<Icon name={item.icon} size={15} />
-						{t(item.label)}
+						{t("settings.backToChat")}
 					</Link>
-				))}
-			</nav>
-			<div className="flex min-w-0 flex-1 flex-col">
-				<div className="settings-desktop-drag-bar" data-settings-drag-bar aria-hidden="true" />
+					<span className="text-ink-300">/</span>
+					<span className="text-base font-bold text-ink-900 sm:text-lg">{t("settings.title")}</span>
+				</div>
+			</header>
+			<div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+				<nav
+					aria-label={t("settings.menuLabel")}
+					className="settings-nav flex shrink-0 items-center gap-1 overflow-x-auto border-b border-sakura-100 px-4 py-2.5 sm:w-48 sm:flex-col sm:items-stretch sm:gap-1 sm:border-r sm:border-b-0 sm:px-3 sm:py-4"
+				>
+					{MENU.map((item) => (
+						<Link
+							key={item.key}
+							to={item.to}
+							activeOptions={{ exact: true }}
+							aria-current={active === item.key ? "page" : undefined}
+							className={`focus-neko inline-flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm ${
+								active === item.key ? "bg-sakura-100 font-semibold text-sakura-800" : "text-ink-600 hover:bg-ink-100"
+							}`}
+						>
+							<Icon name={item.icon} size={15} />
+							{t(item.label)}
+						</Link>
+					))}
+				</nav>
 				<div className="min-w-0 flex-1">{children}</div>
 			</div>
 		</div>

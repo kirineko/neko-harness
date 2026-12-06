@@ -48,7 +48,7 @@ static void clear_swap_env(void) {
 	SetEnvironmentVariableW(L"NEKO_SWAP_VERSION", NULL);
 }
 
-static void launch_exe(const wchar_t *exe_path) {
+static void launch_exe(const wchar_t *exe_path, const wchar_t *working_dir) {
 	if (exe_path == NULL || exe_path[0] == L'\0') {
 		return;
 	}
@@ -61,13 +61,15 @@ static void launch_exe(const wchar_t *exe_path) {
 	g_cmdline_buf[len + 1] = L'"';
 	g_cmdline_buf[len + 2] = L'\0';
 
+	const wchar_t *cwd = (working_dir != NULL && working_dir[0] != L'\0') ? working_dir : NULL;
+
 	STARTUPINFOW si;
 	PROCESS_INFORMATION pi;
 	ZeroMemory(&si, sizeof(si));
 	ZeroMemory(&pi, sizeof(pi));
 	si.cb = sizeof(si);
 
-	if (CreateProcessW(exe_path, g_cmdline_buf, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+	if (CreateProcessW(exe_path, g_cmdline_buf, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)) {
 		CloseHandle(pi.hThread);
 		CloseHandle(pi.hProcess);
 	}
@@ -246,7 +248,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
 	if (!move_with_retry(g_install_dir, g_backup_dir, 25, 200)) {
 		clear_swap_env();
-		launch_exe(g_exe_path);
+		launch_exe(g_exe_path, g_install_dir);
 		return 2;
 	}
 
@@ -254,7 +256,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 		BOOL restored = move_with_retry(g_backup_dir, g_install_dir, 10, 200);
 		clear_swap_env();
 		if (restored) {
-			launch_exe(g_exe_path);
+			launch_exe(g_exe_path, g_install_dir);
 		} else {
 			show_double_failure_dialog(g_backup_dir);
 		}
@@ -263,6 +265,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
 	update_hkcu_display_version(g_install_dir, g_version_buf);
 	clear_swap_env();
-	launch_exe(g_exe_path);
+	launch_exe(g_exe_path, g_install_dir);
 	return 0;
 }

@@ -30,7 +30,7 @@ import {
 	planUnsupportedText,
 } from "../lib/plan-ui";
 import { providerIssue, providerName } from "../lib/providers";
-import { questionUi } from "../lib/question-ui";
+import { filterPendingQuestions, questionUi, useQuestionUi } from "../lib/question-ui";
 import { getState, storeActions, useNekoState } from "../lib/store";
 import {
 	DEFAULT_UPGRADE_DRAFT_TTL_MS,
@@ -540,6 +540,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 				for (const listener of draftListeners) listener();
 			}
 			await appActions.submit(before.text.trim(), files, before.requestId, target);
+			questionUi.clearSessionNotice(target);
 			if (target !== props.sessionId) {
 				drafts.set(target, { text: "", files: [], requestId: crypto.randomUUID() });
 				for (const listener of draftListeners) listener();
@@ -570,8 +571,9 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		setMenu(false);
 		textarea.current?.focus();
 	};
+	const qUi = useQuestionUi();
 	const queued = view?.queued ?? [];
-	const waitingQuestions = view?.questions?.pending ?? [];
+	const waitingQuestions = filterPendingQuestions(props.sessionId, view?.questions?.pending ?? [], qUi.settled);
 	const openQuestion = () => {
 		const active = questionUi.state.active[props.sessionId];
 		const target = waitingQuestions.find((q) => q.id === active) ?? waitingQuestions[0];

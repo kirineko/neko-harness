@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
-import { SIDE_PANEL_WIDTH } from "../src/client/lib/layout.ts";
-import { createPanelWidthStore, PANEL_WIDTH_KEY, parsePanelWidth } from "../src/client/lib/panel-width.ts";
+import { SIDE_PANEL_WIDTH, SIDEBAR_WIDTH } from "../src/client/lib/layout.ts";
+import {
+	createPanelWidthStore,
+	createSidebarWidthStore,
+	PANEL_WIDTH_KEY,
+	parsePanelWidth,
+	parseSidebarWidth,
+	SIDEBAR_WIDTH_KEY,
+} from "../src/client/lib/panel-width.ts";
 
 class MemoryStorage {
 	readonly map = new Map<string, string>();
@@ -112,4 +119,36 @@ it("keeps working in memory when storage throws", () => {
 	expect(store.get()).toBe(640);
 	expect(() => store.reset()).not.toThrow();
 	expect(store.get()).toBe(SIDE_PANEL_WIDTH.initial);
+});
+
+it("parses, clamps, commits and syncs the left sidebar width independently", () => {
+	const { initial, min, max } = SIDEBAR_WIDTH;
+	expect(parseSidebarWidth(null)).toBe(initial);
+	expect(parseSidebarWidth("bad")).toBe(initial);
+	expect(parseSidebarWidth("50")).toBe(min);
+	expect(parseSidebarWidth("999")).toBe(max);
+	expect(parseSidebarWidth("312.4")).toBe(312);
+
+	const storage = new MemoryStorage();
+	const target = fakeTarget();
+	const store = createSidebarWidthStore({ storage, target });
+	let notified = 0;
+	const unsubscribe = store.subscribe(() => notified++);
+	store.set(320);
+	expect(store.get()).toBe(320);
+	expect(storage.map.has(SIDEBAR_WIDTH_KEY)).toBe(false);
+	store.commit();
+	expect(storage.getItem(SIDEBAR_WIDTH_KEY)).toBe("320");
+
+	storage.setItem(SIDEBAR_WIDTH_KEY, "280");
+	target.emit(PANEL_WIDTH_KEY);
+	expect(store.get()).toBe(320);
+	target.emit(SIDEBAR_WIDTH_KEY);
+	expect(store.get()).toBe(280);
+	expect(notified).toBe(2);
+
+	store.reset();
+	expect(store.get()).toBe(initial);
+	expect(storage.map.has(SIDEBAR_WIDTH_KEY)).toBe(false);
+	unsubscribe();
 });

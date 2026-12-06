@@ -698,3 +698,67 @@ it("keeps the footer outside the scrolling body and caps the card height for sma
 	// No horizontal overflow: long words wrap inside the card.
 	expect(body.querySelector("[data-question-text]")!.className).toContain("break-words");
 });
+
+it("clears the composer waiting hint immediately on local settlement and auto-dismisses own-tab notice", async () => {
+	connect([question()]);
+	const host = await mountAll();
+	expect(host.querySelector("[data-question-hint]")).not.toBeNull();
+	vi.useFakeTimers();
+	try {
+		await click(option(card(host)!, "Postgres"));
+		await click(button(card(host)!, "提交回答"));
+		// Even before the gateway pushes an updated view, both the card and composer waiting hint clear immediately.
+		expect(card(host)).toBeNull();
+		expect(host.querySelector("[data-question-hint]")).toBeNull();
+		expect(notice(host)!.textContent).toContain("已回答：Postgres");
+		// Notice disappears automatically after the brief confirmation window.
+		await act(async () => {
+			vi.advanceTimersByTime(3600);
+		});
+		expect(notice(host)).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("clears an own-tab notice immediately when a new question arrives or a chat message is sent, while keeping cross-tab notices", async () => {
+	connect([question({ id: 51, version: "v1" })]);
+	const host = await mountAll();
+	await click(option(card(host)!, "Postgres"));
+	await click(button(card(host)!, "提交回答"));
+	expect(notice(host)!.textContent).toContain("已回答：Postgres");
+
+	// A brand new pending question immediately clears the previous own-tab confirmation notice.
+	const next = question({ id: 52, version: "v1", question: "Next question?" });
+	records.set(next.id, next);
+	await act(async () => storeActions.setView(pendingView([next])));
+	await flush();
+	expect(notice(host)).toBeNull();
+	expect(card(host)!.textContent).toContain("Next question?");
+
+	// Skipping sets a new own-tab notice; submitting a chat message clears it immediately.
+	await click(button(card(host)!, "跳过"));
+	expect(notice(host)!.textContent).toContain("已跳过");
+	await type(composerArea(host), "hello");
+	await click(button(host, "排队"));
+	expect(notice(host)).toBeNull();
+
+	// Cross-tab conflict notices stay visible past the auto-dismiss window until manually dismissed.
+	const third = question({ id: 53, version: "v1", question: "Third question?" });
+	records.set(third.id, third);
+	respondImpl = async () => settled({ status: "answered", answer: { optionIds: ["sqlite"], text: null } }, third);
+	await act(async () => storeActions.setView(pendingView([third])));
+	await flush();
+	vi.useFakeTimers();
+	try {
+		await click(option(card(host)!, "Postgres"));
+		await click(button(card(host)!, "提交回答"));
+		expect(notice(host)!.textContent).toContain("其他端先处理");
+		await act(async () => {
+			vi.advanceTimersByTime(10000);
+		});
+		expect(notice(host)).not.toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});

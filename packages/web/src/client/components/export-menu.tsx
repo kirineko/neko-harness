@@ -87,6 +87,7 @@ export function ExportMenu() {
 							{label}
 						</button>
 					))}
+					<hr className="export-divider" />
 					<button
 						type="button"
 						role="switch"
@@ -95,7 +96,7 @@ export function ExportMenu() {
 						onClick={() => setIncludeThinking(!includeThinking)}
 					>
 						<span className="export-check" aria-hidden="true">
-							{includeThinking ? "✓" : ""}
+							{includeThinking && <Icon name="check" size={12} />}
 						</span>
 						{t("export.thinking")}
 					</button>

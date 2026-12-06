@@ -63,6 +63,7 @@ const PAIRS: readonly (readonly [string, string, number, string])[] = [
 	["--color-ink-800", "--color-ink-100", 4.5, "行内代码"],
 	["--color-sakura-900", "--color-sakura-200", 4.5, "用户气泡文字（渐变深端）"],
 	["--color-sakura-900", "--color-sakura-100", 4.5, "用户气泡文字（渐变浅端）"],
+	["--color-sakura-900", "--color-sakura-50", 4.5, "用户气泡文字（方案 A 浅端）"],
 	["--color-sakura-800", "--color-surface", 4.5, "强调文字 / 卡片"],
 	["--color-sakura-700", "--color-surface", 4.5, "链接与强调 / 卡片"],
 	["--color-sakura-800", "--color-sakura-100", 4.5, "选中项文字"],

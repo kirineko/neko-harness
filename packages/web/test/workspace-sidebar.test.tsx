@@ -357,13 +357,20 @@ it("shares one right-hand slot between the workspace, jobs and subagent panels",
 	await click(entryButton(host));
 	expect(isOpen(panel(host))).toBe(true);
 	expect(isOpen(panel(host, "后台任务"))).toBe(false);
-	// The in-stream tray switches back to the subagent panel.
-	await click(byText(host, "button", "子智能体 · 1 个 · 1 运行中"));
+	// The top-bar subagent pill switches back to the subagent panel and toggles closed on a second click.
+	const subBtn = byText(host.querySelector("header"), "button", "子智能体 · 1 个 · 1 运行中")!;
+	expect(subBtn).toBeDefined();
+	expect(host.querySelector("main")!.querySelector("[data-subagents-entry]")).toBeNull();
+	await click(subBtn);
 	expect(isOpen(panel(host, "子智能体"))).toBe(true);
+	expect(subBtn.getAttribute("aria-expanded")).toBe("true");
 	expect(isOpen(panel(host))).toBe(false);
 	expect([panel(host), panel(host, "子智能体"), panel(host, "后台任务")].filter((aside) => isOpen(aside))).toHaveLength(
 		1,
 	);
+	await click(subBtn);
+	expect(isOpen(panel(host, "子智能体"))).toBe(false);
+	expect(subBtn.getAttribute("aria-expanded")).toBe("false");
 });
 
 it("gives the workspace, jobs and subagent panels one shared, resizable width", async () => {
@@ -429,10 +436,10 @@ it("does not let the first delegation take the slot from an open workspace panel
 	expect(isOpen(panel(host))).toBe(true);
 	expect(row(host, "src").getAttribute("aria-expanded")).toBe("true");
 	expect(isOpen(panel(host, "子智能体"))).toBe(false);
-	// Only the in-stream tray is offered; clicking it switches the slot.
-	const tray = byText(host, "button", "子智能体 · 1 个 · 1 运行中")!;
-	expect(tray).toBeDefined();
-	await click(tray);
+	// The top-bar subagent entry is offered alongside jobs/workspace; clicking it switches the slot.
+	const subEntry = byText(host.querySelector("header"), "button", "子智能体 · 1 个 · 1 运行中")!;
+	expect(subEntry).toBeDefined();
+	await click(subEntry);
 	expect(isOpen(panel(host, "子智能体"))).toBe(true);
 	expect(isOpen(panel(host))).toBe(false);
 	// Closing the subagent panel does not reopen anything by streaming updates.
@@ -993,4 +1000,107 @@ it("wraps long paths and keeps long lines inside the code container", async () =
 		tree[""]!.pop();
 		delete files[longPath];
 	}
+});
+
+it("resizes the left session sidebar on desktop, hides its handle on mobile, and toggles with Cmd/Ctrl+B", async () => {
+	connect({});
+	const host = await mount();
+	const sidebar = () => host.querySelector<HTMLElement>('aside[aria-label="工作区与会话"]');
+	expect(sidebar()).not.toBeNull();
+	const sep = sidebar()!.querySelector<HTMLElement>('[role="separator"][data-resize-side="left"]')!;
+	expect(sep).not.toBeNull();
+	expect(sidebar()!.style.getPropertyValue("--sidebar-width")).toBe("280px");
+	await key(sep, "ArrowRight");
+	expect(sidebar()!.style.getPropertyValue("--sidebar-width")).toBe("296px");
+	await act(async () => {
+		sep.dispatchEvent(new dom.window.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+	});
+	expect(sidebar()!.style.getPropertyValue("--sidebar-width")).toBe("280px");
+	// Cmd/Ctrl+B toggles the desktop sidebar without error.
+	await act(async () => {
+		dom.window.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true }),
+		);
+	});
+	expect(sidebar()).toBeNull();
+	await act(async () => {
+		dom.window.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }),
+		);
+	});
+	expect(sidebar()).not.toBeNull();
+});
+
+it("groups sessions concisely, shows status dots only when active, supports search clear, and avoids blocking tooltips", async () => {
+	const now = Date.now();
+	const day = 24 * 60 * 60 * 1000;
+	connect({});
+	act(() => {
+		storeActions.setDirectory([
+			{
+				id: "s1",
+				workspaceRoot: "/w",
+				status: "idle",
+				title: "Today Idle",
+				firstPromptPreview: "Today Idle",
+				createdAt: now - 1000,
+				updatedAt: now - 1000,
+				lastMessageAt: now - 1000,
+			},
+			{
+				id: "s2",
+				workspaceRoot: "/w",
+				status: "running",
+				title: "Week Running",
+				firstPromptPreview: "Week Running",
+				createdAt: now - 3 * day,
+				updatedAt: now - 3 * day,
+				lastMessageAt: now - 3 * day,
+			},
+			{
+				id: "s3",
+				workspaceRoot: "/w",
+				status: "idle",
+				awaitingAnswer: true,
+				title: "Earlier Waiting",
+				firstPromptPreview: "Earlier Waiting",
+				createdAt: now - 14 * day,
+				updatedAt: now - 14 * day,
+				lastMessageAt: now - 14 * day,
+			},
+		] as never);
+	});
+	const host = await mount();
+	const sidebar = host.querySelector<HTMLElement>('aside[aria-label="工作区与会话"]')!;
+	const groupKeys = [...sidebar.querySelectorAll<HTMLElement>("[data-session-group]")].map(
+		(el) => el.dataset.sessionGroup,
+	);
+	expect(groupKeys).toEqual(["today", "week", "earlier"]);
+	expect(sidebar.querySelector(".session-tooltip")).toBeNull();
+
+	const rows = [...sidebar.querySelectorAll<HTMLButtonElement>(".session-select")];
+	expect(rows).toHaveLength(3);
+	expect(rows[0]!.querySelector("svg")).toBeNull();
+	expect(rows[0]!.querySelector(".session-dot")).toBeNull();
+	expect(rows[1]!.querySelector(".session-dot.is-running")).not.toBeNull();
+	expect(rows[2]!.querySelector(".session-dot.is-waiting")).not.toBeNull();
+	expect(rows[0]!.title).toContain("Today Idle");
+	const tipId = rows[0]!.getAttribute("aria-describedby")!;
+	expect(sidebar.querySelector(`#${tipId}`)?.className).toContain("sr-only");
+
+	// Search filters groups and clear button restores all groups.
+	const input = sidebar.querySelector<HTMLInputElement>('input[aria-label="搜索当前工作区会话"]')!;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "Earlier");
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	expect(
+		[...sidebar.querySelectorAll<HTMLElement>("[data-session-group]")].map((el) => el.dataset.sessionGroup),
+	).toEqual(["earlier"]);
+	const clearBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-label="清除搜索"]')!;
+	expect(clearBtn).not.toBeNull();
+	await click(clearBtn);
+	expect(
+		[...sidebar.querySelectorAll<HTMLElement>("[data-session-group]")].map((el) => el.dataset.sessionGroup),
+	).toEqual(["today", "week", "earlier"]);
 });

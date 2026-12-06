@@ -22,6 +22,7 @@ export function TopBar(props: {
 	rightPanelOpen?: boolean;
 	onToggleJobs?: () => void;
 	jobsOpen?: boolean;
+	subagents?: { open: boolean; count: number; running: number; approvals: number; onToggle: () => void };
 	todos?: { open: boolean; onToggle: () => void; panelId: string };
 	/** Present only on a gateway with the workspace browser; `count` is the number of files the agent changed. */
 	workspace?: { open: boolean; count: number; onToggle: () => void };
@@ -70,10 +71,24 @@ export function TopBar(props: {
 				{props.todos && (
 					<TodoButton open={props.todos.open} onToggle={props.todos.onToggle} panelId={props.todos.panelId} />
 				)}
+				{props.subagents && props.subagents.count > 0 && (
+					<button
+						type="button"
+						data-subagents-entry
+						className={`focus-neko topbar-pill${props.subagents.approvals > 0 ? " is-alert" : ""}`}
+						aria-expanded={props.subagents.open}
+						title={t("subagent.title")}
+						onClick={props.subagents.onToggle}
+					>
+						{t("chat.subagents", { count: props.subagents.count })}
+						{props.subagents.approvals > 0 ? t("chat.subagentsApproval", { count: props.subagents.approvals }) : ""}
+						{props.subagents.running > 0 ? t("chat.subagentsRunning", { count: props.subagents.running }) : ""}
+					</button>
+				)}
 				{jobs !== undefined && jobs.length > 0 && props.onToggleJobs && (
 					<button
 						type="button"
-						className="focus-neko shrink-0 whitespace-nowrap rounded-full border border-sakura-300 px-2.5 py-0.5 text-xs text-sakura-800 hover:bg-sakura-50"
+						className="focus-neko topbar-pill"
 						aria-expanded={props.jobsOpen}
 						title={t("job.panel")}
 						onClick={props.onToggleJobs}

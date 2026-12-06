@@ -12,14 +12,16 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { appActions } from "../lib/bootstrap";
 import { getT, useT } from "../lib/i18n/index.ts";
 import { isSameDecision, plainText, questionState, settlementText } from "../lib/interactions";
-import { questionKey, questionUi, useQuestionUi } from "../lib/question-ui";
+import { filterPendingQuestions, questionKey, questionUi, useQuestionUi } from "../lib/question-ui";
 import { useNekoState } from "../lib/store";
 import { composerEngaged } from "./composer";
 import { DismissButton, Icon } from "./primitives";
 
 type Slot = { state: "loading" } | { state: "ready"; record: QuestionRecord } | { state: "error"; message: string };
+type Notice = { text: string; autoDismiss: boolean };
 
 const NONE: readonly QuestionSummary[] = [];
+const AUTO_DISMISS_MS = 3500;
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const focusComposer = () => document.querySelector<HTMLTextAreaElement>("textarea[data-composer-input]")?.focus();
 
@@ -50,9 +52,8 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 	const ui = useQuestionUi();
 	const info = questionState(app);
 	const online = info?.online ?? false;
-	const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
 	const [slots, setSlots] = useState<Readonly<Record<string, Slot>>>({});
-	const [notice, setNotice] = useState<string | null>(null);
+	const [notice, setNotice] = useState<Notice | null>(null);
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -62,9 +63,10 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 	}, []);
 
 	const pending = info?.pending ?? NONE;
-	const visible = pending
-		.map((summary) => ({ summary, key: questionKey(sessionId, summary.id, summary.version) }))
-		.filter(({ key }) => !settled.has(key));
+	const visible = filterPendingQuestions(sessionId, pending, ui.settled).map((summary) => ({
+		summary,
+		key: questionKey(sessionId, summary.id, summary.version),
+	}));
 	const active = visible.find(({ summary }) => summary.id === ui.active[sessionId]) ?? visible[0];
 	const activeOpen = active !== undefined && ui.fold[active.key] === "open";
 	const activeSlot = active === undefined ? undefined : slots[active.key];
@@ -81,11 +83,29 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 		}
 	});
 
-	const settle = useCallback((key: string, record: QuestionRecord, mine: boolean) => {
-		questionUi.clearDraft(key);
-		setSettled((previous) => new Set(previous).add(key));
-		setNotice(noticeText(record, mine));
-	}, []);
+	const settle = useCallback(
+		(summary: { id: number; version: string }, record: QuestionRecord, mine: boolean) => {
+			questionUi.markSettled(sessionId, summary);
+			setNotice({ text: noticeText(record, mine), autoDismiss: mine });
+		},
+		[sessionId],
+	);
+
+	// Own-tab confirmation notices clear automatically after a brief confirmation window.
+	useEffect(() => {
+		if (!notice?.autoDismiss) return;
+		const timer = setTimeout(() => setNotice(null), AUTO_DISMISS_MS);
+		return () => clearTimeout(timer);
+	}, [notice]);
+
+	// Sending a new chat message clears any lingering own-tab confirmation notice immediately.
+	const noticeCleared = ui.noticeCleared[sessionId] ?? 0;
+	const lastCleared = useRef(noticeCleared);
+	useEffect(() => {
+		if (noticeCleared === lastCleared.current) return;
+		lastCleared.current = noticeCleared;
+		setNotice((previous) => (previous?.autoDismiss ? null : previous));
+	}, [noticeCleared]);
 
 	// A question that leaves the list without this tab settling it was decided elsewhere (or cancelled).
 	const supported = info !== null;
@@ -93,23 +113,33 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 	useEffect(() => {
 		if (!supported) return;
 		const current = new Map(pending.map((summary) => [questionKey(sessionId, summary.id, summary.version), summary]));
+		const currentKeys = new Set(current.keys());
+		for (const key of currentKeys) {
+			if (!seen.current.has(key) && !(key in questionUi.state.settled)) {
+				setNotice((previous) => (previous?.autoDismiss ? null : previous));
+				break;
+			}
+		}
 		for (const [key, summary] of seen.current) {
-			if (current.has(key) || settled.has(key) || pending.some((q) => q.id === summary.id)) continue;
+			if (current.has(key) || key in questionUi.state.settled || pending.some((q) => q.id === summary.id)) continue;
 			questionUi.clearDraft(key);
 			void appActions
 				.questionGet(sessionId, summary.id)
 				.then((record) => {
 					if (!alive.current) return;
-					setNotice(
-						record !== null && record.status !== "pending" ? noticeText(record, false) : getT()("question.card.gone"),
-					);
+					setNotice({
+						text:
+							record !== null && record.status !== "pending" ? noticeText(record, false) : getT()("question.card.gone"),
+						autoDismiss: false,
+					});
 				})
 				.catch(() => {
-					if (alive.current) setNotice(getT()("question.card.gone"));
+					if (alive.current) setNotice({ text: getT()("question.card.gone"), autoDismiss: false });
 				});
 		}
 		seen.current = current;
-	}, [supported, pending, sessionId, settled]);
+		questionUi.pruneSettled(sessionId, currentKeys);
+	}, [supported, pending, sessionId]);
 
 	// The full question is read on demand, only for the one that is open; a failed read is retried on reconnect.
 	useEffect(() => {
@@ -131,7 +161,7 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 						...previous,
 						[key]: { state: "error", message: t("question.card.notFound") },
 					}));
-				else if (record.status !== "pending") settle(key, record, false);
+				else if (record.status !== "pending") settle(activeSummary, record, false);
 				else setSlots((previous) => ({ ...previous, [key]: { state: "ready", record } }));
 			})
 			.catch((error: unknown) => {
@@ -155,7 +185,7 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 						className="flex items-start gap-2 rounded-xl border border-tianyi-200 bg-surface px-3 py-2 text-sm text-ink-800"
 					>
 						<span className="max-h-24 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words">
-							{plainText(notice)}
+							{plainText(notice.text)}
 						</span>
 						<DismissButton label={t("question.card.dismiss")} onClick={() => setNotice(null)} />
 					</output>
@@ -191,7 +221,7 @@ function SessionQuestions({ sessionId }: { sessionId: string }) {
 						online={online}
 						open={activeOpen}
 						onRetry={() => setSlots(({ [active.key]: _dropped, ...rest }) => rest)}
-						onSettled={(record, mine) => settle(active.key, record, mine)}
+						onSettled={(record, mine) => settle(active.summary, record, mine)}
 					/>
 				)}
 			</div>

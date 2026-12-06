@@ -99,9 +99,10 @@ function HistoryImage({ image }: { image: ChatImage }) {
 		</div>
 	);
 }
-export function ImageGallery({ images }: { images: readonly ChatImage[] }) {
+export function ImageGallery({ images, className = "mt-2" }: { images: readonly ChatImage[]; className?: string }) {
+	if (images.length === 0) return null;
 	return (
-		<div className="my-2 flex flex-wrap gap-2">
+		<div data-image-gallery className={`flex flex-wrap gap-2${className ? ` ${className}` : ""}`}>
 			{images.map((image) => (
 				<HistoryImage key={`${image.entryId}:${image.contentIndex}`} image={image} />
 			))}

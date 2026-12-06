@@ -9,7 +9,7 @@ import type {
 import { ApplicationProtocolError, type UpdateState } from "@neko-harness/core/application-version";
 import { downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
-import { byMessage, byVisited } from "@neko-harness/core/session-display";
+import { byMessage, byVisited, messageTime } from "@neko-harness/core/session-display";
 import {
 	continueClient,
 	createGatewayConnection,
@@ -96,6 +96,23 @@ export type GatewayConnectionOptions = {
 };
 export function workspaceSessions(sessions: readonly NekoSessionSummary[], path: string): NekoSessionSummary[] {
 	return sessions.filter((s) => s.workspaceRoot === path).sort(byMessage);
+}
+
+/** 按工作区最近活跃时间倒序（最新未归档会话消息时间与工作区添加时间取较大值）。 */
+export function sortWorkspacesByRecency<T extends { readonly path: string; readonly createdAt: number }>(
+	workspaces: readonly T[],
+	sessions: readonly NekoSessionSummary[],
+): T[] {
+	const latestByPath = new Map<string, number>();
+	for (const session of sessions) {
+		const time = messageTime(session);
+		const prev = latestByPath.get(session.workspaceRoot) ?? 0;
+		if (time > prev) latestByPath.set(session.workspaceRoot, time);
+	}
+	const activity = (w: T): number => Math.max(latestByPath.get(w.path) ?? 0, w.createdAt);
+	return [...workspaces].sort(
+		(a, b) => activity(b) - activity(a) || b.createdAt - a.createdAt || a.path.localeCompare(b.path),
+	);
 }
 
 /** Single attachment, serialized navigation, and generation-guarded snapshots. */

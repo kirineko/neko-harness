@@ -18,6 +18,7 @@ import { appActions, reportError } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
 import { questionState, todoState } from "../lib/interactions";
 import { MOBILE_QUERY } from "../lib/layout";
+import { usePanelWidth } from "../lib/panel-width.ts";
 import { planState } from "../lib/plan-ui";
 import { storeActions, useNekoState } from "../lib/store";
 
@@ -119,7 +120,35 @@ export function ChatPage() {
 	useEffect(() => {
 		setSidebarOpen(!mobile);
 	}, [mobile]);
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (mobile || event.altKey || event.shiftKey) return;
+			if (event.metaKey === event.ctrlKey) return;
+			if (event.key.toLowerCase() !== "b") return;
+			event.preventDefault();
+			setSidebarOpen((open) => !open);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [mobile]);
+	const { width: rightPanelWidth } = usePanelWidth();
 	const subagentOpen = !!panels[currentSessionId ?? ""]?.open;
+	const subagentCount = agentEntries?.length ?? 0;
+	const subagentApprovals = agentEntries?.reduce((n, d) => n + (d.approvalCount ?? 0), 0) ?? 0;
+	const subagentRunning =
+		agentEntries?.filter((d) => d.historyThrough === undefined && d.status === "running").length ?? 0;
+	const toggleSubagents = () => {
+		if (!currentSessionId || !agentEntries?.length) return;
+		if (subagentOpen) {
+			setPanels((previous) =>
+				previous[currentSessionId]
+					? { ...previous, [currentSessionId]: { ...previous[currentSessionId]!, open: false } }
+					: previous,
+			);
+			return;
+		}
+		selectIdentity(panels[currentSessionId]?.selected ?? agentEntries[0]!.agentId);
+	};
 	const rightPanelOpen = jobsOpen || workspaceOpen || subagentOpen;
 	const approvalInPanel = narrow && subagentOpen;
 	const busy = view?.busy ?? false;
@@ -130,7 +159,11 @@ export function ChatPage() {
 			<a href="#main-content" className="skip-link">
 				{t("chat.skip")}
 			</a>
-			<SessionList open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+			<SessionList
+				open={sidebarOpen}
+				reserveWidth={rightPanelOpen && !narrow ? rightPanelWidth : 0}
+				onClose={() => setSidebarOpen(false)}
+			/>
 			<div className="flex min-w-0 flex-1 flex-col">
 				<TopBar
 					sidebarOpen={sidebarOpen}
@@ -138,6 +171,17 @@ export function ChatPage() {
 					conn={phase}
 					onToggleSessions={() => setSidebarOpen(!sidebarOpen)}
 					jobsOpen={jobsOpen}
+					subagents={
+						subagentCount > 0
+							? {
+									open: subagentOpen,
+									count: subagentCount,
+									running: subagentRunning,
+									approvals: subagentApprovals,
+									onToggle: toggleSubagents,
+								}
+							: undefined
+					}
 					todos={{
 						open: todosOpen,
 						panelId: todoPanelId,
@@ -181,35 +225,7 @@ export function ChatPage() {
 							</button>
 						</div>
 					) : (
-						<MessageList
-							view={view}
-							busy={busy}
-							onSubagent={selectAgent}
-							tray={
-								(agentEntries?.length ?? 0) > 0 ? (
-									<button
-										type="button"
-										className="focus-neko rounded-full border border-sakura-300 bg-surface px-3.5 py-1 text-xs font-medium text-sakura-800 hover:bg-sakura-50"
-										onClick={() =>
-											selectIdentity(panels[currentSessionId ?? ""]?.selected ?? agentEntries![0]!.agentId)
-										}
-									>
-										{t("chat.subagents", { count: agentEntries!.length })}
-										{agentEntries!.some((d) => d.approvalCount)
-											? t("chat.subagentsApproval", {
-													count: agentEntries!.reduce((n, d) => n + (d.approvalCount ?? 0), 0),
-												})
-											: ""}
-										{agentEntries!.some((d) => d.historyThrough === undefined && d.status === "running")
-											? t("chat.subagentsRunning", {
-													count: agentEntries!.filter((d) => d.historyThrough === undefined && d.status === "running")
-														.length,
-												})
-											: ""}
-									</button>
-								) : undefined
-							}
-						/>
+						<MessageList view={view} busy={busy} onSubagent={selectAgent} />
 					)}
 					{/* Gives way last: the todo panel and the message list shrink first, then this stack scrolls. */}
 					<div

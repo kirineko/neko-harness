@@ -968,4 +968,28 @@ describe("desktop updater core, fallback, signature verification, platform scrip
 		expect(updater.getState()).toMatchObject({ phase: "error", errorCode: "install-failed" });
 		expect(await readdir(dir)).toEqual([]);
 	});
+
+	it("avoids leaking %TEMP% as working directory when Windows updater relaunches the app", async () => {
+		const updaterC = await readFile(new URL("../native/windows-updater.c", import.meta.url), "utf8");
+		expect(updaterC).toContain("static void launch_exe(const wchar_t *exe_path, const wchar_t *working_dir)");
+		expect(updaterC).toContain("CreateProcessW(exe_path, g_cmdline_buf, NULL, NULL, FALSE, 0, NULL, cwd, &si, &pi)");
+		expect(updaterC).not.toContain(
+			"CreateProcessW(exe_path, g_cmdline_buf, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)",
+		);
+		const launchCalls = updaterC.match(/launch_exe\([^)]*\)/g) ?? [];
+		expect(launchCalls).toHaveLength(4); // 1 definition + 3 call sites
+		expect(launchCalls.slice(1)).toEqual([
+			"launch_exe(g_exe_path, g_install_dir)",
+			"launch_exe(g_exe_path, g_install_dir)",
+			"launch_exe(g_exe_path, g_install_dir)",
+		]);
+
+		const mainTs = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+		const resolveIdx = mainTs.indexOf("const workspaceRoot = resolveDesktopWorkspaceRoot();");
+		const chdirIdx = mainTs.indexOf("process.chdir(workspaceRoot);");
+		const startGwIdx = mainTs.indexOf("startDesktopGateway(");
+		expect(resolveIdx).toBeGreaterThan(-1);
+		expect(chdirIdx).toBeGreaterThan(resolveIdx);
+		expect(startGwIdx).toBeGreaterThan(chdirIdx);
+	});
 });

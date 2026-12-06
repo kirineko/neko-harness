@@ -16,6 +16,15 @@ export const SIDE_PANEL_MAX_VIEWPORT = 0.6;
 export const clampSidePanelWidth = (width: number): number =>
 	Math.min(SIDE_PANEL_WIDTH.max, Math.max(SIDE_PANEL_WIDTH.min, Math.round(width)));
 
+/** 左侧会话栏的桌面宽度（px）；窄屏（≤768px）为抽屉，不使用该宽度。 */
+export const SIDEBAR_WIDTH = { min: 200, max: 440, initial: 280, step: 16 } as const;
+/** 左侧会话栏在任何视口下都不超过视口宽度的这一比例。 */
+export const SIDEBAR_MAX_VIEWPORT = 0.4;
+/** 指针拖拽左右面板时，为中间聊天主列保留的最小宽度（px）。 */
+export const MAIN_COLUMN_MIN_WIDTH = 380;
+export const clampSidebarWidth = (width: number): number =>
+	Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, Math.round(width)));
+
 /**
  * 宽屏分层宽度分档（与 styles.css 的 .chat-column 媒体查询对拍，
  * 由 test/layout-tokens.test.ts 守护）：视口达到 minViewportRem 时

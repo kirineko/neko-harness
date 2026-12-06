@@ -1,6 +1,6 @@
 import * as childProcess from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -319,4 +319,28 @@ describe("gateway early-exit diagnostics", () => {
 			await rm(dir, { recursive: true, force: true }).catch(() => {});
 		}
 	}, 30_000);
+
+	it("sets the spawned gateway child's working directory to options.cwd", async () => {
+		const dir = await mkdtemp(join(IS_WINDOWS ? tmpdir() : "/tmp", "neko-gw-cwd-"));
+		const workspaceDir = join(dir, "workspace");
+		await mkdir(workspaceDir, { recursive: true });
+		try {
+			const err = await ensureNekoGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				serverId: "diag-cwd",
+				socketPath: join(dir, "diag-cwd.sock"),
+				port: 18998,
+				cwd: workspaceDir,
+				spawnTimeoutMs: 5_000,
+				command: () => ({
+					binary: process.execPath,
+					args: ["-e", "console.error('CHILD_CWD=' + process.cwd()); process.exit(1);"],
+				}),
+			}).catch((error: unknown) => error);
+			expect(err).toBeInstanceOf(Error);
+			expect((err as Error).message).toContain(`CHILD_CWD=${realpathSync(workspaceDir)}`);
+		} finally {
+			await rm(dir, { recursive: true, force: true }).catch(() => {});
+		}
+	});
 });

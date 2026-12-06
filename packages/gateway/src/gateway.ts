@@ -124,7 +124,7 @@ function toHostError(event: HostError): Error | undefined {
  */
 export async function startGateway(options: NekoGatewayOptions = {}): Promise<NekoGateway> {
 	const context = options.context ?? BACKGROUND_CONTEXT;
-	const fileConfig = loadNekoConfig(options.configDir);
+	const fileConfig = loadNekoConfig(options.configDir ?? options.cwd);
 	const storagePath = options.storagePath ?? fileConfig.storagePath ?? DEFAULT_STORAGE_PATH;
 	const host = options.host ?? fileConfig.gateway?.host ?? DEFAULT_HOST;
 	const port =

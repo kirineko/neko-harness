@@ -3,7 +3,7 @@ import { copyText } from "@neko-harness/core/conversation-export";
 import type { PlanRecord, QuestionSummary } from "@neko-harness/core/interactions";
 import type { SkillInvocation } from "@neko-harness/core/skill-invocation";
 import { WHALE_GRID } from "@neko-harness/core/whale-art";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { localizeCoreText } from "../lib/i18n/core-text.ts";
 import { type Translate, useT } from "../lib/i18n/index.ts";
 import { questionUi } from "../lib/question-ui";
@@ -182,7 +182,7 @@ function UserRow({
 				<div className="chat-bubble flex min-w-0 flex-col items-stretch gap-1.5">
 					<SkillInvocationCard invocation={invocation} />
 					{invocation.args !== "" && (
-						<div className="bubble-user px-4 py-2.5 whitespace-pre-wrap break-words">{invocation.args}</div>
+						<div className="bubble-user px-3.5 py-2 whitespace-pre-wrap break-words">{invocation.args}</div>
 					)}
 				</div>
 				<CopyButton text={copy} />
@@ -191,9 +191,7 @@ function UserRow({
 	}
 	return (
 		<div className="chat-row anim-user flex flex-col items-end">
-			<div
-				className={`bubble-user chat-bubble px-4 py-2.5 whitespace-pre-wrap break-words${defaultImagePrompt ? " [&>div]:mt-0" : ""}`}
-			>
+			<div className="bubble-user chat-bubble px-3.5 py-2 whitespace-pre-wrap break-words">
 				{text}
 				{defaultImagePrompt && (
 					<details className="min-w-0 text-sm">
@@ -203,7 +201,7 @@ function UserRow({
 						<p className="pt-2 whitespace-pre-wrap break-words">{defaultImagePrompt.text}</p>
 					</details>
 				)}
-				{images && <ImageGallery images={images} />}
+				{images && images.length > 0 && <ImageGallery images={images} className={text ? "mt-2" : ""} />}
 			</div>
 			<CopyButton text={copy} />
 		</div>
@@ -299,7 +297,7 @@ function ToolRow({
 				diffRemoved={item.diffRemoved}
 				diffTruncated={item.diffTruncated}
 			/>
-			{item.images && <ImageGallery images={item.images} />}
+			{item.images && item.images.length > 0 && <ImageGallery images={item.images} className="mt-2" />}
 		</div>
 	);
 }
@@ -343,7 +341,6 @@ export function MessageList({
 	onSubagent,
 	emptyLabel,
 	onLoadEarlier,
-	tray,
 	focusEntry,
 }: {
 	view: ChatView | null;
@@ -352,7 +349,6 @@ export function MessageList({
 	focusEntry?: { id: number; nonce: number };
 	emptyLabel?: string;
 	onLoadEarlier?: () => Promise<void>;
-	tray?: ReactNode;
 }) {
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -519,22 +515,19 @@ export function MessageList({
 					{streaming !== null && <StreamingRow streaming={streaming} busy={busy} />}
 				</div>
 			</div>
-			{(showJump || tray) && (
+			{showJump && (
 				<div className="discrete-in flex shrink-0 items-center justify-center gap-2 border-t border-sakura-100 bg-base/70 py-1.5">
-					{tray}
-					{showJump && (
-						<button
-							type="button"
-							onClick={() => {
-								stickRef.current = true;
-								setShowJump(false);
-								scrollToBottom(true);
-							}}
-							className="focus-neko rounded-full border border-sakura-300 bg-surface px-3.5 py-1 text-xs font-medium text-sakura-800 hover:bg-sakura-50"
-						>
-							{t("message.toBottom")}
-						</button>
-					)}
+					<button
+						type="button"
+						onClick={() => {
+							stickRef.current = true;
+							setShowJump(false);
+							scrollToBottom(true);
+						}}
+						className="focus-neko rounded-full border border-sakura-300 bg-surface px-3.5 py-1 text-xs font-medium text-sakura-800 hover:bg-sakura-50"
+					>
+						{t("message.toBottom")}
+					</button>
 				</div>
 			)}
 		</div>

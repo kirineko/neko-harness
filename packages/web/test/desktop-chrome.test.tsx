@@ -38,8 +38,19 @@ Object.defineProperty(window, "matchMedia", {
 });
 
 vi.doMock("@tanstack/react-router", () => ({
-	Link: ({ to, children, className }: { to: string; children: React.ReactNode; className?: string }) =>
-		React.createElement("a", { href: to, className }, children),
+	Link: ({
+		to,
+		children,
+		className,
+		activeOptions: _activeOptions,
+		...rest
+	}: {
+		to: string;
+		children: React.ReactNode;
+		className?: string;
+		activeOptions?: unknown;
+		[key: string]: unknown;
+	}) => React.createElement("a", { href: to, className, ...rest }, children),
 }));
 
 const { createRoot } = await import("react-dom/client");
@@ -264,19 +275,32 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		await winSidebar.unmount();
 	});
 
-	it("renders desktop drag and inset hooks on SettingsShell and SkillsPage", async () => {
+	it("renders unified subpage header and back-to-chat navigation on SettingsShell and SkillsPage", async () => {
 		const settings = await mount(
 			<SettingsShell active="appearance">
 				<div>body</div>
 			</SettingsShell>,
 		);
-		expect(settings.host.querySelector("nav.settings-nav")).not.toBeNull();
-		expect(settings.host.querySelector("[data-settings-drag-bar]")).not.toBeNull();
+		const settingsHeader = settings.host.querySelector("header.subpage-header.settings-header[data-settings-drag-bar]");
+		expect(settingsHeader).not.toBeNull();
+		const settingsBack = settingsHeader?.querySelector('a[data-back-to-chat][href="/"]');
+		expect(settingsBack).not.toBeNull();
+		const settingsNav = settings.host.querySelector("nav.settings-nav");
+		expect(settingsNav).not.toBeNull();
+		expect(settingsNav?.querySelector('[data-back-to-chat], a[href="/"]')).toBeNull();
 		await settings.unmount();
 
 		const skills = await mount(React.createElement(SkillsPage));
-		expect(skills.host.querySelector("header.skills-header")).not.toBeNull();
+		const skillsHeader = skills.host.querySelector("header.subpage-header.skills-header");
+		expect(skillsHeader).not.toBeNull();
+		const skillsBack = skillsHeader?.querySelector('a[data-back-to-chat][href="/"]');
+		expect(skillsBack).not.toBeNull();
+		expect(skillsBack?.className).toBe(settingsBack?.className);
 		await skills.unmount();
+
+		const css = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+		expect(css).toContain("[data-desktop-platform] .subpage-header");
+		expect(css).not.toContain(".settings-desktop-drag-bar");
 	});
 
 	it("marks right panel headers and topbar right-panel state for Windows/macOS window-button avoidance", async () => {

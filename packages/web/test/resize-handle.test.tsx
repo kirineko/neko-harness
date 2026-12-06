@@ -17,7 +17,7 @@ Object.assign(globalThis, {
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { ResizeHandle } = await import("../src/client/components/resize-handle.tsx");
-const { SIDE_PANEL_WIDTH } = await import("../src/client/lib/layout.ts");
+const { MAIN_COLUMN_MIN_WIDTH, SIDE_PANEL_WIDTH, SIDEBAR_WIDTH } = await import("../src/client/lib/layout.ts");
 
 const BODY_CLASS = "is-resizing-panel";
 
@@ -32,11 +32,18 @@ afterEach(() => {
 });
 
 /** Controlled host that behaves like a panel: `onChange` feeds the handle's `width` back. */
-function mount(initial: number = SIDE_PANEL_WIDTH.initial) {
+function mount(
+	initial: number = SIDE_PANEL_WIDTH.initial,
+	options: { side?: "left" | "right"; reserveWidth?: number } = {},
+) {
+	const side = options.side ?? "right";
+	const defaultWidth = side === "left" ? SIDEBAR_WIDTH.initial : SIDE_PANEL_WIDTH.initial;
 	const spy: Spy = { changes: [], commits: 0, resets: 0 };
 	function Host() {
 		const [width, setWidth] = React.useState(initial);
 		return React.createElement(ResizeHandle, {
+			side,
+			reserveWidth: options.reserveWidth,
 			width,
 			onChange: (next: number) => {
 				spy.changes.push(next);
@@ -47,7 +54,7 @@ function mount(initial: number = SIDE_PANEL_WIDTH.initial) {
 			},
 			onReset: () => {
 				spy.resets++;
-				setWidth(SIDE_PANEL_WIDTH.initial);
+				setWidth(defaultWidth);
 			},
 		});
 	}
@@ -197,4 +204,34 @@ it("never leaves the resizing class behind when unmounted mid-drag", () => {
 	});
 	expect(document.body.classList.contains(BODY_CLASS)).toBe(false);
 	expect(spy.commits).toBe(1);
+});
+
+it("supports left sidebar resizing with reversed keys, viewport cap and main-column protection", () => {
+	Object.assign(dom.window, { innerWidth: 1000 });
+	const { spy, handle } = mount(SIDEBAR_WIDTH.initial, { side: "left", reserveWidth: 320 });
+	expect(handle.getAttribute("aria-label")).toBe("调整侧栏宽度");
+	expect(handle.getAttribute("aria-valuemin")).toBe(String(SIDEBAR_WIDTH.min));
+	expect(handle.getAttribute("aria-valuemax")).toBe(String(SIDEBAR_WIDTH.max));
+	expect(handle.className).toContain("resize-handle-right");
+
+	const now = () => Number(handle.getAttribute("aria-valuenow"));
+	press(handle, "ArrowRight");
+	expect(now()).toBe(SIDEBAR_WIDTH.initial + SIDEBAR_WIDTH.step);
+	press(handle, "ArrowLeft");
+	expect(now()).toBe(SIDEBAR_WIDTH.initial);
+	press(handle, "End");
+	expect(now()).toBe(SIDEBAR_WIDTH.max);
+	press(handle, "Home");
+	expect(now()).toBe(SIDEBAR_WIDTH.min);
+
+	// Pointer drag protects the main column (1000 - 380 - 320 = 300px < 40% of 1000).
+	fire(handle, pointer("pointerdown", { clientX: 200 }));
+	fire(handle, pointer("pointermove", { clientX: 420 }));
+	expect(now()).toBe(1000 - MAIN_COLUMN_MIN_WIDTH - 320);
+	fire(handle, pointer("pointerup"));
+
+	// Double click resets to sidebar default.
+	fire(handle, new dom.window.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+	expect(now()).toBe(SIDEBAR_WIDTH.initial);
+	expect(spy.resets).toBe(1);
 });

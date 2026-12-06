@@ -99,6 +99,12 @@ async function bootstrap(): Promise<void> {
 	const storagePath = process.env.NEKO_STORAGE_PATH ?? DEFAULT_STORAGE_PATH;
 	const nekoDir = dirname(storagePath);
 	const workspaceRoot = resolveDesktopWorkspaceRoot();
+	// 防止从外部启动器或更新器继承 %TEMP% 等临时工作目录污染后续子进程与配置解析。
+	try {
+		process.chdir(workspaceRoot);
+	} catch {
+		// 目录切换失败时仍由显式 cwd 传参兜底
+	}
 	const mergedEnv = await loadLoginShellEnv();
 
 	const startGateway = (): Promise<DesktopGatewayState> =>

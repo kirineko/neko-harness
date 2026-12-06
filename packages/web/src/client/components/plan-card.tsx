@@ -4,12 +4,15 @@ import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
 import { plainText } from "../lib/interactions";
 import { decisionStatus, planErrorText, planSettlementText, planState, planStatusLabel } from "../lib/plan-ui";
+import { useQuestionUi } from "../lib/question-ui";
 import { useNekoState } from "../lib/store";
 import { Markdown } from "./markdown";
 import { DismissButton, Icon } from "./primitives";
 
 type Decision = { kind: "approve" } | { kind: "revise"; feedback: string };
+type Notice = { text: string; autoDismiss: boolean };
 
+const AUTO_DISMISS_MS = 3500;
 const focusComposer = () => document.querySelector<HTMLTextAreaElement>("textarea[data-composer-input]")?.focus();
 
 /** The plan the assistant submitted and waits on, between the questions and the composer. Not modal and never a chat submit. */
@@ -21,10 +24,11 @@ export function PlanDock() {
 function SessionPlan({ sessionId }: { sessionId: string }) {
 	const t = useT();
 	const app = useNekoState();
+	const qUi = useQuestionUi();
 	const info = planState(app);
 	const awaiting = info?.awaiting ?? null;
 	const online = info?.online ?? false;
-	const [notice, setNotice] = useState<string | null>(null);
+	const [notice, setNotice] = useState<Notice | null>(null);
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -32,23 +36,49 @@ function SessionPlan({ sessionId }: { sessionId: string }) {
 			alive.current = false;
 		};
 	}, []);
-	// Versions this tab is deciding; their disappearance from the waiting state is reported by the response itself.
+	useEffect(() => {
+		if (!notice?.autoDismiss) return;
+		const timer = setTimeout(() => setNotice(null), AUTO_DISMISS_MS);
+		return () => clearTimeout(timer);
+	}, [notice]);
+	const noticeCleared = qUi.noticeCleared[sessionId] ?? 0;
+	const lastCleared = useRef(noticeCleared);
+	useEffect(() => {
+		if (noticeCleared === lastCleared.current) return;
+		lastCleared.current = noticeCleared;
+		setNotice((previous) => (previous?.autoDismiss ? null : previous));
+	}, [noticeCleared]);
+	// Versions this tab is deciding or already settled; their disappearance from the waiting state is reported by the response itself.
 	const deciding = useRef(new Set<string>());
+	const settledVersions = useRef(new Set<string>());
 	const seen = useRef<PlanRecord | null>(null);
 	const current = info?.current ?? null;
 	useEffect(() => {
 		const previous = seen.current;
 		seen.current = awaiting;
-		if (previous === null || previous.version === awaiting?.version || deciding.current.has(previous.version)) return;
-		setNotice(
-			current !== null && current.version === previous.version
-				? t("plan.card.gone", { status: planStatusLabel(current.status) })
-				: t("plan.card.goneOther"),
-		);
+		if (awaiting !== null && awaiting.version !== previous?.version) {
+			setNotice((prev) => (prev?.autoDismiss ? null : prev));
+		}
+		if (
+			previous === null ||
+			previous.version === awaiting?.version ||
+			deciding.current.has(previous.version) ||
+			settledVersions.current.has(previous.version)
+		)
+			return;
+		setNotice({
+			text:
+				current !== null && current.version === previous.version
+					? t("plan.card.gone", { status: planStatusLabel(current.status) })
+					: t("plan.card.goneOther"),
+			autoDismiss: false,
+		});
 	}, [awaiting, current, t]);
 
-	const settle = (record: PlanRecord, mine: boolean) => {
-		if (alive.current) setNotice(planSettlementText(record, mine));
+	const settle = (version: string, record: PlanRecord, mine: boolean) => {
+		settledVersions.current.add(version);
+		settledVersions.current.add(record.version);
+		if (alive.current) setNotice({ text: planSettlementText(record, mine), autoDismiss: mine });
 	};
 
 	if (awaiting === null && notice === null) return null;
@@ -64,7 +94,9 @@ function SessionPlan({ sessionId }: { sessionId: string }) {
 						data-plan-notice
 						className="flex items-start gap-2 rounded-xl border border-tianyi-200 bg-surface px-3 py-2 text-sm text-ink-800"
 					>
-						<span className="max-h-24 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words">{notice}</span>
+						<span className="max-h-24 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words">
+							{notice.text}
+						</span>
 						<DismissButton label={t("plan.card.dismiss")} onClick={() => setNotice(null)} />
 					</output>
 				)}
@@ -75,7 +107,7 @@ function SessionPlan({ sessionId }: { sessionId: string }) {
 						plan={awaiting}
 						online={online}
 						deciding={deciding.current}
-						onSettled={settle}
+						onSettled={(record, mine) => settle(awaiting.version, record, mine)}
 					/>
 				)}
 			</div>

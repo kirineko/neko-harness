@@ -185,6 +185,7 @@ function spawnGatewayProcess(options: GatewayEnsureOptions, socketPath: string |
 	];
 	const command = (options.command ?? gatewayCommand)(args);
 	return spawn(command.binary, command.args, {
+		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
 		env: options.env ?? process.env,
 		stdio: [process.platform === "win32" ? "pipe" : "ignore", "pipe", "pipe"],
 	});

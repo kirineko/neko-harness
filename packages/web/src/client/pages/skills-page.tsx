@@ -453,10 +453,11 @@ export function SkillsPage() {
 
 	return (
 		<div className="flex min-h-dvh flex-col bg-base">
-			<header className="skills-header sticky top-0 z-10 border-b border-sakura-100 bg-surface/90 px-4 py-3 backdrop-blur-md sm:px-6">
-				<div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3">
+			<header className="subpage-header skills-header sticky top-0 z-10 flex min-h-13 items-center border-b border-sakura-100 bg-surface/90 px-4 py-2 backdrop-blur-md">
+				<div className="flex w-full flex-wrap items-center gap-3">
 					<Link
 						to="/"
+						data-back-to-chat
 						className="focus-neko inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-sm font-medium text-sakura-700 hover:bg-sakura-50"
 					>
 						{t("skills.back")}

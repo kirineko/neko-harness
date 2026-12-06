@@ -283,3 +283,45 @@ it("disables cancel-and-exit while offline", async () => {
 	await act(async () => storeActions.setPhase("reconnecting"));
 	expect(button(host, "取消并退出计划模式").hasAttribute("disabled")).toBe(true);
 });
+
+it("auto-dismisses own-tab plan decision notices, clears on new plan arrival, and keeps cross-tab conflict notices", async () => {
+	connect(plan({ version: "p1" }));
+	const host = await mount();
+	vi.useFakeTimers();
+	try {
+		await click(button(host, "批准并执行"));
+		expect(host.querySelector("[data-plan-notice]")!.textContent).toContain("已批准");
+		await act(async () => {
+			vi.advanceTimersByTime(3600);
+		});
+		expect(host.querySelector("[data-plan-notice]")).toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+
+	// New waiting plan clears an active own-tab notice immediately.
+	await act(async () =>
+		storeActions.setView(chatView({ busy: false, plan: { mode: "plan", current: plan({ version: "p2" }) } })),
+	);
+	await click(button(host, "批准并执行"));
+	expect(host.querySelector("[data-plan-notice]")!.textContent).toContain("已批准");
+	await act(async () =>
+		storeActions.setView(chatView({ busy: false, plan: { mode: "plan", current: plan({ version: "p3" }) } })),
+	);
+	expect(host.querySelector("[data-plan-notice]")).toBeNull();
+
+	// Cross-tab conflict notice stays visible until manually dismissed.
+	respondImpl = async () =>
+		plan({ version: "p3", status: "revision_requested", feedback: "other tab", settledAt: 2000 });
+	vi.useFakeTimers();
+	try {
+		await click(button(host, "批准并执行"));
+		expect(host.querySelector("[data-plan-notice]")!.textContent).toContain("其他端");
+		await act(async () => {
+			vi.advanceTimersByTime(10000);
+		});
+		expect(host.querySelector("[data-plan-notice]")).not.toBeNull();
+	} finally {
+		vi.useRealTimers();
+	}
+});

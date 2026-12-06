@@ -1,24 +1,36 @@
 import { matchesSession, messageTime, sessionName } from "@neko-harness/core/session-display";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { appActions, reportError } from "../lib/bootstrap";
 import { getDesktopPlatform } from "../lib/desktop-bridge.ts";
-import { workspaceSessions } from "../lib/gateway";
+import { sortWorkspacesByRecency, workspaceSessions } from "../lib/gateway";
 import { localizeCoreError } from "../lib/i18n/core-text.ts";
 import { formatDateTime, formatRelative } from "../lib/i18n/format.ts";
 import { useT } from "../lib/i18n/index.ts";
 import { sessionStatusText } from "../lib/interactions";
+import { useSidebarWidth } from "../lib/panel-width.ts";
+import { groupSessionsByRecency, type SessionGroupKey } from "../lib/session-groups.ts";
 import { useSessionTime } from "../lib/session-time";
 import { useNekoState } from "../lib/store";
 import { folderName, Icon, Modal, Popover, useMobile } from "./primitives";
+import { ResizeHandle } from "./resize-handle";
 import { WorkspacePicker } from "./workspace-picker";
 
-export function SessionList({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SessionList({
+	open,
+	onClose,
+	reserveWidth = 0,
+}: {
+	open: boolean;
+	onClose: () => void;
+	reserveWidth?: number;
+}) {
 	const t = useT();
 	const newName = t("common.newSession");
 	const state = useNekoState();
 	const now = useSessionTime();
 	const mobile = useMobile();
+	const sidebarWidth = useSidebarWidth();
 	const macDesktop = !mobile && getDesktopPlatform() === "darwin";
 	const [menu, setMenu] = useState<{ anchor: HTMLElement; id?: string } | null>(null);
 	const menuSession = state.sessions.find((session) => session.id === menu?.id);
@@ -31,6 +43,9 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 	const [query, setQuery] = useState("");
 	const disabled = state.phase !== "ready" || state.operating;
 	const sessions = workspaceSessions(state.sessions, state.workspaceRoot).filter((s) => matchesSession(s, query));
+	const groups = groupSessionsByRecency(sessions, messageTime, now);
+	const groupLabel = (key: SessionGroupKey): string =>
+		t(key === "today" ? "sessions.group.today" : key === "week" ? "sessions.group.week" : "sessions.group.earlier");
 	const action = (operation: Promise<void>) => {
 		void operation
 			.then(() => {
@@ -91,7 +106,7 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 				</div>
 				<button
 					type="button"
-					className="chrome-row font-medium"
+					className="chrome-row sidebar-new-btn font-medium"
 					disabled={disabled}
 					onClick={() => action(appActions.createSession())}
 				>
@@ -99,61 +114,85 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 					{t("sessions.new")}
 				</button>
 				<div className="search-box">
-					<Icon name="search" />
+					<Icon name="search" size={15} />
 					<input
 						aria-label={t("sessions.searchAria")}
 						placeholder={t("sessions.searchPlaceholder")}
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 					/>
+					{query !== "" && (
+						<button
+							type="button"
+							className="search-clear"
+							aria-label={t("sessions.searchClear")}
+							title={t("sessions.searchClear")}
+							onClick={() => setQuery("")}
+						>
+							<Icon name="close" size={14} />
+						</button>
+					)}
 				</div>
 			</div>
 			<div className="section-label">
 				{t("sessions.heading")} <span>{sessions.length}</span>
 			</div>
 			<div className="session-scroll">
-				<ul className="session-list">
-					{sessions.map((session) => (
-						<li key={session.id} className={`session-row ${session.id === state.currentSessionId ? "is-active" : ""}`}>
-							<button
-								type="button"
-								className="chrome-row session-select"
-								disabled={disabled}
-								aria-current={session.id === state.currentSessionId ? "page" : undefined}
-								aria-describedby={`session-tip-${session.id}`}
-								onClick={() => action(appActions.selectSession(session.id))}
-							>
-								<Icon name="chat" />
-								<span className="session-copy">
-									<span className="truncate min-w-0">{sessionName(session, newName)}</span>
-									<span
-										className={`session-meta${session.awaitingAnswer === true || session.awaitingPlan === true ? " font-semibold text-tianyi-800" : ""}`}
+				{groups.map((group) => (
+					<div key={group.key} className="session-group" data-session-group={group.key}>
+						<div className="session-group-label">{groupLabel(group.key)}</div>
+						<ul className="session-list">
+							{group.items.map((session) => {
+								const name = sessionName(session, newName);
+								const exactTime = formatDateTime(messageTime(session));
+								const waiting = session.awaitingAnswer === true || session.awaitingPlan === true;
+								const running = !waiting && session.status === "running";
+								return (
+									<li
+										key={session.id}
+										className={`session-row ${session.id === state.currentSessionId ? "is-active" : ""}`}
 									>
-										<time dateTime={new Date(messageTime(session)).toISOString()}>
-											{formatRelative(messageTime(session), now)}
-										</time>
-										{sessionStatusText(session)}
-									</span>
-									<span className="session-tooltip" role="tooltip" id={`session-tip-${session.id}`}>
-										{sessionName(session, newName)}
-										<br />
-										{formatDateTime(messageTime(session))}
-									</span>
-								</span>
-							</button>
-							<button
-								type="button"
-								className="icon-btn row-more"
-								disabled={disabled}
-								aria-label={t("sessions.actionsFor", { name: sessionName(session, newName) })}
-								title={t("sessions.actions")}
-								onClick={(e) => setMenu({ anchor: e.currentTarget, id: session.id })}
-							>
-								<Icon name="more" />
-							</button>
-						</li>
-					))}
-				</ul>
+										<button
+											type="button"
+											className="chrome-row session-select"
+											disabled={disabled}
+											title={`${name}\n${exactTime}`}
+											aria-current={session.id === state.currentSessionId ? "page" : undefined}
+											aria-describedby={`session-tip-${session.id}`}
+											onClick={() => action(appActions.selectSession(session.id))}
+										>
+											{(waiting || running) && (
+												<span className={`session-dot ${waiting ? "is-waiting" : "is-running"}`} aria-hidden="true" />
+											)}
+											<span className="session-copy">
+												<span className="truncate min-w-0">{name}</span>
+												<span className={`session-meta${waiting ? " font-semibold text-tianyi-800" : ""}`}>
+													<time dateTime={new Date(messageTime(session)).toISOString()}>
+														{formatRelative(messageTime(session), now)}
+													</time>
+													{sessionStatusText(session)}
+												</span>
+												<span className="sr-only" id={`session-tip-${session.id}`}>
+													{name} · {exactTime}
+												</span>
+											</span>
+										</button>
+										<button
+											type="button"
+											className="icon-btn row-more"
+											disabled={disabled}
+											aria-label={t("sessions.actionsFor", { name })}
+											title={t("sessions.actions")}
+											onClick={(e) => setMenu({ anchor: e.currentTarget, id: session.id })}
+										>
+											<Icon name="more" />
+										</button>
+									</li>
+								);
+							})}
+						</ul>
+					</div>
+				))}
 				{sessions.length === 0 && (
 					<div className="empty-text">
 						{state.phase !== "ready"
@@ -198,8 +237,20 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 					{content}
 				</Modal>
 			) : (
-				<aside className="chrome sidebar" aria-label={t("sessions.drawer")}>
+				<aside
+					className="chrome sidebar"
+					aria-label={t("sessions.drawer")}
+					style={{ "--sidebar-width": `${sidebarWidth.width}px` } as CSSProperties}
+				>
 					{content}
+					<ResizeHandle
+						side="left"
+						width={sidebarWidth.width}
+						reserveWidth={reserveWidth}
+						onChange={sidebarWidth.set}
+						onCommit={sidebarWidth.commit}
+						onReset={sidebarWidth.reset}
+					/>
 				</aside>
 			)}
 			{menu && (
@@ -233,7 +284,7 @@ export function SessionList({ open, onClose }: { open: boolean; onClose: () => v
 						<>
 							<div className="section-label">{t("common.workspace")}</div>
 							<div className="workspace-options">
-								{state.workspaces.map((w) => {
+								{sortWorkspacesByRecency(state.workspaces, state.sessions).map((w) => {
 									const reason = removeReason(w.path);
 									return (
 										<div className={`workspace-row ${w.path === state.workspaceRoot ? "is-active" : ""}`} key={w.path}>

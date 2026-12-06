@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./layout.ts";
+import { clampSidebarWidth, clampSidePanelWidth, SIDE_PANEL_WIDTH, SIDEBAR_WIDTH } from "./layout.ts";
 
 /**
  * 右侧面板（工作区 / 后台任务 / 子 agent）共用宽度偏好：只存浏览器本地（localStorage `neko.panelWidth`），
@@ -7,15 +7,30 @@ import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./layout.ts";
  */
 export const PANEL_WIDTH_KEY = "neko.panelWidth";
 
-/** 缺失、非数字或非有限值回落默认；越界值夹到最近的合法边界。 */
-export function parsePanelWidth(raw: string | null | undefined): number {
-	if (raw === null || raw === undefined || raw.trim() === "") return SIDE_PANEL_WIDTH.initial;
+/** 左侧会话栏桌面宽度偏好：只存浏览器本地（localStorage `neko.sidebarWidth`）。 */
+export const SIDEBAR_WIDTH_KEY = "neko.sidebarWidth";
+
+type WidthBounds = { readonly min: number; readonly max: number; readonly initial: number };
+
+function parseWidth(raw: string | null | undefined, bounds: WidthBounds, clamp: (width: number) => number): number {
+	if (raw === null || raw === undefined || raw.trim() === "") return bounds.initial;
 	const value = Number(raw);
-	return Number.isFinite(value) ? clampSidePanelWidth(value) : SIDE_PANEL_WIDTH.initial;
+	return Number.isFinite(value) ? clamp(value) : bounds.initial;
 }
+
+/** 缺失、非数字或非有限值回落默认；越界值夹到最近的合法边界。 */
+export const parsePanelWidth = (raw: string | null | undefined): number =>
+	parseWidth(raw, SIDE_PANEL_WIDTH, clampSidePanelWidth);
+
+export const parseSidebarWidth = (raw: string | null | undefined): number =>
+	parseWidth(raw, SIDEBAR_WIDTH, clampSidebarWidth);
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Listener = () => void;
+type StoreOptions = {
+	storage?: StorageLike;
+	target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+};
 
 function browserStorage(): StorageLike | undefined {
 	try {
@@ -26,15 +41,21 @@ function browserStorage(): StorageLike | undefined {
 	}
 }
 
-export function createPanelWidthStore(
-	options: { storage?: StorageLike; target?: Pick<EventTarget, "addEventListener" | "removeEventListener"> } = {},
+export function createWidthStore(
+	config: {
+		key: string;
+		bounds: WidthBounds;
+		clamp: (width: number) => number;
+	},
+	options: StoreOptions = {},
 ) {
+	const { key, bounds, clamp } = config;
 	const storage = options.storage ?? browserStorage();
 	const read = (): number => {
 		try {
-			return parsePanelWidth(storage?.getItem(PANEL_WIDTH_KEY));
+			return parseWidth(storage?.getItem(key), bounds, clamp);
 		} catch {
-			return SIDE_PANEL_WIDTH.initial;
+			return bounds.initial;
 		}
 	};
 	let current = read();
@@ -46,23 +67,23 @@ export function createPanelWidthStore(
 	};
 	const write = (): void => {
 		try {
-			if (current === SIDE_PANEL_WIDTH.initial) storage?.removeItem(PANEL_WIDTH_KEY);
-			else storage?.setItem(PANEL_WIDTH_KEY, String(current));
+			if (current === bounds.initial) storage?.removeItem(key);
+			else storage?.setItem(key, String(current));
 		} catch {
 			// 存储不可用时只在当前页面内生效。
 		}
 	};
 	const onStorage = (event: Event): void => {
-		const key = (event as StorageEvent).key;
+		const changed = (event as StorageEvent).key;
 		// key 为 null 表示整个存储被清空。
-		if (key === null || key === PANEL_WIDTH_KEY) notify(read());
+		if (changed === null || changed === key) notify(read());
 	};
 	const target = options.target ?? (typeof window === "undefined" ? undefined : window);
 	return {
 		get: (): number => current,
 		/** 只更新内存并通知（拖拽中）。 */
 		set(width: number): void {
-			notify(clampSidePanelWidth(width));
+			notify(clamp(width));
 		},
 		/** 把当前宽度写入存储（调整结束）。 */
 		commit(): void {
@@ -70,7 +91,7 @@ export function createPanelWidthStore(
 		},
 		/** 恢复默认宽度并写入存储。 */
 		reset(): void {
-			notify(SIDE_PANEL_WIDTH.initial);
+			notify(bounds.initial);
 			write();
 		},
 		subscribe(listener: Listener): () => void {
@@ -84,16 +105,33 @@ export function createPanelWidthStore(
 	};
 }
 
+export const createPanelWidthStore = (options: StoreOptions = {}) =>
+	createWidthStore({ key: PANEL_WIDTH_KEY, bounds: SIDE_PANEL_WIDTH, clamp: clampSidePanelWidth }, options);
+
+export const createSidebarWidthStore = (options: StoreOptions = {}) =>
+	createWidthStore({ key: SIDEBAR_WIDTH_KEY, bounds: SIDEBAR_WIDTH, clamp: clampSidebarWidth }, options);
+
 export type PanelWidthStore = ReturnType<typeof createPanelWidthStore>;
 
-let shared: PanelWidthStore | undefined;
+let sharedPanel: PanelWidthStore | undefined;
+let sharedSidebar: PanelWidthStore | undefined;
 
 export function panelWidthStore(): PanelWidthStore {
-	shared ??= createPanelWidthStore();
-	return shared;
+	sharedPanel ??= createPanelWidthStore();
+	return sharedPanel;
+}
+
+export function sidebarWidthStore(): PanelWidthStore {
+	sharedSidebar ??= createSidebarWidthStore();
+	return sharedSidebar;
 }
 
 export function usePanelWidth(store: PanelWidthStore = panelWidthStore()) {
 	const width = useSyncExternalStore(store.subscribe, store.get, () => SIDE_PANEL_WIDTH.initial);
+	return { width, set: store.set, commit: store.commit, reset: store.reset };
+}
+
+export function useSidebarWidth(store: PanelWidthStore = sidebarWidthStore()) {
+	const width = useSyncExternalStore(store.subscribe, store.get, () => SIDEBAR_WIDTH.initial);
 	return { width, set: store.set, commit: store.commit, reset: store.reset };
 }

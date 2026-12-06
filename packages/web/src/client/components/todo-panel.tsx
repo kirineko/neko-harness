@@ -18,7 +18,7 @@ export function TodoButton(props: { open: boolean; onToggle: () => void; panelId
 	return (
 		<button
 			type="button"
-			className="focus-neko shrink-0 whitespace-nowrap rounded-full border border-sakura-300 px-2.5 py-0.5 text-xs text-sakura-800 hover:bg-sakura-50"
+			className="focus-neko topbar-pill"
 			aria-expanded={props.open}
 			aria-controls={props.panelId}
 			aria-label={t("todo.aria", {
