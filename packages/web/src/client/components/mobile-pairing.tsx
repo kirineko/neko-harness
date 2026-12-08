@@ -11,6 +11,16 @@ const CERT_EXPIRY_WARN_MS = 30 * 24 * 60 * 60 * 1000;
 /** 设置页打开期间刷新设备在线/入口状态的轮询间隔。 */
 const ADMIN_POLL_INTERVAL_MS = 5_000;
 
+const INPUT_CLASS =
+	"focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-base px-3.5 py-2 text-sm text-ink-900 placeholder:text-ink-400 disabled:opacity-60";
+const SELECT_CLASS = `${INPUT_CLASS} appearance-none pr-9 cursor-pointer disabled:cursor-not-allowed`;
+const PRIMARY_BTN =
+	"btn-primary btn-lift focus-neko inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50";
+const SECONDARY_BTN =
+	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-4 py-2 text-sm font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+const SECONDARY_BTN_SM =
+	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -275,8 +285,8 @@ export function MobilePairing() {
 				</p>
 			)}
 
-			<div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-				<label className="inline-flex min-h-6 items-center gap-2 text-sm text-ink-700">
+			<div className="space-y-3">
+				<label className="inline-flex min-h-6 cursor-pointer items-center gap-2.5 text-sm font-medium text-ink-800">
 					<input
 						type="checkbox"
 						checked={listening === true}
@@ -286,39 +296,54 @@ export function MobilePairing() {
 					/>
 					{t("pairing.allow")}
 				</label>
-				<label className="inline-flex min-h-6 items-center gap-2 text-sm text-ink-700">
-					{t("pairing.address")}
-					<select
-						value={address}
-						disabled={busy || listening === true}
-						onChange={(event) => setAddress(event.target.value)}
-						className="focus-neko rounded-xl border border-sakura-200 bg-base px-2 py-1.5 text-sm"
-					>
-						{data?.candidates.length === 0 && (
-							<option value="">{wsl !== null ? t("pairing.noAddressWindows") : t("pairing.noAddress")}</option>
-						)}
-						{(data?.candidates ?? []).map((candidate) => (
-							<option key={candidate} value={candidate}>
-								{candidate === data?.lastConnectedAddress
-									? t("pairing.lastConnected", { address: candidate })
-									: candidate}
-							</option>
-						))}
-					</select>
-				</label>
-				<label className="inline-flex min-h-6 items-center gap-2 text-sm text-ink-700" htmlFor="mobile-port">
-					{t("pairing.port")}
-					<input
-						id="mobile-port"
-						type="number"
-						min={1}
-						max={65535}
-						value={port}
-						disabled={busy || listening === true}
-						onChange={(event) => setPort(event.target.value)}
-						className="focus-neko w-24 rounded-xl border border-sakura-200 bg-base px-2 py-1.5 text-sm"
-					/>
-				</label>
+				<div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+					<div className="min-w-0">
+						<label htmlFor="mobile-address" className="mb-1.5 block text-xs font-semibold text-ink-700">
+							{t("pairing.address")}
+						</label>
+						<div className="relative">
+							<select
+								id="mobile-address"
+								value={address}
+								disabled={busy || listening === true}
+								onChange={(event) => setAddress(event.target.value)}
+								className={SELECT_CLASS}
+							>
+								{data?.candidates.length === 0 && (
+									<option value="">{wsl !== null ? t("pairing.noAddressWindows") : t("pairing.noAddress")}</option>
+								)}
+								{(data?.candidates ?? []).map((candidate) => (
+									<option key={candidate} value={candidate}>
+										{candidate === data?.lastConnectedAddress
+											? t("pairing.lastConnected", { address: candidate })
+											: candidate}
+									</option>
+								))}
+							</select>
+							<span
+								aria-hidden
+								className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-ink-500"
+							>
+								<Icon name="chevron" size={16} />
+							</span>
+						</div>
+					</div>
+					<div className="min-w-0">
+						<label htmlFor="mobile-port" className="mb-1.5 block text-xs font-semibold text-ink-700">
+							{t("pairing.port")}
+						</label>
+						<input
+							id="mobile-port"
+							type="number"
+							min={1}
+							max={65535}
+							value={port}
+							disabled={busy || listening === true}
+							onChange={(event) => setPort(event.target.value)}
+							className={`${INPUT_CLASS} font-mono`}
+						/>
+					</div>
+				</div>
 			</div>
 			{listening !== true && (data?.candidates.length ?? 0) === 0 && (
 				<p className="mt-2 text-xs text-ink-500">
@@ -335,12 +360,7 @@ export function MobilePairing() {
 								<div className="flex flex-col items-start gap-2">
 									<span className="text-xs text-ink-500">{t("pairing.qrRemaining", { seconds: remaining })}</span>
 									<CopyButton text={pairing.pairingText} label={t("pairing.copyText")} />
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void generateQr()}
-										className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800 disabled:opacity-50"
-									>
+									<button type="button" disabled={busy} onClick={() => void generateQr()} className={PRIMARY_BTN}>
 										{t("pairing.refreshQr")}
 									</button>
 								</div>
@@ -350,12 +370,7 @@ export function MobilePairing() {
 								{pairing !== null && remaining <= 0 && (
 									<span className="text-xs text-ink-500">{t("pairing.qrExpired")}</span>
 								)}
-								<button
-									type="button"
-									disabled={busy}
-									onClick={() => void generateQr()}
-									className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800 disabled:opacity-50"
-								>
+								<button type="button" disabled={busy} onClick={() => void generateQr()} className={PRIMARY_BTN}>
 									{t("pairing.generateQr")}
 								</button>
 							</div>
@@ -382,7 +397,7 @@ export function MobilePairing() {
 						type="button"
 						disabled={busy}
 						onClick={() => setConfirm("regenerate")}
-						className="focus-neko ml-auto rounded-full px-3 py-1.5 text-sm text-ink-500 disabled:opacity-50"
+						className={`${SECONDARY_BTN_SM} ml-auto`}
 					>
 						{t("pairing.regenerate")}
 					</button>
@@ -419,7 +434,7 @@ export function MobilePairing() {
 									type="button"
 									disabled={busy}
 									onClick={() => setConfirm({ deviceId: device.deviceId, name: device.name })}
-									className="focus-neko ml-auto rounded-full px-3 py-1.5 text-sm text-sakura-800 disabled:opacity-50"
+									className="focus-neko ml-auto rounded-full border border-sakura-200 bg-surface px-3 py-1 text-xs font-medium text-sakura-800 hover:bg-sakura-50 disabled:opacity-50"
 								>
 									{t("pairing.revoke")}
 								</button>
@@ -442,44 +457,37 @@ export function MobilePairing() {
 			</output>
 
 			{confirm === "regenerate" && (
-				<Modal title={t("pairing.regenerate")} onClose={() => setConfirm(null)}>
-					<p className="text-sm text-ink-700">{t("pairing.regenerateConfirm")}</p>
-					<div className="mt-4 flex justify-end gap-2">
-						<button
-							type="button"
-							className="focus-neko rounded-full px-4 py-1.5 text-sm text-ink-500"
-							onClick={() => setConfirm(null)}
-						>
-							{t("common.cancel")}
-						</button>
-						<button
-							type="button"
-							className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800"
-							onClick={() => void confirmRegenerate()}
-						>
-							{t("pairing.confirmRegenerate")}
-						</button>
+				<Modal title={t("pairing.regenerate")} locked={busy} onClose={() => setConfirm(null)}>
+					<div className="confirm-body">
+						<p className="text-sm text-ink-700">{t("pairing.regenerateConfirm")}</p>
+						<div className="actions">
+							<button type="button" disabled={busy} className={SECONDARY_BTN} onClick={() => setConfirm(null)}>
+								{t("common.cancel")}
+							</button>
+							<button type="button" disabled={busy} className={PRIMARY_BTN} onClick={() => void confirmRegenerate()}>
+								{t("pairing.confirmRegenerate")}
+							</button>
+						</div>
 					</div>
 				</Modal>
 			)}
 			{typeof confirm === "object" && confirm !== null && (
-				<Modal title={t("pairing.revokeTitle", { name: confirm.name })} onClose={() => setConfirm(null)}>
-					<p className="text-sm text-ink-700">{t("pairing.revokeConfirm")}</p>
-					<div className="mt-4 flex justify-end gap-2">
-						<button
-							type="button"
-							className="focus-neko rounded-full px-4 py-1.5 text-sm text-ink-500"
-							onClick={() => setConfirm(null)}
-						>
-							{t("common.cancel")}
-						</button>
-						<button
-							type="button"
-							className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800"
-							onClick={() => void confirmRevoke(confirm.deviceId)}
-						>
-							{t("pairing.confirmRevoke")}
-						</button>
+				<Modal title={t("pairing.revokeTitle", { name: confirm.name })} locked={busy} onClose={() => setConfirm(null)}>
+					<div className="confirm-body">
+						<p className="text-sm text-ink-700">{t("pairing.revokeConfirm")}</p>
+						<div className="actions">
+							<button type="button" disabled={busy} className={SECONDARY_BTN} onClick={() => setConfirm(null)}>
+								{t("common.cancel")}
+							</button>
+							<button
+								type="button"
+								disabled={busy}
+								className={PRIMARY_BTN}
+								onClick={() => void confirmRevoke(confirm.deviceId)}
+							>
+								{t("pairing.confirmRevoke")}
+							</button>
+						</div>
 					</div>
 				</Modal>
 			)}

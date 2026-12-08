@@ -142,6 +142,10 @@ describe("Web custom providers settings UI", () => {
 
 			const dialogEl = document.body.querySelector("dialog[open]")!;
 			expect(dialogEl).not.toBeNull();
+			expect(dialogEl.classList.contains("dialog-wide")).toBe(false);
+			expect(dialogEl.querySelector("select")?.className).toContain("appearance-none");
+			expect(dialogEl.querySelector("form > div")?.className).toContain("px-6");
+			expect(dialogEl.querySelector('button[type="submit"]')?.className).toContain("btn-primary");
 			// Advanced options are collapsed by default
 			const advToggle = [...dialogEl.querySelectorAll("button")].find((b) => b.getAttribute("aria-expanded") !== null)!;
 			expect(advToggle.getAttribute("aria-expanded")).toBe("false");

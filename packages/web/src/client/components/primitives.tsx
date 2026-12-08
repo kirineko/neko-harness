@@ -158,7 +158,7 @@ export function Modal(props: {
 				if (e.key !== "Tab") return;
 				const items = [
 					...e.currentTarget.querySelectorAll<HTMLElement>(
-						"button:not(:disabled), input:not(:disabled), a[href], [tabindex='0']",
+						"button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex='0']",
 					),
 				].filter((item) => item.getClientRects().length > 0);
 				const first = items[0];

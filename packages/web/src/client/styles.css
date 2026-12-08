@@ -439,12 +439,14 @@ body {
 	}
 }
 
-input,
-textarea,
-select,
-button {
-	font: inherit;
-	color: inherit;
+@layer base {
+	input,
+	textarea,
+	select,
+	button {
+		font: inherit;
+		color: inherit;
+	}
 }
 
 /* ---- 面板/侧栏调整柄（components/resize-handle.tsx）：8px 命中区，状态线只在悬停 / 聚焦 / 拖拽时出现 ---- */
