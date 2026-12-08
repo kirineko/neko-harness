@@ -1,4 +1,5 @@
 import {
+	adaptCustomProviderBaseUrlForApi,
 	CUSTOM_PROVIDER_APIS,
 	CUSTOM_PROVIDER_LIMITS,
 	CUSTOM_PROVIDER_PRESETS,
@@ -6,6 +7,8 @@ import {
 	type CustomProviderAuthMode,
 	type CustomProviderPreset,
 	customProviderApiLabel,
+	customProviderBaseUrlPlaceholder,
+	previewCustomProviderEndpoint,
 	SECRET_MASK_SENTINEL,
 	slugifyCustomProviderId,
 	validateCustomProviderBaseUrl,
@@ -228,6 +231,7 @@ function CustomProviderModal(props: {
 
 	const idError = id.trim() ? localizedIdError(id.trim(), isEdit, props.existingIds, t) : null;
 	const urlError = baseUrl.trim() ? localizedUrlError(baseUrl.trim(), t) : null;
+	const endpointPreview = !urlError ? previewCustomProviderEndpoint(api, baseUrl) : null;
 	const existingModelIds = useMemo(() => new Set(models.map((m) => m.id.trim()).filter(Boolean)), [models]);
 	const remainingModelSlots = Math.max(0, CUSTOM_PROVIDER_LIMITS.maxModelsPerProvider - existingModelIds.size);
 
@@ -495,8 +499,15 @@ function CustomProviderModal(props: {
 									id={`${formId}-api`}
 									value={api}
 									onChange={(e) => {
+										const nextApi = e.target.value as CustomProviderApi;
 										invalidateDiscovery();
-										setApi(e.target.value as CustomProviderApi);
+										setApi(nextApi);
+										setBaseUrl((prev) => adaptCustomProviderBaseUrlForApi(prev, nextApi));
+										setActivePreset((prev) => {
+											if (!prev) return null;
+											const matched = CUSTOM_PROVIDER_PRESETS.find((preset) => preset.key === prev);
+											return matched?.api === nextApi ? prev : null;
+										});
 									}}
 									className={SELECT_CLASS}
 								>
@@ -523,7 +534,7 @@ function CustomProviderModal(props: {
 								type="url"
 								value={baseUrl}
 								spellCheck={false}
-								placeholder={t("customProviders.baseUrlPlaceholder")}
+								placeholder={customProviderBaseUrlPlaceholder(api)}
 								onChange={(e) => {
 									invalidateDiscovery();
 									setBaseUrl(e.target.value);
@@ -532,6 +543,15 @@ function CustomProviderModal(props: {
 							/>
 							{urlError && <p className="mt-1.5 text-xs text-sakura-800">{urlError}</p>}
 						</div>
+						{endpointPreview && (
+							<p
+								data-endpoint-preview
+								title={endpointPreview}
+								className="truncate font-mono text-[11px] text-ink-500 sm:col-span-2 sm:-mt-2"
+							>
+								{t("customProviders.endpointPreview", { endpoint: endpointPreview })}
+							</p>
+						)}
 					</div>
 
 					{/* Auth mode + inline API Key */}

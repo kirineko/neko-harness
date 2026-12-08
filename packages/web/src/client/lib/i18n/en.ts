@@ -58,7 +58,7 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"customProviders.idPlaceholder": "e.g. ollama",
 	"customProviders.apiLabel": "API protocol",
 	"customProviders.baseUrlLabel": "Base URL",
-	"customProviders.baseUrlPlaceholder": "http://127.0.0.1:11434/v1",
+	"customProviders.endpointPreview": "Request preview: {endpoint}",
 	"customProviders.authLabel": "Authentication",
 	"customProviders.authNoneOption": "No key (local service)",
 	"customProviders.authKeyOption": "API Key",

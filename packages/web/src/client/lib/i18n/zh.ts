@@ -59,7 +59,7 @@ export const zh = {
 	"customProviders.idPlaceholder": "例如 ollama",
 	"customProviders.apiLabel": "API 协议",
 	"customProviders.baseUrlLabel": "接口地址 (Base URL)",
-	"customProviders.baseUrlPlaceholder": "http://127.0.0.1:11434/v1",
+	"customProviders.endpointPreview": "请求预览：{endpoint}",
 	"customProviders.authLabel": "鉴权方式",
 	"customProviders.authNoneOption": "无需密钥（本地服务）",
 	"customProviders.authKeyOption": "API Key",

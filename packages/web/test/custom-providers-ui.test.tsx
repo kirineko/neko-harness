@@ -120,7 +120,9 @@ describe("Web custom providers settings UI", () => {
 		discoverCalls.length = 0;
 		window.history.replaceState(null, "", "/settings");
 		storeActions.setPhase("ready");
+		storeActions.setCredentials(null);
 		storeActions.setCredentials(baseCreds());
+		storeActions.setCustomProviders(null);
 		storeActions.setCustomProviders(emptyCustom());
 	});
 
@@ -388,6 +390,81 @@ describe("Web custom providers settings UI", () => {
 				idInput.dispatchEvent(new window.Event("input", { bubbles: true }));
 			});
 			expect(dialogEl.textContent).toContain("已存在");
+		} finally {
+			await unmount();
+		}
+	});
+
+	it("adapts baseUrl, placeholder, and endpoint preview when switching API protocol", async () => {
+		const { unmount } = await mount(React.createElement(SettingsPage));
+		try {
+			const tabs = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="tab"]')];
+			await act(async () => tabs[1]!.click());
+
+			// Click LM Studio preset in empty state
+			const lmBtn = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.includes("LM Studio"))!;
+			await act(async () => lmBtn.click());
+
+			const dialogEl = document.body.querySelector("dialog[open]")!;
+			const selectEl = dialogEl.querySelector<HTMLSelectElement>("select")!;
+			const urlInput = dialogEl.querySelector<HTMLInputElement>('input[type="url"]')!;
+			const selectSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")?.set;
+			const changeApi = async (next: string) => {
+				await act(async () => {
+					selectSetter?.call(selectEl, next);
+					selectEl.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+				});
+			};
+
+			expect(urlInput.value).toBe("http://127.0.0.1:1234/v1");
+			expect(dialogEl.querySelector("[data-endpoint-preview]")?.textContent).toContain(
+				"POST http://127.0.0.1:1234/v1/chat/completions",
+			);
+
+			// Switch LM Studio -> openai-responses: keeps /v1, preview switches to /responses
+			await changeApi("openai-responses");
+			expect(urlInput.value).toBe("http://127.0.0.1:1234/v1");
+			expect(urlInput.placeholder).toBe("https://api.openai.com/v1");
+			expect(dialogEl.querySelector("[data-endpoint-preview]")?.textContent).toContain(
+				"POST http://127.0.0.1:1234/v1/responses",
+			);
+
+			// Switch LM Studio -> anthropic-messages: strips trailing /v1 so Anthropic SDK won't send /v1/v1/messages
+			await changeApi("anthropic-messages");
+			expect(urlInput.value).toBe("http://127.0.0.1:1234");
+			expect(urlInput.placeholder).toBe("https://api.anthropic.com");
+			expect(dialogEl.querySelector("[data-endpoint-preview]")?.textContent).toContain(
+				"POST http://127.0.0.1:1234/v1/messages",
+			);
+
+			// Switch LM Studio -> google-generative-ai: appends /v1beta
+			await changeApi("google-generative-ai");
+			expect(urlInput.value).toBe("http://127.0.0.1:1234/v1beta");
+			expect(urlInput.placeholder).toBe("https://generativelanguage.googleapis.com/v1beta");
+			expect(dialogEl.querySelector("[data-endpoint-preview]")?.textContent).toContain(
+				"POST http://127.0.0.1:1234/v1beta/models/{model}:streamGenerateContent",
+			);
+
+			// Switch to Anthropic cloud preset, then change protocol -> switches to Gemini cloud default
+			const anthropicPreset = [...dialogEl.querySelectorAll("button")].find(
+				(b) => b.textContent?.trim() === "Anthropic",
+			)!;
+			await act(async () => anthropicPreset.click());
+			expect(urlInput.value).toBe("https://api.anthropic.com");
+			await changeApi("google-generative-ai");
+			expect(urlInput.value).toBe("https://generativelanguage.googleapis.com/v1beta");
+
+			// Custom subpath is preserved untouched across protocol switches
+			await act(async () => setInputValue(urlInput, "https://gateway.example.com/api/paas/v4"));
+			await changeApi("anthropic-messages");
+			expect(urlInput.value).toBe("https://gateway.example.com/api/paas/v4");
+			expect(dialogEl.querySelector("[data-endpoint-preview]")?.textContent).toContain(
+				"POST https://gateway.example.com/api/paas/v4/v1/messages",
+			);
+
+			// Empty URL hides endpoint preview
+			await act(async () => setInputValue(urlInput, ""));
+			expect(dialogEl.querySelector("[data-endpoint-preview]")).toBeNull();
 		} finally {
 			await unmount();
 		}

@@ -109,6 +109,12 @@ export type CustomProviderPreset = {
 	readonly compat?: Readonly<Record<string, unknown>>;
 };
 
+const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1";
+const OPENAI_COMPAT_PLACEHOLDER_URL = "https://api.example.com/v1";
+const OPENAI_OFFICIAL_BASE_URL = "https://api.openai.com/v1";
+const ANTHROPIC_OFFICIAL_BASE_URL = "https://api.anthropic.com";
+const GOOGLE_OFFICIAL_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
 const LOCAL_OPENAI_COMPAT: Readonly<Record<string, unknown>> = {
 	supportsStore: false,
 	supportsReasoningEffort: false,
@@ -122,7 +128,7 @@ export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
 		suggestedId: "ollama",
 		name: "Ollama",
 		api: "openai-completions",
-		baseUrl: "http://127.0.0.1:11434/v1",
+		baseUrl: DEFAULT_OLLAMA_BASE_URL,
 		auth: "none",
 		local: true,
 		compat: LOCAL_OPENAI_COMPAT,
@@ -165,7 +171,7 @@ export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
 		suggestedId: "openai-custom",
 		name: "OpenAI Compatible",
 		api: "openai-completions",
-		baseUrl: "https://api.example.com/v1",
+		baseUrl: OPENAI_COMPAT_PLACEHOLDER_URL,
 		auth: "api-key",
 		local: false,
 	},
@@ -174,7 +180,7 @@ export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
 		suggestedId: "anthropic",
 		name: "Anthropic",
 		api: "anthropic-messages",
-		baseUrl: "https://api.anthropic.com",
+		baseUrl: ANTHROPIC_OFFICIAL_BASE_URL,
 		auth: "api-key",
 		local: false,
 	},
@@ -183,7 +189,7 @@ export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
 		suggestedId: "gemini-custom",
 		name: "Gemini Compatible",
 		api: "google-generative-ai",
-		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+		baseUrl: GOOGLE_OFFICIAL_BASE_URL,
 		auth: "api-key",
 		local: false,
 	},
@@ -586,5 +592,97 @@ export function customProviderApiLabel(api: CustomProviderApi): string {
 			return "Anthropic";
 		case "google-generative-ai":
 			return "Gemini";
+	}
+}
+
+const CLOUD_DEFAULT_BASE_URLS: Readonly<Record<CustomProviderApi, string>> = {
+	"openai-completions": OPENAI_OFFICIAL_BASE_URL,
+	"openai-responses": OPENAI_OFFICIAL_BASE_URL,
+	"anthropic-messages": ANTHROPIC_OFFICIAL_BASE_URL,
+	"google-generative-ai": GOOGLE_OFFICIAL_BASE_URL,
+};
+
+const REAL_CLOUD_BASE_URL_SET = new Set<string>(Object.values(CLOUD_DEFAULT_BASE_URLS));
+const STANDARD_VERSION_PATHS = new Set<string>(["", "/v1", "/v1beta"]);
+
+/** Protocol-specific placeholder example for the Base URL input. */
+export function customProviderBaseUrlPlaceholder(api: CustomProviderApi): string {
+	switch (api) {
+		case "openai-completions":
+			return DEFAULT_OLLAMA_BASE_URL;
+		case "openai-responses":
+			return OPENAI_OFFICIAL_BASE_URL;
+		case "anthropic-messages":
+			return ANTHROPIC_OFFICIAL_BASE_URL;
+		case "google-generative-ai":
+			return GOOGLE_OFFICIAL_BASE_URL;
+	}
+}
+
+/**
+ * Adapt an existing Base URL when the user switches API protocol in the form:
+ * - Blank or invalid URLs are left untouched.
+ * - Built-in cloud default URLs switch to the target protocol's real official default (never a fake placeholder host).
+ * - The generic OpenAI-compatible placeholder (`api.example.com/v1`) stays as-is across OpenAI protocols and
+ *   switches to the real default when changing to Anthropic or Gemini.
+ * - Local or custom hosts preserve `origin` and custom subpaths, only adapting standard
+ *   version suffixes (`""`, `"/v1"`, `"/v1beta"`) to match each protocol's Pi SDK convention.
+ */
+export function adaptCustomProviderBaseUrlForApi(currentUrl: string, nextApi: CustomProviderApi): string {
+	const trimmed = currentUrl.trim();
+	if (!trimmed) return currentUrl;
+	const normalized = trimmed.replace(/\/+$/, "");
+	if (normalized === OPENAI_COMPAT_PLACEHOLDER_URL) {
+		return nextApi === "openai-completions" || nextApi === "openai-responses"
+			? OPENAI_COMPAT_PLACEHOLDER_URL
+			: CLOUD_DEFAULT_BASE_URLS[nextApi];
+	}
+	if (REAL_CLOUD_BASE_URL_SET.has(normalized)) {
+		return CLOUD_DEFAULT_BASE_URLS[nextApi];
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return currentUrl;
+	}
+	if (
+		(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+		!parsed.hostname ||
+		parsed.username ||
+		parsed.password ||
+		parsed.search ||
+		parsed.hash
+	) {
+		return currentUrl;
+	}
+	const cleanPath = parsed.pathname.replace(/\/+$/, "");
+	if (!STANDARD_VERSION_PATHS.has(cleanPath)) {
+		return currentUrl;
+	}
+	switch (nextApi) {
+		case "openai-completions":
+		case "openai-responses":
+			return `${parsed.origin}/v1`;
+		case "anthropic-messages":
+			return parsed.origin;
+		case "google-generative-ai":
+			return `${parsed.origin}/v1beta`;
+	}
+}
+
+/** Preview the actual chat completion HTTP endpoint Pi SDK will call for a valid Base URL. */
+export function previewCustomProviderEndpoint(api: CustomProviderApi, baseUrl: string): string | null {
+	if (validateCustomProviderBaseUrl(baseUrl) !== null) return null;
+	const base = baseUrl.trim().replace(/\/+$/, "");
+	switch (api) {
+		case "openai-completions":
+			return `POST ${base}/chat/completions`;
+		case "openai-responses":
+			return `POST ${base}/responses`;
+		case "anthropic-messages":
+			return `POST ${base}/v1/messages`;
+		case "google-generative-ai":
+			return `POST ${base}/models/{model}:streamGenerateContent`;
 	}
 }
