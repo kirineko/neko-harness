@@ -33,7 +33,10 @@ final RegExp _providerDisabledPattern = RegExp(
   r'^PROVIDER_DISABLED: (.+?) is not enabled\.',
 );
 final RegExp _providerKeyPattern = RegExp(
-  r'^PROVIDER_KEY_REQUIRED: Configure a (.+) API key in /login or Web settings\.$',
+  r'^PROVIDER_KEY_REQUIRED: Configure an? (.+) API key in /login or Web settings\.$',
+);
+final RegExp _providerNotFoundPattern = RegExp(
+  r'^PROVIDER_NOT_FOUND: (.+) is no longer configured\. Switch model in /model or Web settings\.$',
 );
 
 /// 带错误码前缀的错误正文，按错误码映射；provider 名按原文保留。
@@ -44,6 +47,9 @@ String localizeCoreError(AppLocalizations l10n, String text) {
   } else if (text.startsWith('PROVIDER_KEY_REQUIRED:')) {
     final match = _providerKeyPattern.firstMatch(text);
     if (match != null) return l10n.errorProviderKeyRequired(match.group(1)!);
+  } else if (text.startsWith('PROVIDER_NOT_FOUND:')) {
+    final match = _providerNotFoundPattern.firstMatch(text);
+    if (match != null) return l10n.errorProviderNotFound(match.group(1)!);
   } else if (text.startsWith('PLAN_BUSY:')) {
     return l10n.errorPlanBusy;
   } else if (text.startsWith('CONTINUE_BUSY:')) {

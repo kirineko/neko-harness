@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Container, CURSOR_MARKER, stripTerminalSequences, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { renderLayoutFrame } from "@earendil-works/pi-tui/dist/layout.js";
 import { MODEL_PROVIDERS } from "@neko-harness/core";
-import type { NekoCredentialState } from "@neko-harness/gateway";
+import type { NekoCredentialState, NekoCustomProvidersState } from "@neko-harness/gateway";
 import { expect, it, vi } from "vitest";
 import { StatusFooter } from "../src/components/footer.ts";
 import { LoginPanel } from "../src/components/login.ts";
@@ -528,4 +528,159 @@ it("shows the web search DeepSeek row as the same credential after a shared stat
 		.filter((line) => line.includes("DeepSeek"));
 	expect(rows).toHaveLength(2);
 	for (const row of rows) expect(row).toMatch(/saved/);
+});
+
+const customState = (providers: NekoCustomProvidersState["providers"], revision = 1): NekoCustomProvidersState => ({
+	revision,
+	configPath: "/home/user/.neko/providers.json",
+	rawJson: "{}",
+	configError: null,
+	entryErrors: [],
+	providers,
+});
+
+const sampleCustomProviders = (): NekoCustomProvidersState =>
+	customState([
+		{
+			id: "ollama",
+			name: "Local Ollama",
+			enabled: true,
+			api: "openai-completions",
+			baseUrl: "http://127.0.0.1:11434/v1",
+			auth: "none",
+			authHeader: false,
+			headers: {},
+			models: [
+				{
+					id: "qwen2.5-coder:32b",
+					name: "Qwen 2.5 Coder 32B",
+					reasoning: false,
+					input: ["text"],
+					contextWindow: 32_768,
+					maxTokens: 8192,
+				},
+			],
+		},
+		{
+			id: "my-proxy",
+			name: "My Proxy",
+			enabled: false,
+			api: "anthropic-messages",
+			baseUrl: "https://proxy.example.com",
+			auth: "api-key",
+			apiKeyEnv: "MY_PROXY_KEY",
+			authHeader: false,
+			headers: {},
+			models: [
+				{
+					id: "claude-sonnet",
+					name: "Claude Sonnet",
+					reasoning: true,
+					input: ["text", "image"],
+					contextWindow: 200_000,
+					maxTokens: 16_384,
+				},
+			],
+		},
+	]);
+
+it("lists custom providers in their own group, toggles them with Space, and handles keyless vs api-key on Enter", async () => {
+	const toggles: Array<[string, boolean]> = [];
+	const saves: Array<[string, string]> = [];
+	const panel = new LoginPanel(
+		options({
+			toggle: async (provider, enabled) => {
+				toggles.push([provider, enabled]);
+			},
+			save: async (provider, key) => {
+				saves.push([provider, key]);
+			},
+			autoCloseMs: 5,
+		}),
+	);
+	const creds = stateWith({
+		ollama: { enabled: true, source: "keyless", savedConfigured: false, environmentConfigured: false },
+		"my-proxy": { enabled: false, source: "none", savedConfigured: false, environmentConfigured: false },
+	});
+	panel.show(creds, () => () => {}, undefined, {
+		state: sampleCustomProviders(),
+		subscribe: () => () => {},
+	});
+	panel.height = 100;
+	const out = text(panel, 100);
+	expect(out).toContain("Custom providers (~/.neko/providers.json)");
+	expect(out.indexOf("Custom providers")).toBeGreaterThan(out.indexOf("Model providers"));
+	expect(out.indexOf("Web search")).toBeGreaterThan(out.indexOf("Custom providers"));
+	expect(out).toMatch(/\[x\] Local Ollama\s+keyless · no key needed/);
+	expect(out).toMatch(/\[ \] My Proxy\s+none · env unset/);
+
+	// Filtering finds the keyless local provider; Space toggles it, Enter explains no key is required.
+	panel.handleInput("ollama");
+	panel.handleInput(" ");
+	await sleep(1);
+	expect(toggles).toEqual([["ollama", false]]);
+	panel.handleInput("\r");
+	const keylessOut = text(panel, 100);
+	expect(keylessOut).toContain("Local Ollama does not require an API key");
+	expect(keylessOut).toContain("providers.json");
+	expect(keylessOut).not.toContain("API Key:");
+
+	// Filtering finds the api-key custom provider; Space enables it, Enter opens masked key input.
+	panel.handleInput("\x15");
+	panel.handleInput("MY_PROXY_KEY");
+	panel.handleInput(" ");
+	await sleep(1);
+	expect(toggles).toEqual([
+		["ollama", false],
+		["my-proxy", true],
+	]);
+	panel.handleInput("\r");
+	const keyOut = text(panel, 100);
+	expect(keyOut).toContain("Provider: My Proxy (disabled)");
+	expect(keyOut).toContain("MY_PROXY_KEY Not configured");
+	expect(keyOut).toContain("https://proxy.example.com");
+	panel.handleInput("sk-custom-secret");
+	panel.handleInput("\r");
+	await sleep(1);
+	expect(saves).toEqual([["my-proxy", "sk-custom-secret"]]);
+});
+
+it("sanitizes terminal sequences in custom provider fields and exits key view when provider is removed", () => {
+	let publishCustom: (state: NekoCustomProvidersState) => void = () => {};
+	const panel = new LoginPanel(options());
+	const creds = stateWith({
+		"my-proxy": { enabled: true, source: "none", savedConfigured: false, environmentConfigured: false },
+	});
+	const initial = customState([
+		{
+			id: "my-proxy",
+			name: "Proxy\x1b[31mRed",
+			enabled: true,
+			api: "anthropic-messages",
+			baseUrl: "https://proxy.example.com/\x1b[2J",
+			auth: "api-key",
+			authHeader: false,
+			headers: {},
+			models: [{ id: "m1" }],
+		},
+	]);
+	panel.show(creds, () => () => {}, undefined, {
+		state: initial,
+		subscribe: (fn) => {
+			publishCustom = fn;
+			return () => {};
+		},
+	});
+	panel.height = 100;
+	expect(text(panel, 100)).toContain("ProxyRed");
+	expect(panel.render(100).join("\n")).not.toContain("\x1b[2J");
+
+	// Enter key view for my-proxy, then remove it from custom providers snapshot.
+	panel.handleInput("my-proxy");
+	panel.handleInput("\r");
+	expect(text(panel, 100)).toContain("Provider: ProxyRed");
+	publishCustom(customState([], 2));
+	const afterRemoval = text(panel, 100);
+	expect(afterRemoval).not.toContain("Provider: DeepSeek");
+	expect(afterRemoval).toContain("Custom provider my-proxy was removed.");
 });

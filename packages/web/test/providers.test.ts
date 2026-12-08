@@ -123,3 +123,44 @@ it("filters provider options by every word over name, id and keywords, keeping o
 	expect(filterProviderOptions(options, "deepseek_api").map((item) => item.id)).toEqual(["deepseek"]);
 	expect(filterProviderOptions(options, "zzz")).toEqual([]);
 });
+
+it("handles custom provider display names, keyless availability, and removed custom providers", () => {
+	const customState = {
+		revision: 1,
+		configPath: "~/.neko/providers.json",
+		configError: null,
+		entryErrors: [],
+		rawJson: "{}",
+		providers: [
+			{
+				id: "ollama",
+				name: "Ollama Local",
+				api: "openai-completions" as const,
+				baseUrl: "http://127.0.0.1:11434/v1",
+				enabled: true,
+				auth: "none" as const,
+				models: [{ id: "qwen2.5-coder:32b" }],
+			},
+		],
+	};
+	expect(providerName("ollama", customState)).toBe("Ollama Local");
+	const groups = groupModels(
+		[{ ...model("ollama", "qwen2.5-coder:32b", "Qwen Coder 32B", true), providerName: "Ollama Local" }],
+		"ollama",
+	);
+	expect(groups[0]?.name).toBe("Ollama Local");
+	expect(groups[0]?.available).toBe(true);
+
+	const creds: NekoCredentialState = {
+		revision: 1,
+		statuses: {
+			ollama: { savedConfigured: false, environmentConfigured: false, source: "keyless", enabled: true },
+			proxy: { savedConfigured: false, environmentConfigured: false, source: "none", enabled: true },
+			paused: { savedConfigured: true, environmentConfigured: false, source: "saved", enabled: false },
+		},
+	};
+	expect(providerIssue(creds, "ollama", customState)).toBeNull();
+	expect(providerIssue(creds, "proxy", customState)).toBe("missing-key");
+	expect(providerIssue(creds, "paused", customState)).toBe("disabled");
+	expect(providerIssue(creds, "deleted-provider", customState)).toBe("missing-provider");
+});

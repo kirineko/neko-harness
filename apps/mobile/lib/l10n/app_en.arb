@@ -23,6 +23,7 @@
   "toolNoteNotRun": "Not run: response interrupted",
   "errorProviderDisabled": "PROVIDER_DISABLED: {provider} is not enabled. Enable it in /login or Web settings, or switch model",
   "errorProviderKeyRequired": "PROVIDER_KEY_REQUIRED: Configure a {provider} API key in /login or Web settings",
+  "errorProviderNotFound": "PROVIDER_NOT_FOUND: {provider} is no longer configured. Switch model in /model or Web settings",
   "errorPlanBusy": "PLAN_BUSY: Wait for the current run to finish or stop it first",
 
   "apiRejected": "The computer rejected the request: {message}",

@@ -218,6 +218,12 @@ abstract class AppLocalizations {
   /// **'PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中配置 {provider} API Key'**
   String errorProviderKeyRequired(String provider);
 
+  /// No description provided for @errorProviderNotFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'PROVIDER_NOT_FOUND: {provider} 已不存在，请在 /model 或 Web 设置中切换模型'**
+  String errorProviderNotFound(String provider);
+
   /// No description provided for @errorPlanBusy.
   ///
   /// In zh, this message translates to:

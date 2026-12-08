@@ -46,6 +46,10 @@
 			"text": "PROVIDER_KEY_REQUIRED: Configure a DeepSeek API key in /login or Web settings."
 		},
 		{
+			"code": "PROVIDER_NOT_FOUND",
+			"text": "PROVIDER_NOT_FOUND: ollama is no longer configured. Switch model in /model or Web settings."
+		},
+		{
 			"code": "PLAN_BUSY",
 			"text": "PLAN_BUSY: Wait for the current run to finish or stop it first."
 		},

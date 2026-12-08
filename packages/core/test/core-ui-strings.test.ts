@@ -103,6 +103,29 @@ describe("core UI strings contract", () => {
 		} finally {
 			await disabled.close();
 		}
+		const missing = await createNekoRuntime({
+			storage: "memory",
+			credentials: new InMemoryCredentialStore(),
+		});
+		try {
+			await missing.upsertCustomProvider({
+				id: "ollama",
+				config: {
+					name: "Ollama",
+					api: "openai-completions",
+					baseUrl: "http://127.0.0.1:11434/v1",
+					auth: "none",
+					models: [{ id: "qwen2.5-coder:32b" }],
+				},
+			});
+			const session = await missing.createConversation({
+				model: { provider: "ollama", modelId: "qwen2.5-coder:32b" },
+			});
+			await missing.removeCustomProvider("ollama");
+			await session.submit("hi").catch((error: Error) => messages.set("PROVIDER_NOT_FOUND", error.message));
+		} finally {
+			await missing.close();
+		}
 		messages.set("PLAN_BUSY", PLAN_BUSY);
 		messages.set("CONTINUE_BUSY", CONTINUE_BUSY);
 		messages.set("CONTINUE_UNAVAILABLE", CONTINUE_UNAVAILABLE);

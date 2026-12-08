@@ -10,13 +10,13 @@ import {
 } from "@earendil-works/pi-tui";
 import {
 	CREDENTIAL_PROVIDERS,
-	type CredentialProviderId,
 	type CredentialProviderSpec,
 	isModelProvider,
 	LOCKED_PROVIDERS,
 } from "@neko-harness/core";
-import type { NekoCredentialState } from "@neko-harness/gateway";
+import type { NekoCredentialState, NekoCustomProvidersState } from "@neko-harness/gateway";
 import { t } from "../i18n/index.ts";
+import { plainLine } from "../plain-text.ts";
 import { style, theme } from "../theme/index.ts";
 import { shortcutHints } from "./shortcut-hints.ts";
 
@@ -24,20 +24,47 @@ const AUTO_CLOSE_MS = 800;
 const newFilter = () => new Input({ prompt: "❯ ", placeholder: t("common.filterPlaceholder") });
 
 type CredentialStatus = NekoCredentialState["statuses"][string];
-type Group = "model" | "search";
+type Group = "model" | "custom" | "search";
+type LoginSpec = {
+	id: string;
+	name: string;
+	envVar: string;
+	signupUrl: string;
+	kind: CredentialProviderSpec["kind"];
+	keyless?: boolean;
+	customKeyless?: boolean;
+};
 /** One list row; DeepSeek has two (model and web search) that share a single credential. */
-type Row = { spec: CredentialProviderSpec; group: Group };
+type Row = { spec: LoginSpec; group: Group };
 type Entry = { header: string } | { row: Row };
 
 const isLocked = (id: string) => (LOCKED_PROVIDERS as readonly string[]).includes(id);
 const SEARCH_ALIASES = ["deepseek"];
-const listRows = (): Row[] => {
-	const all: Row[] = CREDENTIAL_PROVIDERS.map((spec) => ({ spec, group: spec.kind === "search" ? "search" : "model" }));
+const listRows = (custom: NekoCustomProvidersState | undefined): Row[] => {
+	const modelRows: Row[] = CREDENTIAL_PROVIDERS.filter((spec) => spec.kind === "model").map((spec) => ({
+		spec,
+		group: "model",
+	}));
+	const customRows: Row[] = (custom?.providers ?? []).map((entry) => ({
+		spec: {
+			id: entry.id,
+			name: plainLine(entry.name),
+			envVar: plainLine(entry.apiKeyEnv ?? ""),
+			signupUrl: plainLine(entry.baseUrl),
+			kind: "model",
+			customKeyless: entry.auth === "none",
+		},
+		group: "custom",
+	}));
+	const searchRows: Row[] = CREDENTIAL_PROVIDERS.filter((spec) => spec.kind === "search").map((spec) => ({
+		spec,
+		group: "search",
+	}));
 	for (const id of SEARCH_ALIASES) {
 		const spec = CREDENTIAL_PROVIDERS.find((item) => item.id === id);
-		if (spec) all.push({ spec, group: "search" });
+		if (spec) searchRows.push({ spec, group: "search" });
 	}
-	return all;
+	return [...modelRows, ...customRows, ...searchRows];
 };
 const compact = (value: string) => value.toLowerCase().replace(/\s+/g, "");
 
@@ -54,7 +81,8 @@ export class LoginPanel implements Component {
 	#index = 0;
 	#inputs = new Map<string, Input>();
 	#state: NekoCredentialState | undefined;
-	#provider: CredentialProviderId = "deepseek";
+	#custom: NekoCustomProvidersState | undefined;
+	#provider = "deepseek";
 	#group: Group = "model";
 	#message = "";
 	#busy = false;
@@ -62,19 +90,20 @@ export class LoginPanel implements Component {
 	#generation = 0;
 	#closeTimer: ReturnType<typeof setTimeout> | undefined;
 	#unsubscribe: (() => void) | undefined;
+	#unsubscribeCustom: (() => void) | undefined;
 	readonly #changed: () => void;
 	readonly #closed: () => void;
-	readonly #save: (provider: CredentialProviderId, key: string) => Promise<void>;
-	readonly #remove: (provider: CredentialProviderId) => Promise<void>;
-	readonly #toggle: (provider: CredentialProviderId, enabled: boolean) => Promise<void>;
+	readonly #save: (provider: string, key: string) => Promise<void>;
+	readonly #remove: (provider: string) => Promise<void>;
+	readonly #toggle: (provider: string, enabled: boolean) => Promise<void>;
 	readonly #autoCloseMs: number;
 	constructor(options: {
 		changed: () => void;
 		closed: () => void;
-		save: (provider: CredentialProviderId, key: string) => Promise<void>;
-		remove: (provider: CredentialProviderId) => Promise<void>;
+		save: (provider: string, key: string) => Promise<void>;
+		remove: (provider: string) => Promise<void>;
 		/** 切换模型 provider 启用状态；DeepSeek 在面板内本地拒绝，不会调用。 */
-		toggle: (provider: CredentialProviderId, enabled: boolean) => Promise<void>;
+		toggle: (provider: string, enabled: boolean) => Promise<void>;
 		/** 成功后自动关闭延迟；测试可注入小值。 */
 		autoCloseMs?: number;
 	}) {
@@ -89,7 +118,11 @@ export class LoginPanel implements Component {
 	show(
 		state: NekoCredentialState | undefined,
 		subscribe: (fn: (state: NekoCredentialState) => void) => () => void,
-		initial?: { provider: CredentialProviderId; group: Group },
+		initial?: { provider: string; group: Group },
+		custom?: {
+			state: NekoCustomProvidersState | undefined;
+			subscribe: (fn: (state: NekoCustomProvidersState) => void) => () => void;
+		},
 	) {
 		this.#generation++;
 		this.#clearCloseTimer();
@@ -104,6 +137,7 @@ export class LoginPanel implements Component {
 		this.#provider = "deepseek";
 		this.#group = "model";
 		this.#state = state;
+		this.#custom = custom?.state;
 		if (initial) {
 			this.#provider = initial.provider;
 			this.#group = initial.group;
@@ -116,6 +150,30 @@ export class LoginPanel implements Component {
 				this.#changed();
 			}
 		});
+		this.#unsubscribeCustom?.();
+		this.#unsubscribeCustom = custom?.subscribe((value) => {
+			if (!this.open) return;
+			const current = this.#visible()[this.#index];
+			this.#custom = value;
+			if (this.#level === "key" && this.#group === "custom") {
+				const stillExists = listRows(this.#custom).some(
+					(row) => row.group === "custom" && row.spec.id === this.#provider,
+				);
+				if (!stillExists) {
+					this.#level = "list";
+					this.#confirmingRemove = false;
+					this.#message = t("login.customRemoved", { id: plainLine(this.#provider) });
+				}
+			}
+			const nextItems = this.#visible();
+			if (current) {
+				const kept = nextItems.findIndex((row) => row.spec.id === current.spec.id && row.group === current.group);
+				this.#index = kept >= 0 ? kept : Math.max(0, Math.min(this.#index, nextItems.length - 1));
+			} else {
+				this.#index = Math.max(0, Math.min(this.#index, nextItems.length - 1));
+			}
+			this.#changed();
+		});
 		this.#changed();
 	}
 	close() {
@@ -127,6 +185,8 @@ export class LoginPanel implements Component {
 		this.#filter = newFilter();
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
+		this.#unsubscribeCustom?.();
+		this.#unsubscribeCustom = undefined;
 		this.#closed();
 		this.#changed();
 	}
@@ -144,11 +204,11 @@ export class LoginPanel implements Component {
 	}
 	#visible(): Row[] {
 		const query = compact(this.#filter.getValue());
-		const all = listRows();
+		const all = listRows(this.#custom);
 		if (query === "") return all;
 		return all.filter(({ spec }) => compact(`${spec.name} ${spec.id} ${spec.envVar}`).includes(query));
 	}
-	#isEnabled(spec: CredentialProviderSpec): boolean {
+	#isEnabled(spec: LoginSpec): boolean {
 		return isLocked(spec.id) || this.#state?.statuses[spec.id]?.enabled === true;
 	}
 	handleInput(data: string) {
@@ -178,7 +238,11 @@ export class LoginPanel implements Component {
 		} else if (matchesKey(data, "enter")) {
 			const row = items[this.#index];
 			if (!row) return;
-			this.#provider = row.spec.id as CredentialProviderId;
+			if (row.spec.customKeyless) {
+				this.#message = t("login.customNoKey", { name: row.spec.name });
+				return;
+			}
+			this.#provider = row.spec.id;
 			this.#group = row.group;
 			this.#level = "key";
 			this.#message = "";
@@ -234,7 +298,7 @@ export class LoginPanel implements Component {
 			this.#message = t("login.alwaysEnabled", { name: spec.name });
 			return;
 		}
-		if (!isModelProvider(spec.id)) return;
+		if (group !== "custom" && !isModelProvider(spec.id)) return;
 		const enable = !this.#isEnabled(spec);
 		const generation = this.#generation;
 		this.#busy = true;
@@ -243,7 +307,11 @@ export class LoginPanel implements Component {
 		try {
 			await this.#toggle(spec.id, enable);
 			if (generation === this.#generation)
-				this.#message = enable ? t("login.enabled", { name: spec.name }) : t("login.disabled", { name: spec.name });
+				this.#message = enable
+					? spec.customKeyless
+						? t("login.enabledNoKey", { name: spec.name })
+						: t("login.enabled", { name: spec.name })
+					: t("login.disabled", { name: spec.name });
 		} catch (error) {
 			if (generation === this.#generation)
 				this.#message = error instanceof Error ? error.message : t("login.updateFailed");
@@ -326,7 +394,12 @@ export class LoginPanel implements Component {
 		const entries: Entry[] = [];
 		let group: string | undefined;
 		for (const row of items) {
-			const next = row.group === "search" ? t("login.groupSearch") : t("login.groupModel");
+			const next =
+				row.group === "search"
+					? t("login.groupSearch")
+					: row.group === "custom"
+						? t("login.groupCustom")
+						: t("login.groupModel");
 			if (next !== group) entries.push({ header: next });
 			group = next;
 			entries.push({ row });
@@ -342,14 +415,18 @@ export class LoginPanel implements Component {
 			const { spec, group: rowGroup } = entry.row;
 			const status = this.#state?.statuses[spec.id];
 			const enabled = this.#isEnabled(spec);
-			const modelRow = rowGroup === "model";
+			const modelRow = rowGroup === "model" || rowGroup === "custom";
 			const mark = modelRow ? (enabled ? "[x]" : "[ ]") : "   ";
-			const right = status
-				? t("login.rowStatus", {
-						source: status.source,
-						state: status.environmentConfigured ? t("login.envSet") : t("login.envUnset"),
-					})
-				: t("login.statusLoading");
+			const right = !status
+				? t("login.statusLoading")
+				: spec.customKeyless
+					? t("login.rowNoKey")
+					: !spec.envVar
+						? status.source
+						: t("login.rowStatus", {
+								source: status.source,
+								state: status.environmentConfigured ? t("login.envSet") : t("login.envUnset"),
+							});
 			const leftWidth = Math.max(1, w - 3 - visibleWidth(right));
 			const left = truncateToWidth(
 				`${mark} ${spec.name}${modelRow && isLocked(spec.id) ? t("login.alwaysOn") : ""}`,
@@ -364,9 +441,15 @@ export class LoginPanel implements Component {
 		if (showStatus) {
 			while (rows.length < this.height - 2) rows.push("");
 			const hint = selected
-				? selected.group === "search" && isModelProvider(selected.spec.id)
-					? t("login.hintShared", { name: selected.spec.name, env: selected.spec.envVar })
-					: t("login.hintEnv", { env: selected.spec.envVar })
+				? selected.group === "custom"
+					? selected.spec.customKeyless
+						? t("login.hintCustomNoKey")
+						: selected.spec.envVar
+							? t("login.hintCustomEnv", { env: selected.spec.envVar })
+							: t("login.hintCustom")
+					: selected.group === "search" && isModelProvider(selected.spec.id)
+						? t("login.hintShared", { name: selected.spec.name, env: selected.spec.envVar })
+						: t("login.hintEnv", { env: selected.spec.envVar })
 				: "";
 			rows.push(this.#message || (hint ? theme.dim(hint) : ""));
 		}
@@ -382,7 +465,17 @@ export class LoginPanel implements Component {
 	}
 	#renderKey(width: number): string[] {
 		const state = this.#status;
-		const spec = CREDENTIAL_PROVIDERS.find((item) => item.id === this.#provider) ?? CREDENTIAL_PROVIDERS[0]!;
+		const allRows = listRows(this.#custom);
+		const found =
+			allRows.find((row) => row.spec.id === this.#provider && row.group === this.#group)?.spec ??
+			allRows.find((row) => row.spec.id === this.#provider)?.spec;
+		if (!found) {
+			this.#level = "list";
+			this.#confirmingRemove = false;
+			this.#message = t("login.customRemoved", { id: plainLine(this.#provider) });
+			return this.#renderList(width);
+		}
+		const spec = found;
 		const source = state?.source === "keyless" ? t("login.sourceKeyless") : (state?.source ?? t("common.loading"));
 		const keyLength = this.#input.getValue().length;
 		// 与 Input 组件同一习语：聚焦时发射零宽硬件光标标记 + fake cursor（无硬件光标时解析为反色块）。
@@ -404,19 +497,23 @@ export class LoginPanel implements Component {
 					: t("login.tagDisabled");
 		const defaultMessage = spec.keyless
 			? t("login.keylessMessage", { name: spec.name })
-			: this.#group === "model" && !this.#isEnabled(spec)
+			: (this.#group === "model" || this.#group === "custom") && !this.#isEnabled(spec)
 				? t("login.disabledMessage")
-				: t("login.savedOverrides");
+				: this.#group === "custom" && !spec.envVar
+					? t("login.savedCustomOnly")
+					: t("login.savedOverrides");
 		const provider = t("login.provider", { name: spec.name, tag });
 		const message = this.#message || defaultMessage;
-		const environment = t("login.environment", {
-			env: spec.envVar,
-			state: state
-				? state.environmentConfigured
-					? t("login.envConfigured")
-					: t("login.envNotConfigured")
-				: t("common.loading"),
-		});
+		const environment = spec.envVar
+			? t("login.environment", {
+					env: spec.envVar,
+					state: state
+						? state.environmentConfigured
+							? t("login.envConfigured")
+							: t("login.envNotConfigured")
+						: t("common.loading"),
+				})
+			: t("login.environmentNone");
 		const sourceRow = t("login.activeSource", { source });
 		// 小窗口先保住提供方、密钥行与状态消息。
 		const rows =

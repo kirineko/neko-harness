@@ -38,6 +38,10 @@ const ERROR_RULES: Record<string, Rule> = {
 		pattern: /^Configure an? (.+?) API key\b/,
 		render: (t, m) => t("core.error.providerKeyRequired", { provider: m[1] ?? "" }),
 	},
+	PROVIDER_NOT_FOUND: {
+		pattern: /^(.+?) is no longer configured\./,
+		render: (t, m) => t("core.error.providerNotFound", { provider: m[1] ?? "" }),
+	},
 	PLAN_BUSY: { pattern: /^/, render: (t) => t("core.error.planBusy") },
 	CONTINUE_BUSY: { pattern: /^/, render: (t) => t("core.error.continueBusy") },
 	CONTINUE_UNAVAILABLE: { pattern: /^/, render: (t) => t("core.error.continueUnavailable") },

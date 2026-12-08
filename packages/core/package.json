@@ -39,6 +39,11 @@
 			"types": "./dist/credential-providers.d.ts",
 			"import": "./dist/credential-providers.js"
 		},
+		"./custom-providers": {
+			"neko-source": "./src/custom-providers.ts",
+			"types": "./dist/custom-providers.d.ts",
+			"import": "./dist/custom-providers.js"
+		},
 		"./search-providers": {
 			"neko-source": "./src/search-providers.ts",
 			"types": "./dist/search-providers.d.ts",

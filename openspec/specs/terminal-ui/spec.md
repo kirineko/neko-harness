@@ -128,7 +128,7 @@ TUI `/sessions` 与 `/session` SHALL 使用相同的当前工作区会话列表�
 
 ### Requirement: 登录配置
 
-TUI SHALL 提供 `/login` 面板，以两级结构管理凭据：第一级为 provider 列表，覆盖内置模型 provider 目录与单独分组的联网搜索凭据（Tavily 与 DeepSeek），以英语显示每项的启用状态、生效来源（含 keyless 等受限来源）与环境变量配置状态，支持过滤；第二级为所选 provider 的遮罩密钥输入、保存、移除保存值及对应申请链接引导入口。DeepSeek SHALL 同时出现在「Model providers」与「Web search」分组，两处是同一份凭据：来源与状态一致，任一处保存或移除后另一处同步，进入后是同一个密钥输入。模型 provider SHALL 可在列表中切换启用（DeepSeek 始终启用且不可取消），启用状态与 Web 同步；「Web search」分组中的项没有启用开关。密钥 MUST 通过独立输入收集，不作为命令参数或聊天内容。面板 SHALL 保留输入和状态栏，取消后恢复聊天草稿与焦点。
+TUI SHALL 提供 `/login` 面板，以两级结构管理凭据：第一级为 provider 列表，覆盖内置模型 provider 目录、已配置的自定义模型 provider（独立分组展示，并标注配置路径或 Web 编辑指引）与单独分组的联网搜索凭据（Tavily 与 DeepSeek），显示每项的启用状态、生效来源（含无密钥自定义 provider 与 keyless 等来源）与环境变量配置状态，支持过滤；第二级为所选需密钥 provider 的遮罩密钥输入、保存、移除保存值及对应引导入口（自定义无密钥 provider 在列表中可切换启用但无需进入密钥输入）。DeepSeek SHALL 同时出现在「Model providers」与「Web search」分组，两处是同一份凭据：来源与状态一致，任一处保存或移除后另一处同步，进入后是同一个密钥输入。模型 provider（含内置与自定义）SHALL 可在列表中切换启用（DeepSeek 始终启用且不可取消），启用状态与 Web 同步；「Web search」分组中的项没有启用开关。密钥 MUST 通过独立输入收集，不作为命令参数或聊天内容。面板 SHALL 保留输入和状态栏，取消后恢复聊天草稿与焦点。
 
 第二级输入非空时 ←/→ SHALL 执行光标移动；返回 provider 列表（Esc 或 Tab）MUST NOT 丢弃未保存的输入。遮罩显示 SHALL 提供可确认粘贴完整性的信息（如已输入字符数），不只渲染星号。面板持有焦点时，密钥输入行 SHALL 在插入点显示与编辑器一致的硬件光标（终端不支持时回退为反色软件光标），遮罩 MUST NOT 因光标泄露密钥内容。保存前 SHALL 自动去除首尾空白；含内部控制字符的密钥 SHALL 以具体原因拒绝。保存或移除失败 SHALL 显示服务端具体错误（不含密钥）；保存或移除成功 SHALL 短暂确认后自动关闭面板并恢复聊天焦点。移除已保存密钥 MUST 经面板内联确认后才执行。
 
@@ -141,6 +141,11 @@ TUI SHALL 提供 `/login` 面板，以两级结构管理凭据：第一级为 pr
 
 - **WHEN** 用户在 /login 列表中启用 OpenRouter，进入其输入并保存 Key
 - **THEN** OpenRouter 模型出现在 `/model` 列表中且可选；取消启用后其模型从列表消失，已保存 Key 保留
+
+#### Scenario: 管理自定义 provider 的启用与密钥
+
+- **WHEN** 用户已在 `~/.neko/providers.json` 或 Web 配置了一个需密钥的自定义 provider 与一个无密钥本地 provider，随后在 TUI 执行 `/login`
+- **THEN** 两项均出现在自定义 provider 分组中并可按 Space 切换启用；选中需密钥项按 Enter 可保存或移除 Key，选中无密钥项明确提示无需密钥
 
 #### Scenario: 锁定 DeepSeek
 
@@ -996,17 +1001,22 @@ TUI SHALL 在编辑器上方显示当前会话排队输入（最新的靠近编�
 
 ### Requirement: TUI 模型选择列表
 
-TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，只列出已启用 provider 的模型，以英语显示。列表 SHALL 按 provider 分组，输入即过滤（匹配模型名、模型 id 与 provider 名），每项显示 `provider/modelId`、上下文窗口、是否支持 Thinking 与图片，并标出当前模型。已启用但缺少 Key 的 provider 项 SHALL 标注 needs key 且不可选，提示通过 `/login` 配置。Enter 确认、Esc 取消，取消不改变会话与草稿。状态栏与页脚的模型名 SHALL 保留厂商前缀以区分不同厂商的同名模型（如 `anthropic/claude-haiku-4.5`）。
+TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，列出所有已启用内置与自定义 provider 的模型。列表 SHALL 按 provider 分组并以各自显示名展示分组头，输入即过滤（匹配模型名、模型 id 与 provider 显示名/id），每项显示 `provider/modelId`、上下文窗口、是否支持 Thinking 与图片，并标出当前模型。已启用但缺少 Key 的内置或自定义 provider 项 SHALL 标注 needs key 且不可选，提示通过 `/login` 配置；无密钥本地自定义 provider 的模型 SHALL 直接可选。Enter 确认、Esc 取消，取消不改变会话与草稿。状态栏与页脚的模型名 SHALL 保留厂商前缀以区分不同厂商的同名模型（如 `anthropic/claude-haiku-4.5` 或 `ollama/qwen2.5-coder:32b`）。当会话引用的自定义 provider 已被删除且用户提交输入时，TUI SHALL 保留草稿并提示使用 `/model` 切换模型。
 
 #### Scenario: 过滤与选择
 
-- **WHEN** 用户启用 OpenRouter 后输入 `/model`，键入 `haiku` 并按 Enter 选中某项
-- **THEN** 列表仅显示匹配模型并保持分组，确认后会话模型更新，状态栏显示服务端确认的 `provider/modelId`
+- **WHEN** 用户启用 OpenRouter 或自定义 provider `ollama` 后输入 `/model`，键入关键词并按 Enter 选中某项
+- **THEN** 列表仅显示匹配模型并按显示名保持分组，确认后会话模型更新，状态栏显示服务端确认的 `provider/modelId`
 
 #### Scenario: 缺 Key 的 provider
 
-- **WHEN** OpenRouter 已启用但未配置 Key
+- **WHEN** OpenRouter 或需密钥自定义 provider 已启用但未配置 Key
 - **THEN** 其模型项标注 needs key 且无法被确认，并提示使用 `/login` 配置
+
+#### Scenario: 已删除自定义 provider 的发送拦截
+
+- **WHEN** 会话当前模型所属自定义 provider 已被删除，用户在 TUI 提交新消息
+- **THEN** 输入被拒绝且编辑器草稿保留，提示该 provider 已不存在并引导执行 `/model` 切换模型
 
 #### Scenario: 同名模型区分
 

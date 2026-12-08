@@ -1,37 +1,49 @@
 import type { Watchable } from "@earendil-works/chord/watch";
 import { CREDENTIAL_PROVIDERS, MODEL_PROVIDERS, type NekoModelRef, type NekoSelectableModel } from "@neko-harness/core";
-import { type NekoCredentialState, type NekoDefaultModelState, safeValue, subscribeState } from "@neko-harness/gateway";
+import {
+	type NekoCredentialState,
+	type NekoCustomProvidersState,
+	type NekoDefaultModelState,
+	safeValue,
+	subscribeState,
+} from "@neko-harness/gateway";
 import type { PickerItem, PickerPanel } from "./components/picker.ts";
 import { shortcutHints } from "./components/shortcut-hints.ts";
 import { formatTokens } from "./format.ts";
 import { t } from "./i18n/index.ts";
+import { plainLine } from "./plain-text.ts";
 
 export const modelKey = (model: { provider: string; modelId: string }): string => `${model.provider}/${model.modelId}`;
 
-export const providerName = (id: string): string => CREDENTIAL_PROVIDERS.find((spec) => spec.id === id)?.name ?? id;
+export const providerName = (id: string, fallbackName?: string): string =>
+	plainLine(CREDENTIAL_PROVIDERS.find((spec) => spec.id === id)?.name ?? fallbackName ?? id);
 
-/** The gateway rejects sends with these prefixes when the current provider is disabled or has no key. */
+/** The gateway rejects sends with these prefixes when the current provider is disabled, missing, or has no key. */
 export const isProviderRejection = (message: string): boolean =>
-	/^(PROVIDER_KEY_REQUIRED|PROVIDER_DISABLED):/.test(message);
+	/^(PROVIDER_KEY_REQUIRED|PROVIDER_DISABLED|PROVIDER_NOT_FOUND):/.test(message);
 
 /** Client-side mirror of the gateway check so the draft is kept and the user gets a pointer to /login. */
 export function providerSendBlock(
 	model: { provider: string } | null | undefined,
 	credentials: NekoCredentialState | undefined,
+	customProviders?: NekoCustomProvidersState | undefined,
 ): string | undefined {
 	const status = model ? credentials?.statuses[model.provider] : undefined;
-	if (!model || !status) return undefined;
-	const name = providerName(model.provider);
+	if (!model || !status || status.enabled === undefined) return undefined;
+	const customName = customProviders?.providers.find((entry) => entry.id === model.provider)?.name;
+	const name = providerName(model.provider, customName);
 	if (status.enabled === false) return t("provider.disabled", { name });
 	if (status.source === "none") return t("provider.configure", { name });
 	return undefined;
 }
 
 /** Why a model row cannot be picked or set as default; shown when Enter/`d` lands on it. */
-const needsKeyHint = (provider: string): string => t("provider.needsKeyHint", { name: providerName(provider) });
+const needsKeyHint = (provider: string, displayName?: string): string =>
+	t("provider.needsKeyHint", { name: providerName(provider, displayName) });
 
 /**
- * Grouped /model rows: current provider first, then catalog order; models without credentials are not confirmable.
+ * Grouped /model rows: current provider first, then built-in catalog order, then custom providers alphabetically;
+ * models without credentials are not confirmable.
  * `defaultModel` is the resolved model new sessions start with, so the row the `d` key would clear is visible.
  */
 export function modelItems(
@@ -42,9 +54,16 @@ export function modelItems(
 	const currentKey = current ? modelKey(current) : undefined;
 	const defaultKey = defaultModel ? modelKey(defaultModel) : undefined;
 	const order = new Map<string, number>(MODEL_PROVIDERS.map((spec, index) => [spec.id, index + 1]));
+	const displayNames = new Map<string, string>();
+	for (const model of models) {
+		if (!displayNames.has(model.provider)) {
+			displayNames.set(model.provider, providerName(model.provider, model.providerName));
+		}
+	}
 	const rank = (provider: string) => (provider === current?.provider ? 0 : (order.get(provider) ?? order.size + 1));
 	const providers = [...new Set(models.map((model) => model.provider))].sort(
-		(a, b) => rank(a) - rank(b) || a.localeCompare(b),
+		(a, b) =>
+			rank(a) - rank(b) || (displayNames.get(a) ?? a).localeCompare(displayNames.get(b) ?? b) || a.localeCompare(b),
 	);
 	const items: PickerItem[] = [];
 	for (const provider of providers) {
@@ -54,7 +73,7 @@ export function modelItems(
 				(a, b) =>
 					Number(modelKey(b) === currentKey) - Number(modelKey(a) === currentKey) || a.name.localeCompare(b.name),
 			);
-		const name = providerName(provider);
+		const name = displayNames.get(provider) ?? providerName(provider);
 		const available = group.some((model) => model.available);
 		items.push({
 			value: `header:${provider}`,
@@ -63,6 +82,8 @@ export function modelItems(
 		});
 		for (const model of group) {
 			const key = modelKey(model);
+			const safeKey = plainLine(key);
+			const safeModelName = plainLine(model.name);
 			const image = model.input.includes("image");
 			const tags = [
 				...(key === defaultKey ? [t("provider.default")] : []),
@@ -73,11 +94,11 @@ export function modelItems(
 			];
 			items.push({
 				value: key,
-				label: `${key}${key === currentKey ? t("common.currentSuffix") : ""}${key === defaultKey ? " ★" : ""}`,
+				label: `${safeKey}${key === currentKey ? t("common.currentSuffix") : ""}${key === defaultKey ? " ★" : ""}`,
 				rightLabel: tags.join(" · "),
-				searchText: `${model.name} ${name}`,
-				description: `${model.name} | ${t("provider.context", { tokens: formatTokens(model.contextWindow) })}${model.reasoning ? ` | ${t("provider.thinking")}` : ""} | ${image ? t("provider.images") : t("provider.textOnly")}`,
-				...(model.available ? {} : { blockedHint: needsKeyHint(provider) }),
+				searchText: `${safeModelName} ${name} ${plainLine(provider)}`,
+				description: `${safeModelName} | ${t("provider.context", { tokens: formatTokens(model.contextWindow) })}${model.reasoning ? ` | ${t("provider.thinking")}` : ""} | ${image ? t("provider.images") : t("provider.textOnly")}`,
+				...(model.available ? {} : { blockedHint: needsKeyHint(provider, name) }),
 			});
 		}
 	}
@@ -125,7 +146,7 @@ export function openModelPanel(
 		const model = models.find((m) => modelKey(m) === value);
 		if (!model) return false;
 		if (!model.available) {
-			panel.hint = needsKeyHint(model.provider);
+			panel.hint = needsKeyHint(model.provider, model.providerName);
 			return true;
 		}
 		const effective = effectiveDefault();

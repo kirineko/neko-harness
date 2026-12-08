@@ -81,6 +81,13 @@ import {
 	normalizeEnabledProviders,
 	providerEnvVars,
 } from "./credentials.ts";
+import type { DiscoverCustomProviderDeps } from "./custom-provider-discovery.ts";
+import {
+	type CustomProviderDiscoverInput,
+	CustomProviderManager,
+	type CustomProviderUpsertInput,
+} from "./custom-provider-manager.ts";
+import type { CustomProvidersSnapshot, DiscoverModelsResult } from "./custom-providers.ts";
 import { type ChangeDetail, type ChangeList, type ChangeSummary, ChangeTracker } from "./file-changes.ts";
 import { ImageDetails } from "./image-metadata.ts";
 import { addDefaultImagePrompt } from "./image-prompt.ts";
@@ -244,6 +251,12 @@ export type NekoRuntimeOptions = {
 	readonly mcpTransportFactory?: McpTransportFactory;
 	/** Disable filesystem watching on mcp.json (tests). */
 	readonly mcpDisableWatch?: boolean;
+	/** Override global providers.json path; defaults to `<dirname(storagePath)>/providers.json` (isolated for memory storage). */
+	readonly customProvidersPath?: string;
+	/** Disable filesystem watching on providers.json (tests). */
+	readonly customProvidersDisableWatch?: boolean;
+	/** Inject custom fetch/env for custom provider model discovery (tests). */
+	readonly customProvidersDiscoveryDeps?: DiscoverCustomProviderDeps;
 };
 
 export type NekoRuntimeTimings = {
@@ -366,6 +379,8 @@ export type NekoSelectableModel = NekoModelInfo & { readonly available: boolean 
 
 export type NekoModelInfo = {
 	readonly provider: string;
+	/** Human-readable provider display name (built-in catalog name or custom provider name). */
+	readonly providerName?: string;
 	readonly modelId: string;
 	readonly name: string;
 	readonly contextWindow: number;
@@ -561,14 +576,23 @@ export type NekoRuntime = {
 	listModels(): NekoModelInfo[];
 	/** Models of enabled providers only, each marked with whether its provider has credentials. */
 	listSelectableModels(): Promise<NekoSelectableModel[]>;
-	/** Enabled model providers in catalog order; always includes the locked ones. */
+	/** Enabled built-in model providers in catalog order; always includes the locked ones. */
 	enabledProviders(): readonly ModelProviderId[];
-	setProviderEnabled(provider: ModelProviderId, enabled: boolean): Promise<void>;
+	setProviderEnabled(provider: string, enabled: boolean): Promise<void>;
 	/** The effective default model for new sessions and which chain link produced it. */
 	defaultModel(): Promise<NekoDefaultModelState>;
 	/** Validate and persist the user's default model (`null` clears it); applies from the next conversation creation. */
 	setDefaultModel(ref: NekoModelRef | null): Promise<void>;
-	credentialStatus(provider: CredentialProviderId): Promise<CredentialStatus>;
+	credentialStatus(provider: string): Promise<CredentialStatus>;
+	/** Current global custom model providers snapshot (sensitive headers redacted; never contains API keys). */
+	customProvidersSnapshot(): CustomProvidersSnapshot;
+	/** Subscribe to custom model provider configuration and hot-reload updates. */
+	onCustomProvidersChange(listener: (snapshot: CustomProvidersSnapshot) => void): () => void;
+	upsertCustomProvider(input: CustomProviderUpsertInput): Promise<CustomProvidersSnapshot>;
+	removeCustomProvider(id: string): Promise<CustomProvidersSnapshot>;
+	setCustomProviderEnabled(id: string, enabled: boolean): Promise<CustomProvidersSnapshot>;
+	saveCustomProvidersRawConfig(rawJson: string): Promise<CustomProvidersSnapshot>;
+	discoverCustomProviderModels(input: CustomProviderDiscoverInput): Promise<DiscoverModelsResult>;
 	/** Effective context settings (saved > config > default) with the source of every value. */
 	contextSettings(): Promise<ContextSettingsState>;
 	/** Validate and persist a patch of saved overrides (`null` clears one); applies from the next check. */
@@ -599,8 +623,8 @@ export type NekoRuntime = {
 	searchSettings(): Promise<SearchSettings>;
 	/** Persist the user's search provider choice; the next tool call uses it. */
 	setSearchProvider(provider: SearchProviderId): Promise<void>;
-	saveCredential(provider: CredentialProviderId, key: string): Promise<void>;
-	removeCredential(provider: CredentialProviderId): Promise<void>;
+	saveCredential(provider: string, key: string): Promise<void>;
+	removeCredential(provider: string): Promise<void>;
 	/** The conversation's resolved agent: effective model, thinking level, selected extension names. */
 	getAgent(id?: ConversationId): Promise<NekoAgentInfo>;
 	/** Skills available to a conversation's workspace (project > user > builtin, merged). */
@@ -656,31 +680,99 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			}
 		: credentials;
 	const models = createModels({ credentials: effectiveCredentials });
+	const unmanagedProviderIds = new Set(providers.map((p) => p.id));
 	for (const provider of builtinProviders()) if (isModelProvider(provider.id)) models.setProvider(provider);
 	for (const provider of providers) models.setProvider(provider);
 	let enabled = new Set<string>(normalizeEnabledProviders(null));
-	/** Catalog providers need to be enabled and hold credentials; extra providers passed in code are unmanaged. */
+	const storagePath = options.storagePath ?? DEFAULT_STORAGE_PATH;
+	// Memory runtimes always get an isolated temp directory so tests never read or watch the developer's real ~/.neko.
+	const memMcpDir = options.storage === "memory" ? join(tmpdir(), `neko-mem-${randomUUID()}`) : undefined;
+	const customProviders = new CustomProviderManager(models, effectiveCredentials, {
+		configPath:
+			options.customProvidersPath ??
+			(memMcpDir ? join(memMcpDir, "providers.json") : join(dirname(storagePath), "providers.json")),
+		watch: !(options.customProvidersDisableWatch || (Boolean(memMcpDir) && !options.customProvidersPath)),
+		...(options.customProvidersDiscoveryDeps ? { discoveryDeps: options.customProvidersDiscoveryDeps } : {}),
+	});
+	/** Built-in and custom providers need to exist, be enabled and hold credentials; code-injected providers are unmanaged. */
 	const guardProvider = async (ref: NekoModelRef | undefined): Promise<void> => {
-		if (!ref || !isModelProvider(ref.provider)) return;
-		const spec = credentialProvider(ref.provider);
-		if (!enabled.has(ref.provider))
+		if (!ref) return;
+		if (isModelProvider(ref.provider)) {
+			const spec = credentialProvider(ref.provider);
+			if (!enabled.has(ref.provider))
+				throw new Error(
+					`PROVIDER_DISABLED: ${spec.name} is not enabled. Enable it in /login or Web settings, or switch model.`,
+				);
+			if (!(await models.checkAuth(ref.provider)))
+				throw new Error(`PROVIDER_KEY_REQUIRED: Configure a ${spec.name} API key in /login or Web settings.`);
+			return;
+		}
+		if (unmanagedProviderIds.has(ref.provider)) return;
+		const custom = customProviders.getEntry(ref.provider);
+		if (!custom) {
 			throw new Error(
-				`PROVIDER_DISABLED: ${spec.name} is not enabled. Enable it in /login or Web settings, or switch model.`,
+				`PROVIDER_NOT_FOUND: ${ref.provider} is no longer configured. Switch model in /model or Web settings.`,
 			);
-		if (!(await models.checkAuth(ref.provider)))
-			throw new Error(`PROVIDER_KEY_REQUIRED: Configure a ${spec.name} API key in /login or Web settings.`);
+		}
+		if (!custom.enabled) {
+			throw new Error(
+				`PROVIDER_DISABLED: ${custom.config.name} is not enabled. Enable it in /login or Web settings, or switch model.`,
+			);
+		}
+		if (!models.getModel(ref.provider, ref.modelId)) {
+			throw new Error(
+				`PROVIDER_NOT_FOUND: ${custom.config.name}/${ref.modelId} is no longer configured. Switch model in /model or Web settings.`,
+			);
+		}
+		if (custom.config.auth !== "none" && !(await models.checkAuth(ref.provider))) {
+			throw new Error(`PROVIDER_KEY_REQUIRED: Configure a ${custom.config.name} API key in /login or Web settings.`);
+		}
 	};
 	const resolveLevel = (ref: NekoModelRef, level: ModelThinkingLevel) => {
 		const info = models.getModel(ref.provider, ref.modelId);
 		if (!info) throw new Error("Unknown model");
 		return clampThinkingLevel(info, level);
 	};
+	const resolveLevelOrFallback = (ref: NekoModelRef, level: ModelThinkingLevel): ModelThinkingLevel => {
+		const info = models.getModel(ref.provider, ref.modelId);
+		return info ? clampThinkingLevel(info, level) : "off";
+	};
 
 	let modelInfoCache: NekoModelInfo[] | undefined;
-	// Built once: the catalog is static, and projections look a model up on every view update.
+	let compactionFor: ReturnType<typeof createCompactionPolicy> | undefined;
+	const stopCustomProvidersCache = customProviders.subscribe(() => {
+		modelInfoCache = undefined;
+		compactionFor = undefined;
+	});
+	// Open storage before starting filesystem watchers so a locked SQLite file fails cleanly without leaks.
+	const storage = options.storage === "memory" ? new MemoryStorage() : await openNekoSqliteStorage(storagePath);
+	const closeStorage = async () => {
+		if ("close" in storage && typeof storage.close === "function") {
+			await storage.close(context).catch(() => {});
+		}
+	};
+	let images: Awaited<ReturnType<typeof createNodePiImages>>;
+	try {
+		await customProviders.start();
+		images = await createNodePiImages();
+	} catch (error) {
+		stopCustomProvidersCache();
+		customProviders.close();
+		if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
+		await closeStorage();
+		throw error;
+	}
+	const providerDisplayName = (providerId: string): string => {
+		if (isModelProvider(providerId)) return credentialProvider(providerId).name;
+		const custom = customProviders.getEntry(providerId);
+		if (custom) return custom.config.name;
+		return models.getProvider(providerId)?.name ?? providerId;
+	};
+	// Rebuilt whenever custom providers change; projections look a model up on every view update.
 	const allModels = (): NekoModelInfo[] => {
 		modelInfoCache ??= models.getModels().map((model) => ({
 			provider: model.provider,
+			providerName: providerDisplayName(model.provider),
 			modelId: model.id,
 			name: model.name,
 			contextWindow: model.contextWindow,
@@ -703,12 +795,6 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		options.shellResolver ??
 		(process.platform === "win32" ? createWindowsShellResolver({ configPath: options.shellPath }) : undefined);
 	const workspaceFiles = new WorkspaceFiles(undefined, shellResolver);
-	const storagePath = options.storagePath ?? DEFAULT_STORAGE_PATH;
-	const storage = options.storage === "memory" ? new MemoryStorage() : await openNekoSqliteStorage(storagePath);
-	const memMcpDir =
-		options.storage === "memory" && !options.mcpConfigPath && !options.mcpAuthPath
-			? join(tmpdir(), `neko-mem-mcp-${randomUUID()}`)
-			: undefined;
 	const mcp = new McpManager({
 		configPath:
 			options.mcpConfigPath ?? (memMcpDir ? join(memMcpDir, "mcp.json") : join(dirname(storagePath), "mcp.json")),
@@ -717,11 +803,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			(memMcpDir ? join(memMcpDir, "mcp-auth.json") : join(dirname(storagePath), "mcp-auth.json")),
 		baseCwd: defaultCwd,
 		...(options.mcpTransportFactory ? { transportFactory: options.mcpTransportFactory } : {}),
-		...(options.mcpDisableWatch || memMcpDir ? { disableWatch: true } : {}),
+		...(options.mcpDisableWatch || (Boolean(memMcpDir) && !options.mcpConfigPath) ? { disableWatch: true } : {}),
 	});
 
 	const registry = createRegistry();
-	registry.install(createCodingTools({ images: await createNodePiImages() }));
+	registry.install(createCodingTools({ images }));
 	registry.install(ImageDetails);
 	registry.install(AgentFileSearch);
 	const tavily = createTavilyProvider(async () => {
@@ -777,7 +863,16 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		registry.install(createMcpToolSearchExtension(hasDeferredMcp));
 		registry.install(createMcpExtension(mcp));
 	};
-	await mcp.start();
+	await mcp.start().catch(async (error) => {
+		stopCustomProvidersCache();
+		customProviders.close();
+		await mcp.close().catch(() => {});
+		if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
+		await codemode.close().catch(() => {});
+		await workspaceFiles.close().catch(() => {});
+		await closeStorage();
+		throw error;
+	});
 	syncMcpExtensions();
 	const stopMcpTools = mcp.onToolsChange(() => syncMcpExtensions());
 	for (const extension of options.extensions ?? []) registry.install(extension);
@@ -787,38 +882,12 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 
 	let savedContext: SavedContextSettings = emptySavedContextSettings();
 	let contextState = resolveContextSettings(options.contextSettings, savedContext);
-	// The whole catalog, enabled or not: a session may still use a model of a disabled provider, and each model's
-	// threshold depends only on its own window.
-	const compactionFor = createCompactionPolicy(
-		new Map(allModels().map((model) => [`${model.provider}/${model.modelId}`, model.contextWindow])),
-	);
-	const harness = await Harness.open(
-		storage,
-		{
-			models,
-			// Model vendors that only accept Pi's client are the reason for this; it matches Pi's default today, and
-			// stating it keeps an upstream change of that default from silently changing what neko sends.
-			identity: { userAgent: "detailed", attribution: PI_ATTRIBUTION },
-			registry,
-			settings: {
-				...(options.timings?.retryBaseDelayMs === undefined
-					? {}
-					: { retry: { baseDelayMs: options.timings.retryBaseDelayMs } }),
-				// Read at every use, so a saved change applies from the next threshold check without a restart.
-				get compaction() {
-					return compactionFor(contextState);
-				},
-			},
-			onReport: (report) => options.onReport?.(report.error, report),
-			conversationCreated: async (tx, record) => {
-				(await tx.doc(SessionMetadataDoc, record.id)).createdAt = Date.now();
-			},
-			env: ({ cwd }) => workspaceFiles.env(executionWorkspace(cwd)),
-		},
-		context,
-	);
+	let openedHarness: Harness | undefined;
+	let rootConversation!: Conversation;
+	let changes!: ChangeTracker;
+	let existing: ConversationRecord[] = [];
 	const scanConversations = () =>
-		harness.commit(async (tx) => {
+		openedHarness!.commit(async (tx) => {
 			const records: ConversationRecord[] = [];
 			let cursor: Cursor | undefined;
 			do {
@@ -828,63 +897,97 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			} while (cursor);
 			return records;
 		}, context);
-	approvals = new ToolApprovals(harness, context);
-	questions = new UserQuestions(harness, context);
-	plans = new PlanService(harness, context);
-	const changes = new ChangeTracker(harness, context);
-	const existing = await scanConversations();
-	questions.track(...existing.map((r) => r.id));
-	approvals.track(...existing.map((r) => r.id));
 
 	try {
+		openedHarness = await Harness.open(
+			storage,
+			{
+				models,
+				// Model vendors that only accept Pi's client are the reason for this; it matches Pi's default today, and
+				// stating it keeps an upstream change of that default from silently changing what neko sends.
+				identity: { userAgent: "detailed", attribution: PI_ATTRIBUTION },
+				registry,
+				settings: {
+					...(options.timings?.retryBaseDelayMs === undefined
+						? {}
+						: { retry: { baseDelayMs: options.timings.retryBaseDelayMs } }),
+					// Read at every use, so saved context changes and hot-reloaded custom models apply without a restart.
+					get compaction() {
+						compactionFor ??= createCompactionPolicy(
+							new Map(allModels().map((model) => [`${model.provider}/${model.modelId}`, model.contextWindow])),
+						);
+						return compactionFor(contextState);
+					},
+				},
+				onReport: (report) => options.onReport?.(report.error, report),
+				conversationCreated: async (tx, record) => {
+					(await tx.doc(SessionMetadataDoc, record.id)).createdAt = Date.now();
+				},
+				env: ({ cwd }) => workspaceFiles.env(executionWorkspace(cwd)),
+			},
+			context,
+		);
+		approvals = new ToolApprovals(openedHarness, context);
+		questions = new UserQuestions(openedHarness, context);
+		plans = new PlanService(openedHarness, context);
+		changes = new ChangeTracker(openedHarness, context);
+		existing = await scanConversations();
+		questions.track(...existing.map((r) => r.id));
+		approvals.track(...existing.map((r) => r.id));
+
 		await installSubagentCoordinator(
-			harness,
+			openedHarness,
 			existing.map((r) => r.id),
 			context,
 		);
 		await removeMainOnlyTools(
-			harness,
+			openedHarness,
 			existing.map((r) => r.id),
 			context,
 		);
 		await prepareApprovalConversations(
-			harness,
+			openedHarness,
 			existing.map((r) => r.id),
 			approvalExtension,
 			context,
 		);
 		for (const record of existing) {
-			const target = await harness.conversation(record.id, context);
+			const target = await openedHarness.conversation(record.id, context);
 			if (target) {
 				savedWorkspace((await target.agent(context)).cwd);
-				if (!(await harness.snapshot(SessionMetadataDoc, record.id, context))?.createdAt)
+				if (!(await openedHarness.snapshot(SessionMetadataDoc, record.id, context))?.createdAt)
 					throw new Error(
 						"Unsupported session metadata format; use a new storage file. Existing data was not deleted.",
 					);
 			}
 		}
+		await questions.reconcileAll();
+		await approvals.reconcileAll();
+		// Root conversation: the launch-time effective default (CLI --model wins over the config/built-in
+		// base), matching the pre-split `options.model ?? fileConfig.defaultModel ?? DEFAULT_MODEL` behavior.
+		const rootModel = modelOverride ?? model;
+		rootConversation = await openedHarness.root(context, {
+			agent: {
+				model: rootModel,
+				thinkingLevel: resolveLevel(rootModel, options.thinkingLevel ?? "high"),
+				cwd: defaultCwd,
+				...turnLimit,
+			},
+		});
 	} catch (error) {
+		stopCustomProvidersCache();
+		customProviders.close();
 		stopMcpTools();
 		await mcp.close();
 		if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
 		await codemode.close();
 		await workspaceFiles.close();
-		await harness.close(context);
+		if (openedHarness) await openedHarness.close(context);
+		else await closeStorage();
 		throw error;
 	}
-	await questions.reconcileAll();
-	await approvals.reconcileAll();
-	// Root conversation: the launch-time effective default (CLI --model wins over the config/built-in
-	// base), matching the pre-split `options.model ?? fileConfig.defaultModel ?? DEFAULT_MODEL` behavior.
-	const rootModel = modelOverride ?? model;
-	const conversation = await harness.root(context, {
-		agent: {
-			model: rootModel,
-			thinkingLevel: resolveLevel(rootModel, options.thinkingLevel ?? "high"),
-			cwd: defaultCwd,
-			...turnLimit,
-		},
-	});
+	const harness = openedHarness;
+	const conversation = rootConversation;
 	enabled = new Set(
 		normalizeEnabledProviders((await harness.snapshot(ProviderSettingsDoc, conversation.id, context))?.enabled),
 	);
@@ -1610,12 +1713,17 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const savedDefault = (await harness.snapshot(DefaultModelDoc, conversation.id, context))?.model ?? null;
 			const effective = createOptions?.model ?? modelOverride ?? savedDefault ?? model;
 			const mode = (await codemodeState()).effective.mode;
+			const requestedThinking = createOptions?.thinkingLevel ?? options.thinkingLevel ?? "high";
+			const fromSavedDefault = !createOptions?.model && !modelOverride && savedDefault !== null;
+			const thinkingLevel = fromSavedDefault
+				? resolveLevelOrFallback(effective, requestedThinking)
+				: resolveLevel(effective, requestedThinking);
 			const created = await harness.createConversation(
 				{
 					ownership: { kind: "ownerless" },
 					agent: {
 						model: effective,
-						thinkingLevel: resolveLevel(effective, createOptions?.thinkingLevel ?? options.thinkingLevel ?? "high"),
+						thinkingLevel,
 						cwd: workspace.path,
 						...turnLimit,
 						...agentChangeFor({ plan: "normal", codemode: mode, role: "main" }),
@@ -1652,6 +1760,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				if (!targetModel) throw new Error("Unknown model");
 				if (change.model && isModelProvider(ref.provider) && !enabled.has(ref.provider))
 					throw new Error(`PROVIDER_DISABLED: ${credentialProvider(ref.provider).name} is not enabled.`);
+				if (change.model && customProviders.has(ref.provider) && !customProviders.isEnabled(ref.provider))
+					throw new Error(`PROVIDER_DISABLED: ${customProviders.getEntry(ref.provider)!.config.name} is not enabled.`);
 				await session.conversation.configure(
 					{ model: ref, thinkingLevel: clampThinkingLevel(targetModel, change.thinkingLevel ?? current.thinkingLevel) },
 					context,
@@ -1660,6 +1770,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			});
 		},
 		async credentialStatus(provider) {
+			if (customProviders.has(provider)) {
+				return customProviders.credentialStatus(provider);
+			}
 			const spec = credentialProvider(provider);
 			const saved = await credentials.read(spec.id);
 			const savedConfigured = saved?.type === "api_key" && Boolean(saved.key);
@@ -1678,6 +1791,13 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 								: "none",
 			};
 		},
+		customProvidersSnapshot: () => customProviders.snapshot(),
+		onCustomProvidersChange: (listener) => customProviders.subscribe(listener),
+		upsertCustomProvider: (input) => customProviders.upsertProvider(input),
+		removeCustomProvider: (id) => customProviders.removeProvider(id),
+		setCustomProviderEnabled: (id, value) => customProviders.setEnabled(id, value),
+		saveCustomProvidersRawConfig: (rawJson) => customProviders.saveRawConfig(rawJson),
+		discoverCustomProviderModels: (input) => customProviders.discoverModels(input),
 		async contextSettings() {
 			return contextState;
 		},
@@ -1724,7 +1844,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			searchProvider = provider;
 		},
 		async saveCredential(provider, key) {
-			const spec = credentialProvider(provider);
+			const id = customProviders.has(provider) ? provider : credentialProvider(provider).id;
 			if (
 				typeof key !== "string" ||
 				!key.trim() ||
@@ -1733,15 +1853,15 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			)
 				throw new Error("Enter a valid API key.");
 			try {
-				await credentials.modify(spec.id, async () => ({ type: "api_key", key: key.trim() }));
+				await credentials.modify(id, async () => ({ type: "api_key", key: key.trim() }));
 			} catch {
 				throw new Error("Cannot save API key.");
 			}
 		},
 		async removeCredential(provider) {
-			const spec = credentialProvider(provider);
+			const id = customProviders.has(provider) ? provider : credentialProvider(provider).id;
 			try {
-				await credentials.delete(spec.id);
+				await credentials.delete(id);
 			} catch {
 				throw new Error("Cannot remove API key.");
 			}
@@ -1753,10 +1873,22 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const availability = new Map<string, boolean>();
 			const result: NekoSelectableModel[] = [];
 			for (const info of allModels()) {
-				const managed = isModelProvider(info.provider);
-				if (managed && !enabled.has(info.provider)) continue;
-				if (!availability.has(info.provider))
-					availability.set(info.provider, !managed || Boolean(await models.checkAuth(info.provider)));
+				const builtin = isModelProvider(info.provider);
+				const custom = customProviders.getEntry(info.provider);
+				if (builtin && !enabled.has(info.provider)) continue;
+				if (custom && !custom.enabled) continue;
+				if (!availability.has(info.provider)) {
+					if (builtin) {
+						availability.set(info.provider, Boolean(await models.checkAuth(info.provider)));
+					} else if (custom) {
+						availability.set(
+							info.provider,
+							custom.config.auth === "none" || Boolean(await models.checkAuth(info.provider)),
+						);
+					} else {
+						availability.set(info.provider, true);
+					}
+				}
 				result.push({ ...info, available: availability.get(info.provider) ?? false });
 			}
 			return result;
@@ -1765,8 +1897,12 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			return MODEL_PROVIDERS.map((item) => item.id).filter((id) => enabled.has(id));
 		},
 		async setProviderEnabled(provider, value) {
-			if (!isModelProvider(provider)) throw new Error("Unknown model provider.");
 			if (typeof value !== "boolean") throw new Error("Enabled must be a boolean.");
+			if (customProviders.has(provider)) {
+				await customProviders.setEnabled(provider, value);
+				return;
+			}
+			if (!isModelProvider(provider)) throw new Error("Unknown model provider.");
 			if (!value && LOCKED_PROVIDERS.includes(provider)) throw new Error("DeepSeek is always enabled.");
 			const next = new Set(enabled);
 			if (value) next.add(provider);
@@ -1789,6 +1925,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				if (!models.getModel(ref.provider, ref.modelId)) throw new Error("Unknown model");
 				if (isModelProvider(ref.provider) && !enabled.has(ref.provider))
 					throw new Error(`PROVIDER_DISABLED: ${credentialProvider(ref.provider).name} is not enabled.`);
+				if (customProviders.has(ref.provider) && !customProviders.isEnabled(ref.provider))
+					throw new Error(`PROVIDER_DISABLED: ${customProviders.getEntry(ref.provider)!.config.name} is not enabled.`);
 			}
 			await harness.commit(async (tx) => {
 				(await tx.doc(DefaultModelDoc, conversation.id)).model = ref;
@@ -1828,7 +1966,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			registry.install(extension);
 		},
 		async close() {
-			// Stop MCP servers & loopback listeners and codemode workers before closing the Harness.
+			// Stop MCP servers & loopback listeners, custom provider watcher and codemode workers before closing the Harness.
+			stopCustomProvidersCache();
+			customProviders.close();
 			stopMcpTools();
 			await mcp.close();
 			if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});

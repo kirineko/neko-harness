@@ -1,5 +1,6 @@
 import { MODEL_PROVIDERS } from "@neko-harness/core/credential-providers";
 import { useEffect, useState } from "react";
+import { CustomProvidersPanel } from "../components/custom-providers-panel";
 import { ProviderCombobox } from "../components/provider-combobox";
 import { ProviderCredentialCard } from "../components/provider-credential-card";
 import { SettingsShell } from "../components/settings-shell";
@@ -9,29 +10,80 @@ import type { ProviderOption } from "../lib/providers";
 import { useNekoState } from "../lib/store";
 
 type ProviderSpec = (typeof MODEL_PROVIDERS)[number];
+type SettingsTab = "builtin" | "custom";
 
 const HASH_PREFIX = "credential-";
 
-function providerFromHash(): string {
+function hashProviderId(): string {
 	const hash = typeof window === "undefined" ? "" : window.location.hash.slice(1);
-	const id = hash.startsWith(HASH_PREFIX) ? hash.slice(HASH_PREFIX.length) : "";
+	return hash.startsWith(HASH_PREFIX) ? hash.slice(HASH_PREFIX.length) : "";
+}
+
+function builtinFromHash(): string {
+	const id = hashProviderId();
 	return MODEL_PROVIDERS.some((spec) => spec.id === id) ? id : "deepseek";
 }
 
+function initialTab(customIds: readonly string[]): SettingsTab {
+	const id = hashProviderId();
+	if (!id) return "builtin";
+	if (MODEL_PROVIDERS.some((spec) => spec.id === id)) return "builtin";
+	if (customIds.includes(id)) return "custom";
+	return "builtin";
+}
+
 export function SettingsPage() {
-	const { credentials, phase } = useNekoState();
+	const { credentials, customProviders, phase } = useNekoState();
 	const t = useT();
 	const ready = phase === "ready" && credentials !== null;
-	const [selected, setSelected] = useState(providerFromHash);
+	const customIds = customProviders?.providers.map((entry) => entry.id) ?? [];
+	const customIdKey = customIds.join(",");
+	const [tab, setTab] = useState<SettingsTab>(() => initialTab(customIds));
+	const [selected, setSelected] = useState(builtinFromHash);
+	const [highlightCustom, setHighlightCustom] = useState<string | undefined>(() => {
+		const id = hashProviderId();
+		return id && !MODEL_PROVIDERS.some((spec) => spec.id === id) ? id : undefined;
+	});
+
 	useEffect(() => {
-		const sync = () => setSelected(providerFromHash());
-		window.addEventListener("hashchange", sync);
-		window.addEventListener("popstate", sync);
-		return () => {
-			window.removeEventListener("hashchange", sync);
-			window.removeEventListener("popstate", sync);
+		const knownCustom = new Set(customIdKey ? customIdKey.split(",") : []);
+		const id = hashProviderId();
+		if (id && knownCustom.has(id)) {
+			setTab("custom");
+			setHighlightCustom(id);
+		}
+	}, [customIdKey]);
+
+	useEffect(() => {
+		const knownCustom = new Set(customIdKey ? customIdKey.split(",") : []);
+		const onHash = () => {
+			const id = hashProviderId();
+			if (!id) return;
+			if (MODEL_PROVIDERS.some((spec) => spec.id === id)) {
+				setTab("builtin");
+				setSelected(id);
+				setHighlightCustom(undefined);
+			} else if (knownCustom.has(id)) {
+				setTab("custom");
+				setHighlightCustom(id);
+			}
 		};
-	}, []);
+		window.addEventListener("hashchange", onHash);
+		window.addEventListener("popstate", onHash);
+		return () => {
+			window.removeEventListener("hashchange", onHash);
+			window.removeEventListener("popstate", onHash);
+		};
+	}, [customIdKey]);
+
+	function switchTab(next: SettingsTab) {
+		setTab(next);
+		if (next === "builtin") setHighlightCustom(undefined);
+		if (window.location.hash.startsWith(`#${HASH_PREFIX}`)) {
+			window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+		}
+	}
+
 	const spec: ProviderSpec = MODEL_PROVIDERS.find((item) => item.id === selected) ?? MODEL_PROVIDERS[0];
 	const enabledOf = (item: ProviderSpec) => credentials?.statuses[item.id]?.enabled !== false;
 	const options: ProviderOption[] = MODEL_PROVIDERS.map((item) => {
@@ -50,12 +102,14 @@ export function SettingsPage() {
 		};
 	});
 	const enabledCount = MODEL_PROVIDERS.filter(enabledOf).length;
+	const customCount = customProviders?.providers.length ?? 0;
 	const hasCredentials = credentials !== null;
 	useEffect(() => {
-		if (hasCredentials && window.location.hash === `#${HASH_PREFIX}${selected}`) {
+		if (tab === "builtin" && hasCredentials && window.location.hash === `#${HASH_PREFIX}${selected}`) {
 			document.getElementById(`${HASH_PREFIX}${selected}`)?.scrollIntoView?.({ block: "center" });
 		}
-	}, [hasCredentials, selected]);
+	}, [tab, hasCredentials, selected]);
+
 	return (
 		<SettingsShell active="credentials">
 			<div className="mx-auto w-full max-w-4xl px-5 pt-6 pb-3">
@@ -66,34 +120,71 @@ export function SettingsPage() {
 					</span>
 				</div>
 				<p className="mt-1 text-sm text-ink-500">{t("settings.credentials.intro")}</p>
+				<div
+					role="tablist"
+					aria-label={t("settings.credentials.tabLabel")}
+					className="mt-3 inline-flex max-w-full rounded-full border border-sakura-200 bg-surface p-0.5"
+				>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={tab === "builtin"}
+						onClick={() => switchTab("builtin")}
+						className={`focus-neko rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+							tab === "builtin" ? "bg-sakura-100 text-sakura-800" : "text-ink-600 hover:text-ink-900"
+						}`}
+					>
+						{t("settings.credentials.tabBuiltin")} ({enabledCount}/{MODEL_PROVIDERS.length})
+					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={tab === "custom"}
+						onClick={() => switchTab("custom")}
+						className={`focus-neko rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+							tab === "custom" ? "bg-sakura-100 text-sakura-800" : "text-ink-600 hover:text-ink-900"
+						}`}
+					>
+						{t("settings.credentials.tabCustom")} ({customCount})
+					</button>
+				</div>
 			</div>
 			<main className="mx-auto w-full max-w-4xl px-5 pb-8">
-				<div className="flex flex-col gap-4">
-					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<div className="w-full min-w-0 sm:w-80">
-							<ProviderCombobox
-								label={t("settings.credentials.providerLabel")}
-								options={options}
-								value={spec.id}
-								onChange={setSelected}
-							/>
+				{tab === "builtin" ? (
+					<div className="flex flex-col gap-4">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<div className="w-full min-w-0 sm:w-80">
+								<ProviderCombobox
+									label={t("settings.credentials.providerLabel")}
+									options={options}
+									value={spec.id}
+									onChange={setSelected}
+								/>
+							</div>
+							<span className="text-xs text-ink-500">
+								{t("settings.credentials.enabledCount", { enabled: enabledCount, total: MODEL_PROVIDERS.length })}
+							</span>
 						</div>
-						<span className="text-xs text-ink-500">
-							{t("settings.credentials.enabledCount", { enabled: enabledCount, total: MODEL_PROVIDERS.length })}
-						</span>
+						<ProviderCredentialCard
+							key={spec.id}
+							spec={spec}
+							status={credentials?.statuses[spec.id]}
+							ready={ready}
+							enable={{
+								enabled: enabledOf(spec),
+								locked: spec.id === "deepseek",
+								onChange: (value) => appActions.setProviderEnabled(spec.id, value),
+							}}
+						/>
 					</div>
-					<ProviderCredentialCard
-						key={spec.id}
-						spec={spec}
-						status={credentials?.statuses[spec.id]}
+				) : (
+					<CustomProvidersPanel
+						state={customProviders}
+						credentials={credentials}
 						ready={ready}
-						enable={{
-							enabled: enabledOf(spec),
-							locked: spec.id === "deepseek",
-							onChange: (value) => appActions.setProviderEnabled(spec.id, value),
-						}}
+						highlightId={highlightCustom}
 					/>
-				</div>
+				)}
 			</main>
 		</SettingsShell>
 	);

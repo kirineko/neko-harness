@@ -78,6 +78,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String errorProviderNotFound(String provider) {
+    return 'PROVIDER_NOT_FOUND: $provider is no longer configured. Switch model in /model or Web settings';
+  }
+
+  @override
   String get errorPlanBusy =>
       'PLAN_BUSY: Wait for the current run to finish or stop it first';
 

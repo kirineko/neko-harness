@@ -6,6 +6,8 @@ import type {
 	NekoBrowseOptions,
 	NekoCodemodeSettingsState,
 	NekoContextSettingsPatch,
+	NekoCustomProviderConfigInput,
+	NekoDiscoverModelsInput,
 	NekoMcpServerConfigInput,
 	WirePlanDecision,
 	WireQuestionResponse,
@@ -138,6 +140,7 @@ export function startNekoApp(): void {
 				onContextSettings: storeActions.setContextSettings,
 				onCodemodeSettings: storeActions.setCodemodeSettings,
 				onMcp: storeActions.setMcp,
+				onCustomProviders: storeActions.setCustomProviders,
 				onDefaultModel: storeActions.setDefaultModel,
 				onWorkspaces: (state) => storeActions.setWorkspaces(state.workspaces),
 				onWorkspace: storeActions.setWorkspace,
@@ -232,6 +235,27 @@ export const appActions = {
 	},
 	signOutMcpServer(server: string) {
 		return requireConnection().signOutMcpServer(server);
+	},
+	upsertCustomProvider(input: {
+		id: string;
+		config: NekoCustomProviderConfigInput;
+		apiKey?: string;
+		removeApiKey?: boolean;
+		createOnly?: boolean;
+	}) {
+		return requireConnection().upsertCustomProvider(input);
+	},
+	removeCustomProvider(id: string) {
+		return requireConnection().removeCustomProvider(id);
+	},
+	setCustomProviderEnabled(id: string, enabled: boolean) {
+		return requireConnection().setCustomProviderEnabled(id, enabled);
+	},
+	saveCustomProvidersRawConfig(rawJson: string) {
+		return requireConnection().saveCustomProvidersRawConfig(rawJson);
+	},
+	discoverCustomProviderModels(input: NekoDiscoverModelsInput) {
+		return requireConnection().discoverCustomProviderModels(input);
 	},
 	resetContextSettings() {
 		return requireConnection().resetContextSettings();

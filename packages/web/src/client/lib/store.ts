@@ -6,6 +6,7 @@ import type {
 	NekoCodemodeSettingsState,
 	NekoContextSettingsState,
 	NekoCredentialState,
+	NekoCustomProvidersState,
 	NekoDefaultModelState,
 	NekoMcpState,
 	NekoSearchSettingsState,
@@ -53,6 +54,7 @@ export type NekoState = {
 	contextSettings: NekoContextSettingsState | null;
 	codemodeSettings: NekoCodemodeSettingsState | null;
 	mcp: NekoMcpState | null;
+	customProviders: NekoCustomProvidersState | null;
 	/** 新建会话的默认模型（neko.default-model 订阅，实时）；null = 未连接。 */
 	defaultModel: NekoDefaultModelState | null;
 	workspaceRoot: string;
@@ -80,6 +82,7 @@ let state: NekoState = {
 	contextSettings: null,
 	codemodeSettings: null,
 	mcp: null,
+	customProviders: null,
 	defaultModel: null,
 	workspaceRoot: "",
 	workspaces: [],
@@ -144,6 +147,10 @@ export const storeActions = {
 	setMcp(mcp: NekoMcpState | null): void {
 		if (mcp && state.mcp && mcp.revision < state.mcp.revision) return;
 		emit({ ...state, mcp });
+	},
+	setCustomProviders(customProviders: NekoCustomProvidersState | null): void {
+		if (customProviders && state.customProviders && customProviders.revision < state.customProviders.revision) return;
+		emit({ ...state, customProviders });
 	},
 	setContextSettings(contextSettings: NekoContextSettingsState | null): void {
 		if (contextSettings && state.contextSettings && contextSettings.revision < state.contextSettings.revision) return;

@@ -13,7 +13,6 @@ import type {
 	ChatItem,
 	ChatView,
 	CodemodeView,
-	CredentialProviderId,
 	NekoModelRef,
 	StreamingToolCall,
 	StreamingView,
@@ -649,6 +648,7 @@ class NekoTuiApp {
 		const blocked = providerSendBlock(
 			this.#lastView?.agent.model,
 			safeValue(this.#gateway.client.credentials.snapshot),
+			safeValue(this.#gateway.client.customProviders.snapshot),
 		);
 		if (blocked) {
 			this.#editor.setText(text);
@@ -1259,10 +1259,14 @@ class NekoTuiApp {
 			});
 		return { consume: true };
 	}
-	#showLogin(initial?: { provider: CredentialProviderId; group: "model" | "search" }): void {
+	#showLogin(initial?: { provider: string; group: "model" | "custom" | "search" }): void {
 		if (this.#panel.open || this.#login.open) return;
 		const service = this.#gateway.client.credentials;
-		this.#login.show(safeValue(service.snapshot), (fn) => subscribeState(service.snapshot, fn), initial);
+		const custom = this.#gateway.client.customProviders;
+		this.#login.show(safeValue(service.snapshot), (fn) => subscribeState(service.snapshot, fn), initial, {
+			state: safeValue(custom.snapshot),
+			subscribe: (fn) => subscribeState(custom.snapshot, fn),
+		});
 		this.#ui.setFocus(this.#login);
 	}
 	#showSearch(): void {

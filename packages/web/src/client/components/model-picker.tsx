@@ -70,7 +70,7 @@ function ModelForm(props: {
 	onClose: () => void;
 }) {
 	const t = useT();
-	const { models, credentials, defaultModel } = useNekoState();
+	const { models, credentials, customProviders, defaultModel } = useNekoState();
 	const [selected, setSelected] = useState<NekoSelectableModel | null>(props.current);
 	const [level, setLevel] = useState<ModelThinkingLevel>(props.level as ModelThinkingLevel);
 	const [query, setQuery] = useState("");
@@ -88,7 +88,8 @@ function ModelForm(props: {
 	}));
 	const searching = query.trim().length > 0;
 	const visible = searching ? groupModels(models, query) : allGroups.filter((group) => group.provider === providerId);
-	const issue = providerIssue(credentials, props.currentRef.provider);
+	const issue = providerIssue(credentials, props.currentRef.provider, customProviders, models);
+	const currentProviderName = providerName(props.currentRef.provider, customProviders);
 	async function apply() {
 		if (pending.current || !selected) return;
 		pending.current = true;
@@ -129,15 +130,19 @@ function ModelForm(props: {
 				{issue && (
 					<p role="alert" className="rounded-xl bg-sakura-50 px-3 py-2 text-sm text-sakura-800">
 						{issue === "disabled"
-							? t("picker.issueDisabled", { provider: providerName(props.currentRef.provider) })
-							: t("picker.issueKey", { provider: providerName(props.currentRef.provider) })}{" "}
-						<Link
-							to="/settings"
-							hash={`credential-${props.currentRef.provider}`}
-							className="focus-neko rounded underline"
-						>
-							{t("picker.goSettings")}
-						</Link>
+							? t("picker.issueDisabled", { provider: currentProviderName })
+							: issue === "missing-provider"
+								? t("picker.issueMissing", { provider: currentProviderName })
+								: t("picker.issueKey", { provider: currentProviderName })}{" "}
+						{issue !== "missing-provider" && (
+							<Link
+								to="/settings"
+								hash={`credential-${props.currentRef.provider}`}
+								className="focus-neko rounded underline"
+							>
+								{t("picker.goSettings")}
+							</Link>
+						)}
 					</p>
 				)}
 				<div className="space-y-2">

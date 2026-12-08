@@ -95,6 +95,13 @@ it("maps every error code of the core fixture, keeping the code prefix and the p
 	expect(localizeError("PROVIDER_KEY_REQUIRED: Configure an OpenAI API key in /login or Web settings.")).toBe(
 		t("core.error.providerKeyRequiredAn", { name: "OpenAI" }),
 	);
+	expect(
+		localizeError("PROVIDER_NOT_FOUND: ollama is no longer configured. Switch model in /model or Web settings."),
+	).toBe(t("core.error.providerNotFound", { name: "ollama" }));
+	setLanguage("en");
+	expect(
+		localizeError("PROVIDER_NOT_FOUND: ollama is no longer configured. Switch model in /model or Web settings."),
+	).toBe("PROVIDER_NOT_FOUND: ollama is no longer configured. Use /model to switch model.");
 });
 
 it("returns the original text when nothing matches", () => {

@@ -9,6 +9,7 @@ import {
 	createNekoRuntime,
 	DEFAULT_SKILL_MARKET_URL,
 	DEFAULT_STORAGE_PATH,
+	type DiscoverCustomProviderDeps,
 	loadNekoConfig,
 	type McpTransportFactory,
 	type NekoModelRef,
@@ -61,6 +62,9 @@ export type NekoGatewayOptions = {
 	readonly mcpAuthPath?: string;
 	readonly mcpTransportFactory?: McpTransportFactory;
 	readonly mcpDisableWatch?: boolean;
+	readonly customProvidersPath?: string;
+	readonly customProvidersDisableWatch?: boolean;
+	readonly customProvidersDiscoveryDeps?: DiscoverCustomProviderDeps;
 	/** 技能市场 API 地址；缺省读取配置 skills.marketUrl，再回落官方市场。 */
 	readonly marketUrl?: string;
 	// —— 网关监听地址 ——
@@ -172,6 +176,13 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 		...(options.mcpAuthPath !== undefined ? { mcpAuthPath: options.mcpAuthPath } : {}),
 		...(options.mcpTransportFactory !== undefined ? { mcpTransportFactory: options.mcpTransportFactory } : {}),
 		...(options.mcpDisableWatch !== undefined ? { mcpDisableWatch: options.mcpDisableWatch } : {}),
+		...(options.customProvidersPath !== undefined ? { customProvidersPath: options.customProvidersPath } : {}),
+		...(options.customProvidersDisableWatch !== undefined
+			? { customProvidersDisableWatch: options.customProvidersDisableWatch }
+			: {}),
+		...(options.customProvidersDiscoveryDeps !== undefined
+			? { customProvidersDiscoveryDeps: options.customProvidersDiscoveryDeps }
+			: {}),
 	});
 	try {
 		return await bindGateway(runtime, {

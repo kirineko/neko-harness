@@ -10,6 +10,7 @@ import {
 	NekoCodemodeSettings,
 	NekoContextSettings,
 	NekoCredentials,
+	NekoCustomProviders,
 	NekoDefaultModel,
 	NekoMcp,
 	NekoModels,
@@ -291,6 +292,7 @@ export type NekoGatewayConnection = {
 	readonly codemodeSettings: NekoCodemodeSettings;
 	readonly defaultModel: NekoDefaultModel;
 	readonly mcp: NekoMcp;
+	readonly customProviders: NekoCustomProviders;
 	readonly skillMarket: NekoSkillMarket;
 	readonly attachment: NekoAttachment | undefined;
 	ready(signal?: AbortSignal): Promise<void>;
@@ -339,6 +341,7 @@ export function createGatewayConnection(
 			codemodeSettings = get(NekoCodemodeSettings),
 			defaultModel = get(NekoDefaultModel),
 			mcp = get(NekoMcp),
+			customProviders = get(NekoCustomProviders),
 			skillMarket = get(NekoSkillMarket);
 		keep.push(
 			subscribeState(directory.snapshot, () => {}),
@@ -349,6 +352,7 @@ export function createGatewayConnection(
 			subscribeState(codemodeSettings.snapshot, () => {}),
 			subscribeState(defaultModel.snapshot, () => {}),
 			subscribeState(mcp.snapshot, () => {}),
+			subscribeState(customProviders.snapshot, () => {}),
 		);
 		return {
 			directory,
@@ -362,6 +366,7 @@ export function createGatewayConnection(
 			codemodeSettings,
 			defaultModel,
 			mcp,
+			customProviders,
 			skillMarket,
 		};
 	}
@@ -388,6 +393,7 @@ export function createGatewayConnection(
 			codemodeSettings,
 			defaultModel,
 			mcp,
+			customProviders,
 			workspaceFiles,
 			skillMarket,
 		} = services();
@@ -403,6 +409,7 @@ export function createGatewayConnection(
 				codemodeSettings,
 				defaultModel,
 				mcp,
+				customProviders,
 				workspaceFiles,
 				skillMarket,
 			].map((ref) => waitForLive(ref, signal, readyTimeoutMs)),
@@ -458,6 +465,9 @@ export function createGatewayConnection(
 		},
 		get mcp() {
 			return services().mcp;
+		},
+		get customProviders() {
+			return services().customProviders;
 		},
 		get skillMarket() {
 			return services().skillMarket;

@@ -1,3 +1,5 @@
+import { isModelProvider } from "@neko-harness/core";
+
 /** 1234 -> "1.2k", 3456000 -> "3.5M"。 */
 export function formatTokens(tokens: number): string {
 	if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -5,8 +7,10 @@ export function formatTokens(tokens: number): string {
 	return String(tokens);
 }
 
-/** Drops the provider but keeps the vendor, so `openrouter/anthropic/x` shows as `anthropic/x`. */
+/** Drops built-in provider prefixes while keeping vendor or custom provider prefixes. */
 export function modelDisplayName(model: string): string {
 	const slash = model.indexOf("/");
-	return slash < 0 || slash === model.length - 1 ? model : model.slice(slash + 1);
+	if (slash < 0 || slash === model.length - 1) return model;
+	const provider = model.slice(0, slash);
+	return isModelProvider(provider) ? model.slice(slash + 1) : model;
 }

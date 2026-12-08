@@ -56,6 +56,8 @@ Keys can come from environment variables instead (`DEEPSEEK_API_KEY`, `OPENROUTE
 
 **Other providers.** Besides DeepSeek there are 31 API-key providers (OpenRouter, OpenCode Go / Zen, OpenAI, Google, Groq, Mistral, xAI, Together, …). Enable one in `/login` (space toggles it) or in **Settings → Model services**, then save its key or export its environment variable — the provider card in the web settings shows the exact name. Enabled providers appear in `/model` and in the composer's model picker. Disabling a provider keeps its saved key but blocks sending in sessions that use it, until you re-enable the provider or switch those sessions to another model. `--model` takes `provider/modelId`, for example `openrouter/anthropic/claude-haiku-4.5`.
 
+**Custom and local models.** Beyond the built-in providers, you can add custom API proxies and local HTTP servers (Ollama, LM Studio, llama.cpp, vLLM, and more) in web **Settings → Model services → Custom** or in `~/.neko/providers.json`. Four protocols are supported (`openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai`), along with keyless local mode and one-click model discovery. Changes hot-reload automatically; toggle custom providers or set their keys in TUI `/login` and pick their models in `/model` or the web model picker.
+
 **Default model.** Choose a model and set it as the default for new sessions: the ☆ action (**Set as default**) in the web picker or `d` in the TUI `/model` list, pressing `d` again to clear it. Precedence: `--model` > saved default > `defaultModel` in the config file > built-in DeepSeek Flash. Only sessions created afterwards are affected.
 
 ## Features
@@ -210,10 +212,53 @@ Global MCP servers are configured in `~/.neko/mcp.json` (shared across all works
 
 For remote HTTP MCP servers using OAuth 2.1, omit the static `Authorization` header (optionally configure `oauth` fields such as `clientId`, `scope`, or `callbackPort`) and complete sign-in or sign-out from web `/settings/mcp` or TUI `/mcp`.
 
+### Custom model providers (`~/.neko/providers.json`)
+
+Custom proxies and local HTTP model servers are configured in the global `~/.neko/providers.json` file (automatically hot-reloaded on disk changes, and editable from web `/settings` under **Custom** in form or raw JSON mode). Four protocols are supported: `openai-completions`, `openai-responses`, `anthropic-messages`, and `google-generative-ai`; local servers may use `http://` URLs with `"auth": "none"`. Plaintext `apiKey` fields are rejected in `providers.json` — keys are stored separately in `~/.neko/credentials.json` (`0600` permissions) or read from `apiKeyEnv` (while `${ENV_VAR}` placeholders in custom `headers` are expanded at runtime and kept as templates on disk):
+
+```json
+{
+	"providers": {
+		"ollama": {
+			"name": "Local Ollama",
+			"api": "openai-completions",
+			"baseUrl": "http://127.0.0.1:11434/v1",
+			"auth": "none",
+			"models": [
+				{
+					"id": "qwen2.5-coder:32b",
+					"name": "Qwen 2.5 Coder 32B",
+					"contextWindow": 32768,
+					"maxTokens": 8192
+				}
+			]
+		},
+		"my-proxy": {
+			"name": "My Proxy",
+			"api": "anthropic-messages",
+			"baseUrl": "https://proxy.example.com",
+			"auth": "api-key",
+			"apiKeyEnv": "MY_PROXY_API_KEY",
+			"models": [
+				{
+					"id": "claude-sonnet-4-5",
+					"name": "Claude Sonnet 4.5",
+					"reasoning": true,
+					"input": ["text", "image"],
+					"contextWindow": 200000,
+					"maxTokens": 16384
+				}
+			]
+		}
+	}
+}
+```
+
 ### Data and environment
 
 - `~/.neko/neko.sqlite` — sessions, messages, documents and settings, including the values saved from the UIs (default model, enabled providers, context settings, codemode mode, search provider).
-- `~/.neko/credentials.json` — keys saved in the UI, in plain text for your user. Resetting a provider's key means removing it from the UI or this file.
+- `~/.neko/credentials.json` — keys saved in the UI (built-in and custom model providers), stored with `0600` permissions for your user. Resetting a provider's key means removing it from the UI or this file.
+- `~/.neko/providers.json` — global custom and local model provider configuration (no secrets), hot-reloaded on disk changes.
 - `~/.neko/mcp.json` and `~/.neko/mcp-auth.json` — global MCP server configuration and OAuth 2.1 credential store (`0600` permissions).
 - `~/.neko/gateway-server-id`, socket and port files — gateway discovery used by the UIs; replaced automatically. `~/.neko/update-check.json` caches the last update check.
 - Environment variables: one per provider (`DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, …), `TAVILY_API_KEY` for web search, `NEKO_THEME` for the TUI theme, `NEKO_LANG` for the TUI language.

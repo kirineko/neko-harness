@@ -285,7 +285,7 @@ it("synchronizes MCP servers across clients and rejects invalid writes without m
 	try {
 		await waitFor(() => !!web.mcp.snapshot.value && !!unix.mcp.snapshot.value);
 		expect(web.application.info.value?.protocolVersion).toBe(APPLICATION_PROTOCOL);
-		expect(APPLICATION_PROTOCOL).toBe(14);
+		expect(APPLICATION_PROTOCOL).toBe(15);
 		expect(web.mcp.snapshot.value!.servers).toEqual([]);
 
 		await unix.mcp.upsertServer({

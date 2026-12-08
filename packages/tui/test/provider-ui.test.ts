@@ -1,7 +1,7 @@
 import "./support/lang-en.ts";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import type { NekoModelRef, NekoSelectableModel } from "@neko-harness/core";
-import type { NekoCredentialState, NekoDefaultModelState } from "@neko-harness/gateway";
+import type { NekoCredentialState, NekoCustomProvidersState, NekoDefaultModelState } from "@neko-harness/gateway";
 import { expect, it } from "vitest";
 import { StatusFooter } from "../src/components/footer.ts";
 import { PickerPanel } from "../src/components/picker.ts";
@@ -191,6 +191,9 @@ it("recognises gateway provider rejections", () => {
 		true,
 	);
 	expect(isProviderRejection("PROVIDER_DISABLED: OpenRouter is not enabled.")).toBe(true);
+	expect(
+		isProviderRejection("PROVIDER_NOT_FOUND: ollama is no longer configured. Switch model in /model or Web settings."),
+	).toBe(true);
 	expect(isProviderRejection("Something PROVIDER_DISABLED: later")).toBe(false);
 });
 
@@ -321,4 +324,78 @@ it("d on a model without a key changes nothing and points to /login", async () =
 	const out = text(panel);
 	expect(out).toContain("OpenAI needs a key. Use /login to configure it.");
 	expect(panel.open).toBe(true);
+});
+
+it("keeps custom provider prefixes in modelDisplayName and groups custom models by display name", async () => {
+	expect(modelDisplayName("ollama/qwen2.5-coder:32b")).toBe("ollama/qwen2.5-coder:32b");
+	const withCustom: NekoSelectableModel[] = [
+		...models,
+		model("ollama", "qwen2.5-coder:32b", {
+			name: "Qwen 2.5 Coder 32B",
+			providerName: "Local Ollama",
+			available: true,
+			contextWindow: 32_768,
+		}),
+		model("my-proxy", "claude-sonnet", {
+			name: "Claude Sonnet",
+			providerName: "My Proxy",
+			available: false,
+			contextWindow: 200_000,
+		}),
+	];
+	const items = modelItems(withCustom, { provider: "deepseek", modelId: "deepseek-flash" });
+	const headers = items.filter((item) => item.header).map((item) => item.label);
+	expect(headers).toEqual(["DeepSeek", "OpenRouter", "OpenAI · needs key", "Local Ollama", "My Proxy · needs key"]);
+	const blocked = items.find((item) => item.value === "my-proxy/claude-sonnet");
+	expect(blocked?.blockedHint).toBe("My Proxy needs a key. Use /login to configure it.");
+	const ollama = items.find((item) => item.value === "ollama/qwen2.5-coder:32b");
+	expect(ollama?.blockedHint).toBeUndefined();
+	expect(ollama?.searchText).toContain("Local Ollama");
+
+	const customState: NekoCustomProvidersState = {
+		revision: 1,
+		configPath: "/tmp/providers.json",
+		rawJson: "{}",
+		configError: null,
+		entryErrors: [],
+		providers: [
+			{
+				id: "my-proxy",
+				name: "My Proxy",
+				enabled: true,
+				api: "anthropic-messages",
+				baseUrl: "https://proxy.example.com",
+				auth: "api-key",
+				authHeader: false,
+				headers: {},
+				models: [],
+			},
+		],
+	};
+	const creds: NekoCredentialState = {
+		revision: 1,
+		statuses: {
+			ollama: { savedConfigured: false, environmentConfigured: false, source: "keyless", enabled: true },
+			"my-proxy": { savedConfigured: false, environmentConfigured: false, source: "none", enabled: true },
+		},
+	};
+	expect(providerSendBlock({ provider: "ollama" }, creds, customState)).toBeUndefined();
+	expect(providerSendBlock({ provider: "my-proxy" }, creds, customState)).toBe(
+		"Configure My Proxy with /login before sending.",
+	);
+
+	// Terminal escape sequences from untrusted model discovery payloads are stripped in rendered labels.
+	const malicious = modelItems(
+		[
+			model("ollama", "qwen\x1b[31m-evil", {
+				name: "Qwen\x1b[2JEvil",
+				providerName: "Ollama\x1b[32mLocal",
+				available: true,
+			}),
+		],
+		null,
+	);
+	expect(malicious[0]?.label).toBe("OllamaLocal");
+	expect(malicious[1]?.label).toBe("ollama/qwen-evil");
+	expect(malicious[1]?.description).toContain("QwenEvil");
 });

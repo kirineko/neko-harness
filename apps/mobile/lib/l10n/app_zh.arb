@@ -27,6 +27,8 @@
   "@errorProviderDisabled": { "placeholders": { "provider": { "type": "String" } } },
   "errorProviderKeyRequired": "PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中配置 {provider} API Key",
   "@errorProviderKeyRequired": { "placeholders": { "provider": { "type": "String" } } },
+  "errorProviderNotFound": "PROVIDER_NOT_FOUND: {provider} 已不存在，请在 /model 或 Web 设置中切换模型",
+  "@errorProviderNotFound": { "placeholders": { "provider": { "type": "String" } } },
   "errorPlanBusy": "PLAN_BUSY: 请等待当前运行结束，或先停止它",
 
   "apiRejected": "电脑拒绝了请求：{message}",

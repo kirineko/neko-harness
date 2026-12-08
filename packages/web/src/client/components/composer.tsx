@@ -175,7 +175,7 @@ function Thumbnail({ file }: { file: File }) {
 	return <img src={url || undefined} alt={file.name} className="h-16 w-20 rounded-lg object-cover" />;
 }
 function SessionComposer(props: Props & { sessionId: string }) {
-	const { credentials, view, models, workspaceRoot, phase, operating } = useNekoState();
+	const { credentials, customProviders, view, models, workspaceRoot, phase, operating } = useNekoState();
 	const t = useT();
 	const active = view?.compaction?.active ?? [];
 	if (!drafts.has(props.sessionId))
@@ -259,7 +259,8 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		for (const listener of draftListeners) listener();
 	};
 	const edit = (next: Partial<Draft>) => update({ ...current.current, ...next, requestId: crypto.randomUUID() });
-	const issue = providerIssue(credentials, view?.agent.model?.provider);
+	const issue = providerIssue(credentials, view?.agent.model?.provider, customProviders, models);
+	const currentProviderName = providerName(view?.agent.model?.provider ?? "", customProviders);
 	const missingKey = issue !== null;
 	const model = models.find(
 		(m) => m.provider === view?.agent.model?.provider && m.modelId === view?.agent.model?.modelId,
@@ -690,15 +691,19 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						{issue && (
 							<p className="text-sm text-sakura-700">
 								{issue === "disabled"
-									? t("composer.provider.disabled", { provider: providerName(view?.agent.model?.provider ?? "") })
-									: t("composer.provider.keyMissing", { provider: providerName(view?.agent.model?.provider ?? "") })}
-								<Link
-									to="/settings"
-									hash={`credential-${view?.agent.model?.provider ?? ""}`}
-									className="focus-neko ml-1 underline"
-								>
-									{t("composer.provider.goSettings")}
-								</Link>
+									? t("composer.provider.disabled", { provider: currentProviderName })
+									: issue === "missing-provider"
+										? t("composer.provider.missing", { provider: currentProviderName })
+										: t("composer.provider.keyMissing", { provider: currentProviderName })}
+								{issue !== "missing-provider" && (
+									<Link
+										to="/settings"
+										hash={`credential-${view?.agent.model?.provider ?? ""}`}
+										className="focus-neko ml-1 underline"
+									>
+										{t("composer.provider.goSettings")}
+									</Link>
+								)}
 							</p>
 						)}
 						{noVision && <p className="text-sm text-sakura-700">{t("composer.noVision")}</p>}

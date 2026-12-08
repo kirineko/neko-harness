@@ -1,8 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { type FSWatcher, watch } from "node:fs";
-import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
 	type McpHttpServerConfig,
 	type McpOAuthConfig,
@@ -11,6 +9,7 @@ import {
 	type McpProtocolMode as UpstreamMcpProtocolMode,
 	validateMcpServerConfig,
 } from "@earendil-works/pi-mcp";
+import { type JsonConfigFileLockOptions, WatchedJsonConfigFile } from "./json-config-file.ts";
 import {
 	isMcpExposure,
 	isMcpServerName,
@@ -23,7 +22,7 @@ import {
 	type McpServerConfigInput,
 	type McpStdioConfigInput,
 } from "./mcp-types.ts";
-import { type RenameWithRetryDeps, renameWithRetry } from "./rename-with-retry.ts";
+import type { RenameWithRetryDeps } from "./rename-with-retry.ts";
 
 // Compile-time parity with @earendil-works/pi-mcp's McpProtocolMode (mcp-types.ts stays browser-safe).
 type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
@@ -34,14 +33,7 @@ void _MCP_PROTOCOLS_CHECK;
 
 export const DEFAULT_MCP_CONFIG_PATH = join(homedir(), ".neko", "mcp.json");
 
-const STALE_LOCK_MS = 30_000;
-const LOCK_ATTEMPTS = 100;
-const LOCK_RETRY_MS = 25;
-
-export type McpConfigLockOptions = {
-	lockAttempts?: number;
-	lockRetryMs?: number;
-};
+export type McpConfigLockOptions = JsonConfigFileLockOptions;
 
 export type ParsedMcpServer =
 	| {
@@ -277,10 +269,6 @@ export function serverConfigHash(server: ParsedMcpServer): string {
 	return createHash("sha256").update(JSON.stringify(server.input)).digest("hex").slice(0, 16);
 }
 
-function contentDigest(text: string): string {
-	return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
 function defaultRawJson(): string {
 	return `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`;
 }
@@ -291,16 +279,9 @@ function defaultRawJson(): string {
  */
 export class McpConfigStore {
 	readonly path: string;
-	readonly #renameDeps: RenameWithRetryDeps;
-	readonly #lockAttempts: number;
-	readonly #lockRetryMs: number;
-	readonly #debounceMs: number;
+	readonly #file: WatchedJsonConfigFile;
 
 	#state: McpConfigState;
-	#lastAppliedDigest: string | null = null;
-	#watcher: FSWatcher | null = null;
-	#debounceTimer: ReturnType<typeof setTimeout> | null = null;
-	#closed = false;
 	readonly #listeners = new Set<(state: McpConfigState) => void>();
 
 	constructor(
@@ -312,10 +293,12 @@ export class McpConfigStore {
 		} = {},
 	) {
 		this.path = path;
-		this.#renameDeps = options.renameDeps ?? {};
-		this.#lockAttempts = options.lock?.lockAttempts ?? LOCK_ATTEMPTS;
-		this.#lockRetryMs = options.lock?.lockRetryMs ?? LOCK_RETRY_MS;
-		this.#debounceMs = options.debounceMs ?? MCP_LIMITS.watchDebounceMs;
+		this.#file = new WatchedJsonConfigFile(path, {
+			busyMessage: "MCP config file is busy or unavailable.",
+			debounceMs: options.debounceMs ?? MCP_LIMITS.watchDebounceMs,
+			renameDeps: options.renameDeps,
+			lock: options.lock,
+		});
 		this.#state = {
 			configPath: path,
 			servers: [],
@@ -338,19 +321,15 @@ export class McpConfigStore {
 	async reload(): Promise<McpConfigState> {
 		let text: string | null;
 		try {
-			text = await readFile(this.path, "utf8");
+			text = await this.#file.readRaw();
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				text = null;
-			} else {
-				const message = `Cannot read mcp.json: ${error instanceof Error ? error.message : String(error)}`;
-				this.#state = { ...this.#state, configError: message };
-				this.#emit();
-				return this.#state;
-			}
+			const message = `Cannot read mcp.json: ${error instanceof Error ? error.message : String(error)}`;
+			this.#state = { ...this.#state, configError: message };
+			this.#emit();
+			return this.#state;
 		}
 		if (text === null) {
-			this.#lastAppliedDigest = null;
+			this.#file.markApplied(null);
 			this.#state = {
 				configPath: this.path,
 				servers: [],
@@ -361,7 +340,7 @@ export class McpConfigStore {
 			this.#emit();
 			return this.#state;
 		}
-		this.#lastAppliedDigest = contentDigest(text);
+		this.#file.markApplied(text);
 		try {
 			const { parsed } = parseMcpConfigText(text);
 			this.#state = {
@@ -385,52 +364,9 @@ export class McpConfigStore {
 
 	/** Start watching the directory containing `mcp.json` for external edits. */
 	startWatching(): void {
-		if (this.#closed || this.#watcher) return;
-		this.#tryAttachWatcher();
-	}
-
-	#tryAttachWatcher(): void {
-		if (this.#closed || this.#watcher) return;
-		const dir = dirname(this.path);
-		const targetName = basename(this.path);
-		try {
-			const watcher = watch(dir, (_eventType, filename) => {
-				if (this.#closed) return;
-				if (filename && filename.toString() !== targetName) return;
-				this.#scheduleReload();
-			});
-			watcher.on("error", () => {
-				watcher.close();
-				if (this.#watcher === watcher) this.#watcher = null;
-			});
-			this.#watcher = watcher;
-		} catch {
-			// Directory may not exist yet (e.g. ~/.neko before first save); will attach after first write.
-		}
-	}
-
-	#scheduleReload(): void {
-		if (this.#debounceTimer) clearTimeout(this.#debounceTimer);
-		this.#debounceTimer = setTimeout(() => {
-			this.#debounceTimer = null;
-			void this.#handleExternalChange();
-		}, this.#debounceMs);
-	}
-
-	async #handleExternalChange(): Promise<void> {
-		if (this.#closed) return;
-		let text: string | null = null;
-		try {
-			text = await readFile(this.path, "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-				await this.reload();
-				return;
-			}
-		}
-		const digest = text === null ? null : contentDigest(text);
-		if (digest === this.#lastAppliedDigest) return;
-		await this.reload();
+		this.#file.startWatching(() => {
+			void this.reload();
+		});
 	}
 
 	async upsertServer(name: string, input: McpServerConfigInput): Promise<McpConfigState> {
@@ -480,7 +416,7 @@ export class McpConfigStore {
 			throw new Error(parsed.entryErrors.join("; "));
 		}
 		const normalized = rawText.endsWith("\n") ? rawText : `${rawText}\n`;
-		await this.#writeAtomic(async () => normalized);
+		await this.#file.writeAtomic(async () => normalized);
 		this.#state = {
 			configPath: this.path,
 			servers: parsed.servers,
@@ -488,7 +424,7 @@ export class McpConfigStore {
 			configError: null,
 			rawJson: normalized,
 		};
-		this.#tryAttachWatcher();
+		this.#file.tryAttachWatcher();
 		this.#emit();
 		return this.#state;
 	}
@@ -497,7 +433,7 @@ export class McpConfigStore {
 		edit: (root: Record<string, unknown>, servers: Record<string, unknown>) => void,
 	): Promise<McpConfigState> {
 		let nextParsed: ParsedMcpConfig | undefined;
-		const writtenText = await this.#writeAtomic(async (currentText) => {
+		const writtenText = await this.#file.writeAtomic(async (currentText) => {
 			const { root } = parseMcpConfigText(currentText ?? "");
 			const existingServers = isRecord(root.mcpServers) ? { ...root.mcpServers } : {};
 			const nextRoot = { ...root };
@@ -515,60 +451,10 @@ export class McpConfigStore {
 				configError: null,
 				rawJson: writtenText,
 			};
-			this.#tryAttachWatcher();
+			this.#file.tryAttachWatcher();
 			this.#emit();
 		}
 		return this.#state;
-	}
-
-	async #writeAtomic(buildNext: (currentText: string | null) => Promise<string>): Promise<string> {
-		await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-		const lockPath = `${this.path}.lock`;
-		let lock: Awaited<ReturnType<typeof open>>;
-		let reclaimed = false;
-		for (let attempt = 0; ; attempt++) {
-			try {
-				lock = await open(lockPath, "wx", 0o600);
-				break;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= this.#lockAttempts) {
-					throw new Error("MCP config file is busy or unavailable.");
-				}
-				if (!reclaimed) {
-					const info = await stat(lockPath).catch(() => undefined);
-					if (info && Date.now() - info.mtimeMs > STALE_LOCK_MS) {
-						reclaimed = true;
-						await unlink(lockPath).catch(() => {});
-						continue;
-					}
-				}
-				await new Promise((r) => setTimeout(r, this.#lockRetryMs));
-			}
-		}
-		const temporary = `${this.path}.${randomUUID()}.tmp`;
-		try {
-			let currentText: string | null = null;
-			try {
-				currentText = await readFile(this.path, "utf8");
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			}
-			const nextText = await buildNext(currentText);
-			const file = await open(temporary, "wx", 0o600);
-			try {
-				await file.writeFile(nextText, "utf8");
-				await file.sync();
-			} finally {
-				await file.close();
-			}
-			this.#lastAppliedDigest = contentDigest(nextText);
-			await renameWithRetry(temporary, this.path, this.#renameDeps);
-			return nextText;
-		} finally {
-			await unlink(temporary).catch(() => {});
-			await lock.close();
-			await unlink(lockPath).catch(() => {});
-		}
 	}
 
 	#emit(): void {
@@ -576,15 +462,7 @@ export class McpConfigStore {
 	}
 
 	close(): void {
-		this.#closed = true;
-		if (this.#debounceTimer) {
-			clearTimeout(this.#debounceTimer);
-			this.#debounceTimer = null;
-		}
-		if (this.#watcher) {
-			this.#watcher.close();
-			this.#watcher = null;
-		}
+		this.#file.close();
 		this.#listeners.clear();
 	}
 }

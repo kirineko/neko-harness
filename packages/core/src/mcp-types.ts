@@ -152,10 +152,12 @@ export function isSensitiveFieldKey(key: string): boolean {
 	return SENSITIVE_KEY_PATTERN.test(key);
 }
 
+export const SECRET_MASK_SENTINEL = "••••••••";
+
 /** Mask plaintext secret values while keeping `${VAR}` templates readable. */
 export function maskSecretValue(value: string): string {
 	if (!value || isPureEnvTemplate(value)) return value;
-	return "••••••••";
+	return SECRET_MASK_SENTINEL;
 }
 
 /**

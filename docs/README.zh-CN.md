@@ -56,6 +56,8 @@ TUI 输入 `/login`，或打开 Web「设置 → 模型服务」，填入 [DeepS
 
 **其他模型服务。** 除 DeepSeek 外有 31 个纯 API Key 服务（OpenRouter、OpenCode Go / Zen、OpenAI、Google、Groq、Mistral、xAI、Together 等）。在 `/login`（空格勾选）或「设置 → 模型服务」中启用，再保存其 Key 或提供对应环境变量——Web 配置页的服务卡片会显示准确的变量名。启用后模型出现在 `/model` 与输入框的模型选择器里。取消启用不会删除已保存的 Key，但使用该服务的会话将无法发送新消息，直到重新启用或把会话切到其他模型。`--model` 的格式为 `provider/modelId`，例如 `openrouter/anthropic/claude-haiku-4.5`。
 
+**自定义与本地模型。** 除了内置服务，还可在 Web「设置 → 模型服务 → 自定义服务」或 `~/.neko/providers.json` 中接入自定义代理与本地 HTTP 模型（Ollama、LM Studio、llama.cpp、vLLM 等），支持 OpenAI Completions / Responses、Anthropic Messages 与 Google Generative AI 四种协议，以及本地无密钥模式和一键拉取模型。配置后自动热重载，并在 TUI `/login` 中启停或配置密钥、在 `/model` 与 Web 模型选择器中选用。
+
 **默认模型。** 在模型选择器里把某个模型「设为默认」：Web 用行内操作，TUI 在 `/model` 列表按 `d`（再按一次取消）。优先级：`--model` > 保存的默认模型 > 配置文件 `defaultModel` > 内置 DeepSeek Flash。只影响之后新建的会话。
 
 ## 功能
@@ -210,10 +212,53 @@ Web 界面有中文（默认）与 English 两种语言，在「设置 → 语�
 
 对于需要 OAuth 2.1 认证的远程 HTTP MCP 服务器，省略静态 `Authorization` 头即可自动进入 OAuth 流程（可在 `oauth` 对象中选填 `clientId`、`scope`、`callbackPort` 等字段），在 Web `/settings/mcp` 或 TUI `/mcp` 中完成登录与登出。
 
+### 自定义模型服务（`~/.neko/providers.json`）
+
+自定义代理与本地模型服务配置存放在全局 `~/.neko/providers.json`（修改后自动热重载，也可在 Web `/settings` 的「自定义服务」中以表单或原始 JSON 管理）。支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种协议；本地服务支持 `http://` 与 `auth: "none"` 无密钥模式。为防止密钥泄露，`providers.json` 禁止明文 `apiKey` 字段，密钥统一保存在 `~/.neko/credentials.json`（`0600` 权限）或经 `apiKeyEnv` 从环境变量读取（请求头中的 `${ENV_VAR}` 在运行时展开，磁盘保留模板）：
+
+```json
+{
+	"providers": {
+		"ollama": {
+			"name": "Local Ollama",
+			"api": "openai-completions",
+			"baseUrl": "http://127.0.0.1:11434/v1",
+			"auth": "none",
+			"models": [
+				{
+					"id": "qwen2.5-coder:32b",
+					"name": "Qwen 2.5 Coder 32B",
+					"contextWindow": 32768,
+					"maxTokens": 8192
+				}
+			]
+		},
+		"my-proxy": {
+			"name": "My Proxy",
+			"api": "anthropic-messages",
+			"baseUrl": "https://proxy.example.com",
+			"auth": "api-key",
+			"apiKeyEnv": "MY_PROXY_API_KEY",
+			"models": [
+				{
+					"id": "claude-sonnet-4-5",
+					"name": "Claude Sonnet 4.5",
+					"reasoning": true,
+					"input": ["text", "image"],
+					"contextWindow": 200000,
+					"maxTokens": 16384
+				}
+			]
+		}
+	}
+}
+```
+
 ### 数据与环境变量
 
 - `~/.neko/neko.sqlite`：会话、消息、文档与设置，包括各界面保存的值（默认模型、已启用的服务、上下文设置、codemode 模式、搜索服务）。
-- `~/.neko/credentials.json`：界面保存的 Key，以纯文本形式存给当前用户。要重置某个服务的 Key，从界面或该文件删除即可。
+- `~/.neko/credentials.json`：界面保存的 Key（含内置与自定义模型服务），以 `0600` 权限存给当前用户。要重置某个服务的 Key，从界面或该文件删除即可。
+- `~/.neko/providers.json`：全局自定义与本地模型服务配置（不含密钥），修改后热重载。
 - `~/.neko/mcp.json` 与 `~/.neko/mcp-auth.json`：全局 MCP 服务器配置与 OAuth 2.1 令牌存储（`0600` 权限）。
 - `~/.neko/gateway-server-id` 与 socket / 端口文件：界面用于发现网关，可自动重建；`~/.neko/update-check.json` 缓存上次更新检查。
 - 环境变量：每个服务一个（`DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`OPENCODE_API_KEY` 等）、`TAVILY_API_KEY` 用于联网搜索、`NEKO_THEME` 控制 TUI 主题、`NEKO_LANG` 控制 TUI 语言。

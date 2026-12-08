@@ -78,6 +78,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String errorProviderNotFound(String provider) {
+    return 'PROVIDER_NOT_FOUND: $provider 已不存在，请在 /model 或 Web 设置中切换模型';
+  }
+
+  @override
   String get errorPlanBusy => 'PLAN_BUSY: 请等待当前运行结束，或先停止它';
 
   @override

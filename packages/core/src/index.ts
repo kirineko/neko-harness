@@ -56,6 +56,57 @@ export {
 	SEARCH_CREDENTIAL_PROVIDERS,
 } from "./credentials.ts";
 export {
+	CustomProviderConfigStore,
+	type CustomProvidersConfigState,
+	DEFAULT_CUSTOM_PROVIDERS_PATH,
+	type ParsedCustomProvider,
+	type ParsedCustomProvidersConfig,
+	parseCustomProvidersConfigText,
+	redactRawProvidersJson,
+	serializeCustomProviderInput,
+	toMaskedProviderEntry,
+} from "./custom-provider-config.ts";
+export {
+	buildDiscoveryUrl,
+	type DiscoverCustomProviderDeps,
+	type DiscoverCustomProviderInput,
+	discoverCustomProviderModels,
+} from "./custom-provider-discovery.ts";
+export {
+	buildPiCustomProvider,
+	type CustomProviderDiscoverInput,
+	CustomProviderManager,
+	type CustomProviderManagerOptions,
+	type CustomProviderUpsertInput,
+} from "./custom-provider-manager.ts";
+export {
+	CUSTOM_PROVIDER_APIS,
+	CUSTOM_PROVIDER_AUTH_MODES,
+	CUSTOM_PROVIDER_LIMITS,
+	CUSTOM_PROVIDER_PRESETS,
+	type CustomModelConfig,
+	type CustomModelInputModality,
+	type CustomProviderApi,
+	type CustomProviderAuthMode,
+	type CustomProviderConfigInput,
+	type CustomProviderEntrySnapshot,
+	type CustomProviderPreset,
+	type CustomProvidersSnapshot,
+	customProviderApiLabel,
+	type DiscoveredModelInfo,
+	type DiscoverModelsResult,
+	isCustomProviderApi,
+	isCustomProviderAuthMode,
+	isValidEnvVarName,
+	maskHeaders,
+	maskHeaderValue,
+	restoreMaskedHeaders,
+	slugifyCustomProviderId,
+	validateCustomProviderBaseUrl,
+	validateCustomProviderEntry,
+	validateCustomProviderId,
+} from "./custom-providers.ts";
+export {
 	CHANGE_LIMITS,
 	type ChangeDetail,
 	type ChangedFile,
@@ -139,6 +190,7 @@ export {
 	type McpTransportKind,
 	maskSecretValue,
 	parseMcpToolName,
+	SECRET_MASK_SENTINEL,
 } from "./mcp-types.ts";
 export {
 	type ChatImage,

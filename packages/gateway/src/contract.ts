@@ -18,6 +18,7 @@ import {
 	union,
 } from "@earendil-works/pi-schema";
 import { CODEMODE_MODES } from "@neko-harness/core/codemode-mode";
+import { CUSTOM_PROVIDER_APIS, CUSTOM_PROVIDER_AUTH_MODES } from "@neko-harness/core/custom-providers";
 import { PLAN_LIMITS, QUESTION_LIMITS, TODO_LIMITS } from "@neko-harness/core/interactions";
 import {
 	MCP_EXPOSURES,
@@ -693,6 +694,7 @@ const inputLimits = obj(
 const modelInfo = obj(
 	{
 		provider: text,
+		providerName: opt(text),
 		modelId: text,
 		name: text,
 		/** Whether the model's provider has credentials. */
@@ -978,20 +980,20 @@ const mcpBaseConfigFields = {
 	exposure: opt(mcpExposure),
 	protocol: opt(mcpProtocol),
 };
-const mcpKeyValue = obj({ key: text, value: text });
+const keyValuePair = obj({ key: text, value: text });
 export const McpServerConfigInputSchema = union([
 	obj({
 		transport: lit("stdio"),
 		command: text,
 		args: opt(arr(text)),
-		env: opt(arr(mcpKeyValue)),
+		env: opt(arr(keyValuePair)),
 		cwd: opt(text),
 		...mcpBaseConfigFields,
 	}),
 	obj({
 		transport: lit("http"),
 		url: text,
-		headers: opt(arr(mcpKeyValue)),
+		headers: opt(arr(keyValuePair)),
 		oauth: opt(obj(mcpOAuthInputFields)),
 		...mcpBaseConfigFields,
 	}),
@@ -1085,6 +1087,113 @@ export const NekoMcp = remote("neko.mcp", {
 		pasteSignIn: method(obj({ id: text, redirectUrl: text }), McpStateSchema),
 		cancelSignIn: method(obj({ id: text }), McpStateSchema),
 		signOut: method(obj({ server: text }), McpStateSchema),
+	},
+});
+
+const customProviderApi = oneOf(CUSTOM_PROVIDER_APIS);
+const customProviderAuth = oneOf(CUSTOM_PROVIDER_AUTH_MODES);
+const customModelModality = oneOf(["text", "image"]);
+const customModelFields = {
+	id: text,
+	name: opt(text),
+	api: opt(customProviderApi),
+	contextWindow: opt(integer),
+	maxTokens: opt(integer),
+	reasoning: opt(boolean),
+	input: opt(arr(customModelModality)),
+	thinkingLevelMapJson: opt(text),
+	samplingParamsJson: opt(text),
+	compatJson: opt(text),
+};
+export const CustomModelInputSchema = obj(customModelFields);
+export const CustomProviderConfigInputSchema = obj({
+	name: text,
+	api: customProviderApi,
+	baseUrl: text,
+	enabled: opt(boolean),
+	auth: customProviderAuth,
+	apiKeyEnv: opt(text),
+	authHeader: opt(boolean),
+	headers: opt(arr(keyValuePair)),
+	compatJson: opt(text),
+	models: arr(CustomModelInputSchema),
+});
+export const CustomModelStateSchema = obj(customModelFields, { open: true });
+export const CustomProviderEntrySchema = obj(
+	{
+		id: text,
+		name: text,
+		api: customProviderApi,
+		baseUrl: text,
+		enabled: boolean,
+		auth: customProviderAuth,
+		apiKeyEnv: opt(text),
+		authHeader: opt(boolean),
+		headers: opt(map(text)),
+		compatJson: opt(text),
+		models: arr(CustomModelStateSchema),
+	},
+	{ open: true },
+);
+export const CustomProvidersStateSchema = obj(
+	{
+		revision: integer,
+		configPath: text,
+		configError: nullableString,
+		entryErrors: arr(text),
+		rawJson: text,
+		providers: arr(CustomProviderEntrySchema),
+	},
+	{ open: true },
+);
+export const DiscoveredModelSchema = obj(
+	{
+		id: text,
+		name: opt(text),
+		contextWindow: opt(integer),
+		maxTokens: opt(integer),
+		reasoning: opt(boolean),
+		input: opt(arr(customModelModality)),
+	},
+	{ open: true },
+);
+export const DiscoverModelsResultSchema = obj(
+	{
+		models: arr(DiscoveredModelSchema),
+		truncated: boolean,
+	},
+	{ open: true },
+);
+export const DiscoverModelsInputSchema = obj({
+	id: opt(text),
+	api: customProviderApi,
+	baseUrl: text,
+	auth: customProviderAuth,
+	apiKey: opt(str({ maxLength: 8192 })),
+	apiKeyEnv: opt(text),
+	authHeader: opt(boolean),
+	headers: opt(arr(keyValuePair)),
+});
+export const NekoCustomProviders = remote("neko.custom-providers", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: CustomProvidersStateSchema },
+	methods: {
+		upsertProvider: method(
+			obj({
+				id: provider,
+				config: CustomProviderConfigInputSchema,
+				apiKey: opt(str({ maxLength: 8192 })),
+				removeApiKey: opt(boolean),
+				createOnly: opt(boolean),
+			}),
+			CustomProvidersStateSchema,
+		),
+		removeProvider: method(obj({ id: provider }), CustomProvidersStateSchema),
+		setEnabled: method(obj({ id: provider, enabled: boolean }), CustomProvidersStateSchema),
+		saveRawConfig: method(obj({ rawJson: text }), CustomProvidersStateSchema),
+		discoverModels: method(DiscoverModelsInputSchema, DiscoverModelsResultSchema),
 	},
 });
 
@@ -1195,6 +1304,14 @@ export type NekoMcpServer = Static<typeof McpServerSnapshotSchema>;
 export type NekoMcpSignIn = Static<typeof McpSignInSnapshotSchema>;
 export type NekoMcpBeginSignInResult = Static<typeof McpBeginSignInResultSchema>;
 export type NekoMcpServerConfigInput = Static<typeof McpServerConfigInputSchema>;
+export type NekoCustomProviders = ClientRef<typeof NekoCustomProviders>;
+export type NekoCustomProvidersState = Static<typeof CustomProvidersStateSchema>;
+export type NekoCustomProviderEntry = Static<typeof CustomProviderEntrySchema>;
+export type NekoCustomProviderConfigInput = Static<typeof CustomProviderConfigInputSchema>;
+export type NekoCustomModelInput = Static<typeof CustomModelInputSchema>;
+export type NekoDiscoverModelsInput = Static<typeof DiscoverModelsInputSchema>;
+export type NekoDiscoverModelsResult = Static<typeof DiscoverModelsResultSchema>;
+export type NekoDiscoveredModel = Static<typeof DiscoveredModelSchema>;
 export type NekoDefaultModel = ClientRef<typeof NekoDefaultModel>;
 export type NekoDefaultModelState = Static<typeof DefaultModelStateSchema>;
 export type NekoSkillMarket = ClientRef<typeof NekoSkillMarket>;

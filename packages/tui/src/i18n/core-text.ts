@@ -48,6 +48,10 @@ const ERRORS: readonly { pattern: RegExp; show: (match: RegExpMatchArray) => str
 		show: (m) =>
 			t(m[1] === "an" ? "core.error.providerKeyRequiredAn" : "core.error.providerKeyRequired", { name: m[2] ?? "" }),
 	},
+	{
+		pattern: /^PROVIDER_NOT_FOUND: (.+) is no longer configured\. Switch model in \/model or Web settings\.$/,
+		show: (m) => t("core.error.providerNotFound", { name: m[1] ?? "" }),
+	},
 ];
 
 /** Run status (`view.status`) in the current language. */

@@ -1,26 +1,44 @@
 import type { NekoSelectableModel } from "@neko-harness/core";
 import { isModelProvider, MODEL_PROVIDERS } from "@neko-harness/core/credential-providers";
-import type { NekoCredentialState, NekoDefaultModelState } from "./contract.ts";
+import type { NekoCredentialState, NekoCustomProvidersState, NekoDefaultModelState } from "./contract.ts";
 import { getT } from "./i18n/index.ts";
 
-export type ProviderIssue = "disabled" | "missing-key";
+export type ProviderIssue = "disabled" | "missing-key" | "missing-provider";
 
 const NAMES = new Map<string, string>(MODEL_PROVIDERS.map((item) => [item.id, item.name]));
 
-export function providerName(id: string): string {
-	return NAMES.get(id) ?? id;
+export function providerName(id: string, customProviders?: NekoCustomProvidersState | null): string {
+	return NAMES.get(id) ?? customProviders?.providers.find((entry) => entry.id === id)?.name ?? id;
 }
 
-/** Why a session on `provider` cannot send; providers outside the catalog (code-registered) are never blocked. */
+/**
+ * Why a session on `provider` cannot send. Built-in providers and registered custom providers check
+ * enablement and key availability; when `customProviders` is loaded and a non-built-in provider is
+ * absent from both `credentials.statuses` and `models`, it reports `"missing-provider"`.
+ */
 export function providerIssue(
 	credentials: NekoCredentialState | null,
 	provider: string | undefined,
+	customProviders?: NekoCustomProvidersState | null,
+	models?: readonly NekoSelectableModel[],
 ): ProviderIssue | null {
-	if (!credentials || !provider || !isModelProvider(provider)) return null;
+	if (!credentials || !provider) return null;
 	const status = credentials.statuses[provider];
-	if (!status) return null;
-	if (status.enabled === false) return "disabled";
-	return status.source === "none" ? "missing-key" : null;
+	if (isModelProvider(provider)) {
+		if (!status) return null;
+		if (status.enabled === false) return "disabled";
+		return status.source === "none" ? "missing-key" : null;
+	}
+	if (status && status.enabled !== undefined) {
+		if (status.enabled === false) return "disabled";
+		return status.source === "none" ? "missing-key" : null;
+	}
+	if (customProviders !== undefined && customProviders !== null && !status) {
+		const knownCustom = customProviders.providers.some((entry) => entry.id === provider);
+		const knownUnmanaged = models?.some((model) => model.provider === provider) ?? false;
+		if (!knownCustom && !knownUnmanaged) return "missing-provider";
+	}
+	return null;
 }
 
 export type ModelGroup = {
@@ -46,23 +64,25 @@ export function isDefaultModel(
 	);
 }
 
-/** Group models by provider in catalog order, keeping only those matching every query word. */
+/** Group models by provider (built-ins in catalog order, then custom providers alphabetically), filtering by query words. */
 export function groupModels(models: readonly NekoSelectableModel[], query: string): ModelGroup[] {
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 	const groups = new Map<string, ModelGroup>();
 	for (const model of models) {
-		const haystack = `${model.name} ${model.modelId} ${model.provider} ${providerName(model.provider)}`.toLowerCase();
+		const displayName = model.providerName ?? providerName(model.provider);
+		const haystack = `${model.name} ${model.modelId} ${model.provider} ${displayName}`.toLowerCase();
 		if (!words.every((word) => haystack.includes(word))) continue;
 		let group = groups.get(model.provider);
 		if (!group) {
-			group = { provider: model.provider, name: providerName(model.provider), available: model.available, models: [] };
+			group = { provider: model.provider, name: displayName, available: model.available, models: [] };
 			groups.set(model.provider, group);
 		}
 		group.models.push(model);
 	}
-	return [...groups.values()].sort(
-		(a, b) => (ORDER.get(a.provider) ?? ORDER.size) - (ORDER.get(b.provider) ?? ORDER.size),
-	);
+	return [...groups.values()].sort((a, b) => {
+		const orderDiff = (ORDER.get(a.provider) ?? ORDER.size) - (ORDER.get(b.provider) ?? ORDER.size);
+		return orderDiff !== 0 ? orderDiff : a.name.localeCompare(b.name);
+	});
 }
 
 /** The provider a model picker starts on: the preferred one if listed, else the first usable, else the first. */

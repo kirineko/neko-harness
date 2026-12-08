@@ -33,10 +33,15 @@ import type {
 	NekoContextSettingsState,
 	NekoCredentialState,
 	NekoCredentials,
+	NekoCustomProviderConfigInput,
+	NekoCustomProviders,
+	NekoCustomProvidersState,
 	NekoDefaultModel,
 	NekoDefaultModelState,
 	NekoDirectoryPage,
 	NekoDirectoryState,
+	NekoDiscoverModelsInput,
+	NekoDiscoverModelsResult,
 	NekoMarketInstallResult,
 	NekoMarketPreview,
 	NekoMarketSkill,
@@ -74,6 +79,7 @@ export type GatewayEvents = {
 	onContextSettings?(state: NekoContextSettingsState | null): void;
 	onCodemodeSettings?(state: NekoCodemodeSettingsState | null): void;
 	onMcp?(state: NekoMcpState | null): void;
+	onCustomProviders?(state: NekoCustomProvidersState | null): void;
 	onDefaultModel?(state: NekoDefaultModelState | null): void;
 	onError(text: string): void;
 	onDirectory(state: NekoDirectoryState): void;
@@ -132,6 +138,7 @@ export class GatewayConnection {
 	#contextSettings: NekoContextSettings | undefined;
 	#codemodeSettings: NekoCodemodeSettings | undefined;
 	#mcp: NekoMcp | undefined;
+	#customProviders: NekoCustomProviders | undefined;
 	#defaultModel: NekoDefaultModel | undefined;
 	#skillMarket: NekoSkillMarket | undefined;
 	#chat: NekoChat | undefined;
@@ -232,6 +239,32 @@ export class GatewayConnection {
 	async signOutMcpServer(server: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.signOut({ server });
+	}
+	async upsertCustomProvider(input: {
+		id: string;
+		config: NekoCustomProviderConfigInput;
+		apiKey?: string;
+		removeApiKey?: boolean;
+		createOnly?: boolean;
+	}): Promise<NekoCustomProvidersState> {
+		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
+		return this.#customProviders.upsertProvider(input);
+	}
+	async removeCustomProvider(id: string): Promise<NekoCustomProvidersState> {
+		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
+		return this.#customProviders.removeProvider({ id });
+	}
+	async setCustomProviderEnabled(id: string, enabled: boolean): Promise<NekoCustomProvidersState> {
+		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
+		return this.#customProviders.setEnabled({ id, enabled });
+	}
+	async saveCustomProvidersRawConfig(rawJson: string): Promise<NekoCustomProvidersState> {
+		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
+		return this.#customProviders.saveRawConfig({ rawJson });
+	}
+	async discoverCustomProviderModels(input: NekoDiscoverModelsInput): Promise<NekoDiscoverModelsResult> {
+		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
+		return this.#customProviders.discoverModels(input);
 	}
 	async resetContextSettings(): Promise<void> {
 		if (!this.#connected || !this.#contextSettings) throw new Error(getT()("gw.notConnected"));
@@ -600,6 +633,7 @@ export class GatewayConnection {
 		this.#contextSettings = client.contextSettings;
 		this.#codemodeSettings = client.codemodeSettings;
 		this.#mcp = client.mcp;
+		this.#customProviders = client.customProviders;
 		this.#defaultModel = client.defaultModel;
 		this.#skillMarket = client.skillMarket;
 
@@ -634,6 +668,16 @@ export class GatewayConnection {
 		this.#unsub.push(
 			subscribeState(mcp.snapshot, (value) => {
 				if (epoch === this.#epoch) this.#options.events.onMcp?.(value);
+			}),
+		);
+		const customProviders = this.#customProviders;
+		let customProviderRevision = safeValue(customProviders.snapshot)?.revision;
+		this.#unsub.push(
+			subscribeState(customProviders.snapshot, (value) => {
+				if (epoch !== this.#epoch) return;
+				this.#options.events.onCustomProviders?.(value);
+				if (this.#connected && value.revision !== customProviderRevision) this.#refreshModels(epoch);
+				customProviderRevision = value.revision;
 			}),
 		);
 		const defaultModel = this.#defaultModel;
@@ -738,6 +782,8 @@ export class GatewayConnection {
 		this.#options.events.onCodemodeSettings?.(null);
 		this.#mcp = undefined;
 		this.#options.events.onMcp?.(null);
+		this.#customProviders = undefined;
+		this.#options.events.onCustomProviders?.(null);
 		this.#defaultModel = undefined;
 		this.#options.events.onDefaultModel?.(null);
 		this.#models = undefined;

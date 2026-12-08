@@ -4,8 +4,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import {
 	CREDENTIAL_PROVIDERS,
-	type CredentialProviderId,
-	isModelProvider,
+	type CustomModelConfig,
+	type CustomProviderConfigInput,
+	type CustomProvidersSnapshot,
 	type NekoRuntime,
 	onCommits,
 } from "@neko-harness/core";
@@ -19,6 +20,9 @@ import {
 	type NekoContextSettingsState,
 	type NekoCredentialState,
 	NekoCredentials,
+	type NekoCustomProviderConfigInput,
+	NekoCustomProviders,
+	type NekoCustomProvidersState,
 	NekoDefaultModel,
 	type NekoDefaultModelState,
 	type NekoDirectoryState,
@@ -140,16 +144,65 @@ export async function createNekoServerServices<
 			awaitingPlan: item.awaitingPlan,
 		}));
 
+	const parseJsonObject = (raw: string | undefined, label: string): Record<string, unknown> | undefined => {
+		if (raw === undefined || !raw.trim()) return undefined;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch (error) {
+			throw invalid("args", `Invalid ${label} JSON: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			throw invalid("args", `${label} must be a JSON object.`);
+		}
+		return parsed as Record<string, unknown>;
+	};
+	const toWireCustomProviders = (snap: CustomProvidersSnapshot): NekoCustomProvidersState => ({
+		revision: snap.revision,
+		configPath: snap.configPath,
+		configError: snap.configError,
+		entryErrors: [...snap.entryErrors],
+		rawJson: snap.rawJson,
+		providers: snap.providers.map((entry) => ({
+			id: entry.id,
+			name: entry.name,
+			api: entry.api,
+			baseUrl: entry.baseUrl,
+			enabled: entry.enabled,
+			auth: entry.auth,
+			...(entry.apiKeyEnv !== undefined ? { apiKeyEnv: entry.apiKeyEnv } : {}),
+			...(entry.authHeader !== undefined ? { authHeader: entry.authHeader } : {}),
+			...(entry.headers !== undefined ? { headers: { ...entry.headers } } : {}),
+			...(entry.compat !== undefined ? { compatJson: JSON.stringify(entry.compat) } : {}),
+			models: entry.models.map((m) => ({
+				id: m.id,
+				...(m.name !== undefined ? { name: m.name } : {}),
+				...(m.api !== undefined ? { api: m.api } : {}),
+				...(m.contextWindow !== undefined ? { contextWindow: m.contextWindow } : {}),
+				...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
+				...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
+				...(m.input !== undefined ? { input: [...m.input] } : {}),
+				...(m.thinkingLevelMap !== undefined ? { thinkingLevelMapJson: JSON.stringify(m.thinkingLevelMap) } : {}),
+				...(m.samplingParams !== undefined ? { samplingParamsJson: JSON.stringify(m.samplingParams) } : {}),
+				...(m.compat !== undefined ? { compatJson: JSON.stringify(m.compat) } : {}),
+			})),
+		})),
+	});
 	const readStatuses = async (): Promise<NekoCredentialState["statuses"]> => {
 		const enabled = new Set<string>(runtime.enabledProviders());
-		return Object.fromEntries(
-			await Promise.all(
-				CREDENTIAL_PROVIDERS.map(async (spec) => {
-					const status = await runtime.credentialStatus(spec.id as CredentialProviderId);
-					return [spec.id, spec.kind === "model" ? { ...status, enabled: enabled.has(spec.id) } : status];
-				}),
-			),
+		const builtinEntries = await Promise.all(
+			CREDENTIAL_PROVIDERS.map(async (spec) => {
+				const status = await runtime.credentialStatus(spec.id);
+				return [spec.id, spec.kind === "model" ? { ...status, enabled: enabled.has(spec.id) } : status] as const;
+			}),
 		);
+		const customEntries = await Promise.all(
+			runtime.customProvidersSnapshot().providers.map(async (entry) => {
+				const status = await runtime.credentialStatus(entry.id);
+				return [entry.id, { ...status, enabled: entry.enabled }] as const;
+			}),
+		);
+		return Object.fromEntries([...builtinEntries, ...customEntries]);
 	};
 	const [sessions, workspaces, statuses, search, contextSettings0, codemodeSettings0, defaultModel0] =
 		await Promise.all([
@@ -174,6 +227,21 @@ export async function createNekoServerServices<
 	const mcpHub = createStateHub<NekoMcpState>(cloneMcp(runtime.mcpSnapshot()));
 	const stopMcp = runtime.onMcpChange((snap) => {
 		if (!closed) mcpHub.set(cloneMcp(snap));
+	});
+	const customProvidersHub = createStateHub<NekoCustomProvidersState>(
+		toWireCustomProviders(runtime.customProvidersSnapshot()),
+	);
+	let refreshCredentialsQueued = false;
+	const stopCustomProviders = runtime.onCustomProvidersChange((snap) => {
+		if (closed) return;
+		customProvidersHub.set(toWireCustomProviders(snap));
+		if (!refreshCredentialsQueued) {
+			refreshCredentialsQueued = true;
+			void serialize(async () => {
+				refreshCredentialsQueued = false;
+				await refreshCredentials();
+			}).catch(() => {});
+		}
 	});
 
 	let mutationTail = Promise.resolve();
@@ -288,16 +356,23 @@ export async function createNekoServerServices<
 		facetHost.serve(NekoCredentials, (_input, _principal, self) => ({
 			snapshot: watchHub(self, credentialsHub),
 			save: async (input) => {
-				await runtime.saveCredential(input.provider as CredentialProviderId, input.key);
+				try {
+					await runtime.saveCredential(input.provider, input.key);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot save API key.");
+				}
 				return refreshCredentials();
 			},
 			remove: async (input) => {
-				await runtime.removeCredential(input.provider as CredentialProviderId);
+				try {
+					await runtime.removeCredential(input.provider);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot remove API key.");
+				}
 				return refreshCredentials();
 			},
 			setEnabled: (input) =>
 				serialize(async () => {
-					if (!isModelProvider(input.provider)) throw invalid("args", "Unknown model provider.");
 					try {
 						await runtime.setProviderEnabled(input.provider, input.enabled);
 					} catch (error) {
@@ -378,6 +453,102 @@ export async function createNekoServerServices<
 			cancelSignIn: (input) => runtime.cancelMcpSignIn(input.id).then(cloneMcp).catch(toMcpError),
 			signOut: (input) =>
 				serialize(async () => cloneMcp(await runtime.signOutMcpServer(input.server).catch(toMcpError))),
+		}));
+
+		const fromWireCustomProviderConfig = (cfg: NekoCustomProviderConfigInput): CustomProviderConfigInput => {
+			const headers = toKeyValueRecord(cfg.headers);
+			const compat = parseJsonObject(cfg.compatJson, "compat");
+			const models: CustomModelConfig[] = cfg.models.map((m) => {
+				const thinkingLevelMap = parseJsonObject(m.thinkingLevelMapJson, "thinkingLevelMap") as
+					| Record<string, string | null>
+					| undefined;
+				const samplingParams = parseJsonObject(m.samplingParamsJson, "samplingParams");
+				const modelCompat = parseJsonObject(m.compatJson, "model compat");
+				return {
+					id: m.id,
+					...(m.name !== undefined ? { name: m.name } : {}),
+					...(m.api !== undefined ? { api: m.api } : {}),
+					...(m.contextWindow !== undefined ? { contextWindow: m.contextWindow } : {}),
+					...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
+					...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
+					...(m.input !== undefined ? { input: m.input } : {}),
+					...(thinkingLevelMap !== undefined ? { thinkingLevelMap } : {}),
+					...(samplingParams !== undefined ? { samplingParams } : {}),
+					...(modelCompat !== undefined ? { compat: modelCompat } : {}),
+				};
+			});
+			return {
+				name: cfg.name,
+				api: cfg.api,
+				baseUrl: cfg.baseUrl,
+				...(cfg.enabled !== undefined ? { enabled: cfg.enabled } : {}),
+				auth: cfg.auth,
+				...(cfg.apiKeyEnv !== undefined ? { apiKeyEnv: cfg.apiKeyEnv } : {}),
+				...(cfg.authHeader !== undefined ? { authHeader: cfg.authHeader } : {}),
+				...(headers !== undefined ? { headers } : {}),
+				...(compat !== undefined ? { compat } : {}),
+				models,
+			};
+		};
+		facetHost.serve(NekoCustomProviders, (_input, _principal, self) => ({
+			snapshot: watchHub(self, customProvidersHub),
+			upsertProvider: (input) =>
+				serialize(async () => {
+					const config = fromWireCustomProviderConfig(input.config);
+					const snap = await runtime
+						.upsertCustomProvider({
+							id: input.id,
+							config,
+							...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+							...(input.removeApiKey !== undefined ? { removeApiKey: input.removeApiKey } : {}),
+							...(input.createOnly !== undefined ? { createOnly: input.createOnly } : {}),
+						})
+						.catch(toMcpError);
+					await refreshCredentials();
+					return toWireCustomProviders(snap);
+				}),
+			removeProvider: (input) =>
+				serialize(async () => {
+					const snap = await runtime.removeCustomProvider(input.id).catch(toMcpError);
+					await refreshCredentials();
+					return toWireCustomProviders(snap);
+				}),
+			setEnabled: (input) =>
+				serialize(async () => {
+					const snap = await runtime.setCustomProviderEnabled(input.id, input.enabled).catch(toMcpError);
+					await refreshCredentials();
+					return toWireCustomProviders(snap);
+				}),
+			saveRawConfig: (input) =>
+				serialize(async () => {
+					const snap = await runtime.saveCustomProvidersRawConfig(input.rawJson).catch(toMcpError);
+					await refreshCredentials();
+					return toWireCustomProviders(snap);
+				}),
+			discoverModels: (input) =>
+				runtime
+					.discoverCustomProviderModels({
+						...(input.id !== undefined ? { id: input.id } : {}),
+						api: input.api,
+						baseUrl: input.baseUrl,
+						auth: input.auth,
+						...(input.apiKey !== undefined ? { apiKey: input.apiKey } : {}),
+						...(input.apiKeyEnv !== undefined ? { apiKeyEnv: input.apiKeyEnv } : {}),
+						...(input.authHeader !== undefined ? { authHeader: input.authHeader } : {}),
+						...(toKeyValueRecord(input.headers) !== undefined ? { headers: toKeyValueRecord(input.headers) } : {}),
+					})
+					.then((res) => ({
+						models: res.models.map((m) => ({
+							id: m.id,
+							...(m.name !== undefined ? { name: m.name } : {}),
+							...(m.contextWindow !== undefined ? { contextWindow: m.contextWindow } : {}),
+							...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
+							...(m.reasoning !== undefined ? { reasoning: m.reasoning } : {}),
+							...(m.input !== undefined ? { input: [...m.input] } : {}),
+						})),
+						truncated: res.truncated,
+					}))
+					.catch(toMcpError),
 		}));
 
 		facetHost.serve(NekoDefaultModel, (_input, _principal, self) => ({
@@ -494,6 +665,7 @@ export async function createNekoServerServices<
 		closed = true;
 		stopDirectoryCommits();
 		stopMcp();
+		stopCustomProviders();
 		clearInterval(updateTimer);
 		updates.close();
 		throw report.failed[0]?.error ?? new Error("Failed to load gateway facet");
@@ -504,6 +676,7 @@ export async function createNekoServerServices<
 			closed = true;
 			stopDirectoryCommits();
 			stopMcp();
+			stopCustomProviders();
 			clearInterval(updateTimer);
 			updates.close();
 			appInfoHub.clear();
@@ -515,6 +688,7 @@ export async function createNekoServerServices<
 			codemodeSettingsHub.clear();
 			defaultModelHub.clear();
 			mcpHub.clear();
+			customProvidersHub.clear();
 			await mutationTail;
 		},
 	};
