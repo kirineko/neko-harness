@@ -104,10 +104,12 @@ describe("custom-provider-config", () => {
 				models: [{ id: "llama3.2" }],
 			});
 			store.startWatching();
+			// Give macOS FSEvents time to register the directory watcher before writing externally
+			await new Promise((r) => setTimeout(r, 150));
 
 			// Write malformed JSON externally
 			await writeFile(filePath, "{ invalid json", "utf8");
-			for (let i = 0; i < 60 && store.state.configError === null; i++) {
+			for (let i = 0; i < 160 && store.state.configError === null; i++) {
 				await new Promise((r) => setTimeout(r, 25));
 			}
 			expect(store.state.configError).toContain("Invalid providers.json syntax");
@@ -129,7 +131,7 @@ describe("custom-provider-config", () => {
 				}),
 				"utf8",
 			);
-			for (let i = 0; i < 60 && store.state.configError !== null; i++) {
+			for (let i = 0; i < 160 && store.state.configError !== null; i++) {
 				await new Promise((r) => setTimeout(r, 25));
 			}
 			expect(store.state.configError).toBeNull();
