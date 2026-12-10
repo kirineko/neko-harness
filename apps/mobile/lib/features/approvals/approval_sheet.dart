@@ -138,7 +138,7 @@ class _ApprovalListState extends State<_ApprovalList> {
         final sourceTitle = approval.isMain
             ? context.l10n.approvalMainTitle
             : (approval.title ??
-                context.l10n.approvalSubagentTitle(approval.taskId));
+                  context.l10n.approvalSubagentTitle(approval.taskId));
         final toolTag = approval.toolName;
         final heading = <String>[
           sourceTitle,
@@ -154,10 +154,7 @@ class _ApprovalListState extends State<_ApprovalList> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  heading,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
+                Text(heading, style: Theme.of(context).textTheme.titleSmall),
                 if (approval.isHighRisk) ...<Widget>[
                   const SizedBox(height: NekoSpace.xs),
                   Container(
@@ -238,11 +235,7 @@ class _ApprovalListState extends State<_ApprovalList> {
                           onPressed:
                               !widget.enabled || _busy.contains(approval.id)
                               ? null
-                              : () => _decide(
-                                  approval,
-                                  true,
-                                  scope: 'session',
-                                ),
+                              : () => _decide(approval, true, scope: 'session'),
                           child: Text(context.l10n.approvalAllowSession),
                         ),
                       FilledButton(
