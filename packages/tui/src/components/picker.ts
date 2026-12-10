@@ -30,6 +30,8 @@ export type PickerDetail = {
 	close?(): void;
 	handleMouse?(event: TuiMouseEvent): boolean;
 	backCloses?: boolean;
+	/** Leave the list's item count out of the title (for views that sit on an empty list). */
+	hideCount?: boolean;
 	scroll?(delta: number): void;
 	/** Body lines for the current width/height budget. */
 	lines(width: number, height: number): readonly string[];
@@ -297,7 +299,7 @@ export class PickerPanel implements Component {
 		const height = Math.max(1, this.height);
 		const w = Math.max(1, width - 2);
 		const rows = [
-			`${theme.accent(style.bold(this.#title))}${this.#state === "ready" && !this.#detail?.backCloses ? theme.muted(` (${this.#items.length})`) : ""}`,
+			`${theme.accent(style.bold(this.#title))}${this.#state === "ready" && !this.#detail?.backCloses && !this.#detail?.hideCount ? theme.muted(` (${this.#items.length})`) : ""}`,
 		];
 		if (this.#detail !== undefined) {
 			const hints = wrapTextWithAnsi(this.#detail.help, w).slice(0, Math.max(1, height - 2));

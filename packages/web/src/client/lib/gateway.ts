@@ -50,6 +50,9 @@ import type {
 	NekoMcpServerConfigInput,
 	NekoMcpState,
 	NekoModels,
+	NekoNetworkProxy,
+	NekoNetworkProxyInput,
+	NekoNetworkProxyState,
 	NekoSearchSettings,
 	NekoSearchSettingsState,
 	NekoSessionManagement,
@@ -79,6 +82,7 @@ export type GatewayEvents = {
 	onContextSettings?(state: NekoContextSettingsState | null): void;
 	onCodemodeSettings?(state: NekoCodemodeSettingsState | null): void;
 	onMcp?(state: NekoMcpState | null): void;
+	onNetworkProxy?(state: NekoNetworkProxyState | null): void;
 	onCustomProviders?(state: NekoCustomProvidersState | null): void;
 	onDefaultModel?(state: NekoDefaultModelState | null): void;
 	onError(text: string): void;
@@ -138,6 +142,7 @@ export class GatewayConnection {
 	#contextSettings: NekoContextSettings | undefined;
 	#codemodeSettings: NekoCodemodeSettings | undefined;
 	#mcp: NekoMcp | undefined;
+	#networkProxy: NekoNetworkProxy | undefined;
 	#customProviders: NekoCustomProviders | undefined;
 	#defaultModel: NekoDefaultModel | undefined;
 	#skillMarket: NekoSkillMarket | undefined;
@@ -203,6 +208,18 @@ export class GatewayConnection {
 	async resetCodemodeMode(): Promise<void> {
 		if (!this.#connected || !this.#codemodeSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#codemodeSettings.reset({});
+	}
+	async setNetworkProxy(input: NekoNetworkProxyInput): Promise<void> {
+		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
+		await this.#networkProxy.set(input);
+	}
+	async resetNetworkProxy(): Promise<void> {
+		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
+		await this.#networkProxy.reset({});
+	}
+	async testNetworkProxy(): Promise<void> {
+		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
+		await this.#networkProxy.test({});
 	}
 	async upsertMcpServer(name: string, config: NekoMcpServerConfigInput): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
@@ -633,6 +650,7 @@ export class GatewayConnection {
 		this.#contextSettings = client.contextSettings;
 		this.#codemodeSettings = client.codemodeSettings;
 		this.#mcp = client.mcp;
+		this.#networkProxy = client.networkProxy;
 		this.#customProviders = client.customProviders;
 		this.#defaultModel = client.defaultModel;
 		this.#skillMarket = client.skillMarket;
@@ -668,6 +686,12 @@ export class GatewayConnection {
 		this.#unsub.push(
 			subscribeState(mcp.snapshot, (value) => {
 				if (epoch === this.#epoch) this.#options.events.onMcp?.(value);
+			}),
+		);
+		const networkProxy = this.#networkProxy;
+		this.#unsub.push(
+			subscribeState(networkProxy.snapshot, (value) => {
+				if (epoch === this.#epoch) this.#options.events.onNetworkProxy?.(value);
 			}),
 		);
 		const customProviders = this.#customProviders;
@@ -782,6 +806,8 @@ export class GatewayConnection {
 		this.#options.events.onCodemodeSettings?.(null);
 		this.#mcp = undefined;
 		this.#options.events.onMcp?.(null);
+		this.#networkProxy = undefined;
+		this.#options.events.onNetworkProxy?.(null);
 		this.#customProviders = undefined;
 		this.#options.events.onCustomProviders?.(null);
 		this.#defaultModel = undefined;

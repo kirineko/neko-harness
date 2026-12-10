@@ -254,10 +254,26 @@ Custom proxies and local HTTP model servers are configured in the global `~/.nek
 }
 ```
 
+### Network proxy
+
+Every outbound request the gateway makes itself (model providers, web search, the skill market, custom provider discovery, HTTP MCP servers and update checks) is routed through one dispatcher. The mode is managed from web `/settings/network` or the TUI `/network` command and is shared by all clients:
+
+- **Follow system** (default): use `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` from the gateway process environment first; otherwise read the operating system proxy (macOS via `scutil --proxy`, Windows via the registry — not verified on a real machine yet; Linux only uses the environment variables). HTTPS targets fall back to `HTTP_PROXY`, HTTP targets do not fall back to `HTTPS_PROXY`.
+- **Direct**: never use a proxy.
+- **Custom**: one `http(s)://` proxy address with an optional username and password, plus a bypass list. The password lives in `~/.neko/credentials.json`, never in the session database, and is never echoed back.
+
+Changes apply to new requests immediately, without a restart. Requests already in flight finish on the old route, and a failing proxy never silently falls back to a direct connection — the status card shows the last proxy error instead.
+
+The bypass list accepts entries separated by commas, whitespace or newlines: hosts (`example.com` also covers its subdomains), `*.example.com` (subdomains only), `*` (everything), IP addresses, IPv4 CIDR ranges (`10.0.0.0/8`) and `:port` suffixes. Loopback targets (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) always connect directly. PAC and SOCKS proxies are detected and reported as unsupported.
+
+Only the gateway's own requests are routed: commands the agent runs (`bash`, background jobs, stdio MCP servers) do not inherit the proxy. `neko update` runs in its own process and only follows the environment and the system proxy, not the saved custom settings; the desktop app's built-in update check is not routed either.
+
+> Behavior change: previous versions ignored `HTTPS_PROXY` and the system proxy. After upgrading they take effect in the default **Follow system** mode — choose **Direct** to keep the old behavior.
+
 ### Data and environment
 
 - `~/.neko/neko.sqlite` — sessions, messages, documents and settings, including the values saved from the UIs (default model, enabled providers, context settings, codemode mode, search provider).
-- `~/.neko/credentials.json` — keys saved in the UI (built-in and custom model providers), stored with `0600` permissions for your user. Resetting a provider's key means removing it from the UI or this file.
+- `~/.neko/credentials.json` — keys saved in the UI (built-in and custom model providers) and the network proxy password, stored with `0600` permissions for your user. Resetting a provider's key means removing it from the UI or this file.
 - `~/.neko/providers.json` — global custom and local model provider configuration (no secrets), hot-reloaded on disk changes.
 - `~/.neko/mcp.json` and `~/.neko/mcp-auth.json` — global MCP server configuration and OAuth 2.1 credential store (`0600` permissions).
 - `~/.neko/gateway-server-id`, socket and port files — gateway discovery used by the UIs; replaced automatically. `~/.neko/update-check.json` caches the last update check.

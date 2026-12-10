@@ -94,6 +94,16 @@
 			"types": "./dist/codemode-mode.d.ts",
 			"import": "./dist/codemode-mode.js"
 		},
+		"./network-proxy-mode": {
+			"neko-source": "./src/network-proxy-mode.ts",
+			"types": "./dist/network-proxy-mode.d.ts",
+			"import": "./dist/network-proxy-mode.js"
+		},
+		"./network-dispatcher": {
+			"neko-source": "./src/network-dispatcher.ts",
+			"types": "./dist/network-dispatcher.d.ts",
+			"import": "./dist/network-dispatcher.js"
+		},
 		"./mcp": {
 			"neko-source": "./src/mcp-types.ts",
 			"types": "./dist/mcp-types.d.ts",
@@ -133,6 +143,7 @@
 		"@earendil-works/pi-schema": "1.8.0",
 		"marked": "18.1.0",
 		"sharp": "0.35.5",
+		"undici": "8.12.4",
 		"yaml": "2.9.1"
 	}
 }

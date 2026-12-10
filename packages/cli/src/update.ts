@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { installedVersion, UpdateChecker } from "@neko-harness/core/application-updates";
 import { newer, stableVersion, upgradeCommand } from "@neko-harness/core/application-version";
+import {
+	followSystemPlan,
+	installNetworkDispatcher,
+	uninstallNetworkDispatcher,
+} from "@neko-harness/core/network-dispatcher";
 
 /** Runs `command` (npm, or this Node for the freshly installed entry) without a shell and returns its trimmed stdout. */
 export type UpdateRunner = (command: string, args: string[], inherit?: boolean) => Promise<string>;
@@ -122,9 +127,17 @@ export async function updateCommand(options: UpdateCommandOptions): Promise<stri
 		if (["EACCES", "EPERM", "EROFS"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error(UNWRITABLE);
 		throw error;
 	}
-	const checker =
-		options.checker ?? new UpdateChecker({ manifest: install.manifest, runningVersion: options.runningVersion });
+	let installedDispatcher = false;
+	let checker: UpdateChecker | undefined;
 	try {
+		// The gateway keeps the saved proxy settings in its database, which only one process can open, so this command
+		// follows the environment and the system proxy.
+		if (!options.checker) {
+			installNetworkDispatcher(await followSystemPlan());
+			installedDispatcher = true;
+		}
+		checker =
+			options.checker ?? new UpdateChecker({ manifest: install.manifest, runningVersion: options.runningVersion });
 		const state = await checker.check(true);
 		const current = await installedVersion(install.manifest);
 		if (state.checkState !== "ok" || !state.latestVersion || !current)
@@ -140,7 +153,8 @@ export async function updateCommand(options: UpdateCommandOptions): Promise<stri
 		if (error instanceof Error && error.message.startsWith("检查失败")) throw error;
 		throw new Error("升级失败，请重试 neko update。");
 	} finally {
-		checker.close();
+		checker?.close();
+		if (installedDispatcher) await uninstallNetworkDispatcher();
 		await release();
 	}
 }

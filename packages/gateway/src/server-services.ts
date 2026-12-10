@@ -30,6 +30,8 @@ import {
 	NekoMcp,
 	type NekoMcpState,
 	NekoModels,
+	NekoNetworkProxy,
+	type NekoNetworkProxyState,
 	NekoSearchSettings,
 	type NekoSearchSettingsState,
 	NekoSessionDirectory,
@@ -222,6 +224,22 @@ export async function createNekoServerServices<
 	const contextSettingsHub = createStateHub<NekoContextSettingsState>({ revision: 1, ...contextSettings0 });
 	const codemodeSettingsHub = createStateHub<NekoCodemodeSettingsState>({ revision: 1, ...codemodeSettings0 });
 	const defaultModelHub = createStateHub<NekoDefaultModelState>(defaultModel0);
+	// Every change the runtime reports (a saved setting, a polled system proxy, a test starting or ending, a proxy
+	// failure) is a new revision; a rejected change never reaches here, so the state and its revision stay as they were.
+	const toWireNetworkProxy = (
+		state: ReturnType<NekoRuntime["networkProxy"]>,
+		revision: number,
+	): NekoNetworkProxyState => ({
+		...state,
+		revision,
+		custom: state.custom && { ...state.custom, bypass: [...state.custom.bypass] },
+		effective: { ...state.effective, bypass: state.effective.bypass.map((item) => ({ ...item })) },
+		test: { ...state.test, results: state.test.results.map((result) => ({ ...result })) },
+	});
+	const networkProxyHub = createStateHub<NekoNetworkProxyState>(toWireNetworkProxy(runtime.networkProxy(), 1));
+	const stopNetworkProxy = runtime.onNetworkProxyChange((state) => {
+		if (!closed) networkProxyHub.set(toWireNetworkProxy(state, networkProxyHub.value.revision + 1));
+	});
 	const cloneMcp = (snap: ReturnType<NekoRuntime["mcpSnapshot"]>): NekoMcpState =>
 		JSON.parse(JSON.stringify(snap)) as NekoMcpState;
 	const mcpHub = createStateHub<NekoMcpState>(cloneMcp(runtime.mcpSnapshot()));
@@ -417,6 +435,22 @@ export async function createNekoServerServices<
 					await runtime.resetCodemodeMode();
 					return refreshCodemodeSettings();
 				}),
+		}));
+
+		facetHost.serve(NekoNetworkProxy, (_input, _principal, self) => ({
+			snapshot: watchHub(self, networkProxyHub),
+			set: async (input) => {
+				await runtime.setNetworkProxy(input);
+				return null;
+			},
+			reset: async () => {
+				await runtime.resetNetworkProxy();
+				return null;
+			},
+			test: async () => {
+				await runtime.testNetworkProxy();
+				return null;
+			},
 		}));
 
 		const toMcpError = (error: unknown): never => {
@@ -676,6 +710,7 @@ export async function createNekoServerServices<
 			closed = true;
 			stopDirectoryCommits();
 			stopMcp();
+			stopNetworkProxy();
 			stopCustomProviders();
 			clearInterval(updateTimer);
 			updates.close();
@@ -686,6 +721,7 @@ export async function createNekoServerServices<
 			searchSettingsHub.clear();
 			contextSettingsHub.clear();
 			codemodeSettingsHub.clear();
+			networkProxyHub.clear();
 			defaultModelHub.clear();
 			mcpHub.clear();
 			customProvidersHub.clear();

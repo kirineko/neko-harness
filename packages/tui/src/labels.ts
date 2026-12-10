@@ -26,6 +26,7 @@ export const commands = (): SlashCommand[] => [
 	{ name: "context", description: t("command.context") },
 	{ name: "codemode", description: t("command.codemode") },
 	{ name: "mcp", description: t("command.mcp") },
+	{ name: "network", description: t("command.network") },
 	{ name: "theme", description: t("command.theme") },
 	{ name: "language", description: t("command.language") },
 	{ name: "think", description: t("command.think") },

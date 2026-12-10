@@ -68,6 +68,7 @@ import { saveLanguage } from "./language-settings.ts";
 import { openLanguagePanel } from "./language-ui.ts";
 import { createAppLayout, usableSize } from "./layout.ts";
 import { openMcpPanel, runMcpSubcommand } from "./mcp-ui.ts";
+import { openNetworkPanel } from "./network-ui.ts";
 import { plainText } from "./plain-text.ts";
 import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
@@ -175,6 +176,7 @@ class NekoTuiApp {
 	#contextStop: (() => void) | undefined;
 	#codemodeStop: (() => void) | undefined;
 	#mcpStop: (() => void) | undefined;
+	#networkStop: (() => void) | undefined;
 	#modelStop: (() => void) | undefined;
 	#agentDetails = new Map<string, SubagentDetail>();
 	#sessionId = "";
@@ -257,6 +259,8 @@ class NekoTuiApp {
 				this.#codemodeStop = undefined;
 				this.#mcpStop?.();
 				this.#mcpStop = undefined;
+				this.#networkStop?.();
+				this.#networkStop = undefined;
 				this.#modelStop?.();
 				this.#modelStop = undefined;
 				clearInterval(this.#sessionPanelTimer);
@@ -554,6 +558,10 @@ class NekoTuiApp {
 			const args = trimmed.slice("/mcp".length).trim();
 			if (args === "") this.#showMcp();
 			else void runMcpSubcommand(args, this.#gateway.client, (msg, level, opts) => this.addNotice(msg, level, opts));
+			return;
+		}
+		if (trimmed === "/network") {
+			this.#showNetwork();
 			return;
 		}
 		if (trimmed === "/language") {
@@ -1293,6 +1301,13 @@ class NekoTuiApp {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#mcpStop = openMcpPanel(this.#panel, this.#gateway.client, (message, level, opts) =>
 			this.addNotice(message, level, opts),
+		);
+		this.#ui.setFocus(this.#panel);
+	}
+	#showNetwork(): void {
+		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
+		this.#networkStop = openNetworkPanel(this.#panel, this.#gateway.client, (message, level) =>
+			this.addNotice(message, level),
 		);
 		this.#ui.setFocus(this.#panel);
 	}

@@ -14,6 +14,7 @@ import {
 	type McpTransportFactory,
 	type NekoModelRef,
 	type NekoRuntime,
+	type NekoRuntimeOptions,
 	type NekoRuntimeTimings,
 	type SearchProviderId,
 	type WindowsShellResolver,
@@ -65,6 +66,8 @@ export type NekoGatewayOptions = {
 	readonly customProvidersPath?: string;
 	readonly customProvidersDisableWatch?: boolean;
 	readonly customProvidersDiscoveryDeps?: DiscoverCustomProviderDeps;
+	/** 网络代理服务读取的环境、系统代理与连通性目标；测试注入用，缺省读取真实环境。 */
+	readonly networkProxy?: NekoRuntimeOptions["networkProxy"];
 	/** 技能市场 API 地址；缺省读取配置 skills.marketUrl，再回落官方市场。 */
 	readonly marketUrl?: string;
 	// —— 网关监听地址 ——
@@ -183,6 +186,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 		...(options.customProvidersDiscoveryDeps !== undefined
 			? { customProvidersDiscoveryDeps: options.customProvidersDiscoveryDeps }
 			: {}),
+		...(options.networkProxy !== undefined ? { networkProxy: options.networkProxy } : {}),
 	});
 	try {
 		return await bindGateway(runtime, {

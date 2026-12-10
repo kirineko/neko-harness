@@ -243,3 +243,59 @@ it("keeps the original file and leaves no temp file when the replacement rename 
 	expect(await readFile(path, "utf8")).toBe(before);
 	expect((await readdir(dir)).sort()).toEqual(["credentials.json"]);
 });
+
+it("keeps the saved network proxy password apart from provider credentials", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-credentials-proxy-"));
+	paths.push(dir);
+	const path = join(dir, "credentials.json");
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		credentialsPath: path,
+		customProvidersPath: join(dir, "providers.json"),
+		customProvidersDisableWatch: true,
+	});
+	const proxyPassword = async () => (await new FileCredentialStore(path).read("neko:network-proxy"))?.type;
+	try {
+		await runtime.setNetworkProxy({
+			mode: "custom",
+			custom: {
+				url: "http://proxy.example:8080",
+				username: "alice",
+				password: { kind: "set", value: "pw-1" },
+				bypass: [],
+			},
+		});
+		await runtime.saveCredential("deepseek", "test-saved");
+		await runtime.upsertCustomProvider({
+			id: "my-proxy",
+			config: {
+				name: "My Proxy",
+				api: "anthropic-messages",
+				baseUrl: "https://proxy.example.com",
+				auth: "api-key",
+				models: [{ id: "claude-sonnet-4-5", reasoning: true }],
+			},
+		});
+		await runtime.saveCredential("my-proxy", "sk-custom");
+
+		// The proxy password never shows up as a provider, and the provider flows cannot address it.
+		await expect(runtime.credentialStatus("neko:network-proxy")).rejects.toThrow();
+		await expect(runtime.saveCredential("neko:network-proxy", "x")).rejects.toThrow();
+		await expect(runtime.removeCredential("neko:network-proxy")).rejects.toThrow();
+		expect((await runtime.listSelectableModels()).every((model) => model.provider !== "neko:network-proxy")).toBe(true);
+
+		await runtime.removeCredential("deepseek");
+		await runtime.removeCustomProvider("my-proxy");
+		expect(await proxyPassword()).toBe("api_key");
+		expect((await runtime.credentialStatus("deepseek")).savedConfigured).toBe(false);
+		expect(runtime.networkProxy().custom?.hasPassword).toBe(true);
+
+		// And the other way round: forgetting the proxy leaves provider keys alone.
+		await runtime.saveCredential("deepseek", "test-saved");
+		await runtime.resetNetworkProxy();
+		expect(await proxyPassword()).toBeUndefined();
+		expect((await runtime.credentialStatus("deepseek")).savedConfigured).toBe(true);
+	} finally {
+		await runtime.close();
+	}
+});

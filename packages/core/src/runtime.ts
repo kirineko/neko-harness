@@ -109,6 +109,16 @@ import { type JobOutputRead, type JobSummary, JobsDoc, summarizeJobRecord } from
 import { McpManager, type McpTransportFactory } from "./mcp-manager.ts";
 import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts";
 import type { McpBeginSignInResult, McpServerConfigInput, McpSnapshot } from "./mcp-types.ts";
+import { installedNetworkDispatcher, RoutingDispatcher } from "./network-dispatcher.ts";
+import {
+	NetworkProxyDoc,
+	NetworkProxyService,
+	type NetworkProxyServiceOptions,
+	type NetworkProxyStore,
+	networkTestTargets,
+} from "./network-proxy.ts";
+import type { NetworkProxyInput, NetworkProxyState } from "./network-proxy-mode.ts";
+import { resolveProxyPlan } from "./network-proxy-plan.ts";
 import { approvedPlanPrompt, createPlanExtension, PLAN_BUSY, PlanService, planRevisionPrompt } from "./plan.ts";
 import type { PlanItem } from "./plan-doc.ts";
 import { totalUsage } from "./projection.ts";
@@ -222,6 +232,14 @@ export type NekoRuntimeOptions = {
 	readonly contextSettings?: ContextSettings;
 	/** Config-file codemode mode for new sessions; a saved UI value takes precedence. */
 	readonly codemodeSettings?: CodemodeSettings;
+	/**
+	 * Where the network proxy service reads its environment, the system proxy and its connectivity targets from.
+	 * In-memory runtimes see no environment and no system proxy unless a test says otherwise.
+	 */
+	readonly networkProxy?: Pick<
+		NetworkProxyServiceOptions,
+		"env" | "readSystem" | "pollIntervalMs" | "testTargets" | "testTimeoutMs"
+	>;
 	/** Model the root conversation runs with; default the built-in DeepSeek chat model. */
 	readonly model?: NekoModelRef;
 	/** Explicit per-launch override (CLI `--model`); wins over the saved default and the config value for new sessions. */
@@ -605,6 +623,16 @@ export type NekoRuntime = {
 	setCodemodeMode(mode: CodemodeMode): Promise<CodemodeSettingsState>;
 	/** Clear the saved mode. */
 	resetCodemodeMode(): Promise<CodemodeSettingsState>;
+	/** Network proxy settings and status (saved mode, effective route, last proxy error); never includes the password. */
+	networkProxy(): NetworkProxyState;
+	/** Subscribe to every change of {@link networkProxy}. Returns the unsubscribe function. */
+	onNetworkProxyChange(listener: (state: NetworkProxyState) => void): () => void;
+	/** Validate, persist and apply the proxy settings; a failure leaves them as they were. */
+	setNetworkProxy(input: NetworkProxyInput): Promise<NetworkProxyState>;
+	/** Forget the saved mode, the custom configuration and the proxy password. */
+	resetNetworkProxy(): Promise<NetworkProxyState>;
+	/** Probe the default model service and the update source once with the current settings. */
+	testNetworkProxy(): Promise<NetworkProxyState>;
 	/** Current global MCP snapshot (servers, statuses, tools, sign-in flows; never includes OAuth tokens). */
 	mcpSnapshot(): McpSnapshot;
 	/** Subscribe to global MCP configuration, connection, tool and OAuth flow updates. */
@@ -1005,6 +1033,43 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			(await tx.doc(CodemodeDoc, conversation.id)).mode = initial;
 		}, context);
 	}
+	const defaultModelState = async (): Promise<NekoDefaultModelState> => {
+		const saved = (await harness.snapshot(DefaultModelDoc, conversation.id, context))?.model ?? null;
+		if (modelOverride) return { effective: modelOverride, source: "cli" };
+		if (saved) return { effective: saved, source: "saved" };
+		if (options.model) return { effective: model, source: "config" };
+		return { effective: model, source: "default" };
+	};
+	// The process entry installs the dispatcher that carries every request; embedded runtimes and tests have none, so
+	// their service drives a private one that no request uses and only the connectivity test goes through.
+	const sharedDispatcher = installedNetworkDispatcher();
+	const networkDispatcher =
+		sharedDispatcher ?? new RoutingDispatcher(resolveProxyPlan({ mode: "direct", env: {}, system: null }));
+	const networkProxyStore: NetworkProxyStore = {
+		load: async () => {
+			const saved = await harness.snapshot(NetworkProxyDoc, conversation.id, context);
+			return { mode: saved?.mode ?? null, custom: saved?.custom ?? null };
+		},
+		save: async (next) => {
+			await harness.commit(async (tx) => {
+				const doc = await tx.doc(NetworkProxyDoc, conversation.id);
+				doc.mode = next.mode;
+				doc.custom = next.custom && { ...next.custom, bypass: [...next.custom.bypass] };
+			}, context);
+		},
+	};
+	const isolatedNetwork = options.storage === "memory" ? { env: {}, readSystem: async () => null } : {};
+	const networkProxy = await NetworkProxyService.open({
+		store: networkProxyStore,
+		credentials: effectiveCredentials,
+		dispatcher: networkDispatcher,
+		...isolatedNetwork,
+		testTargets: async () => {
+			const ref = (await defaultModelState()).effective;
+			return networkTestTargets(models.getModel(ref.provider, ref.modelId)?.baseUrl);
+		},
+		...options.networkProxy,
+	});
 	const savedSearch = (await harness.snapshot(SearchSettingsDoc, conversation.id, context))?.provider;
 	if (isSearchProvider(savedSearch)) searchProvider = savedSearch;
 	savedContext = sanitizeSavedContextSettings(await harness.snapshot(ContextSettingsDoc, conversation.id, context));
@@ -1821,6 +1886,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			}, context);
 			return codemodeState();
 		},
+		networkProxy: () => networkProxy.state(),
+		onNetworkProxyChange: (listener) => networkProxy.subscribe(listener),
+		setNetworkProxy: (input) => networkProxy.set(input),
+		resetNetworkProxy: () => networkProxy.reset(),
+		testNetworkProxy: () => networkProxy.test(),
 		mcpSnapshot: () => mcp.snapshot(),
 		onMcpChange: (listener) => mcp.subscribe(listener),
 		upsertMcpServer: (name, input) => mcp.upsertServer(name, input),
@@ -1913,13 +1983,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			}, context);
 			enabled = new Set(list);
 		},
-		async defaultModel() {
-			const saved = (await harness.snapshot(DefaultModelDoc, conversation.id, context))?.model ?? null;
-			if (modelOverride) return { effective: modelOverride, source: "cli" };
-			if (saved) return { effective: saved, source: "saved" };
-			if (options.model) return { effective: model, source: "config" };
-			return { effective: model, source: "default" };
-		},
+		defaultModel: defaultModelState,
 		async setDefaultModel(ref) {
 			if (ref !== null) {
 				if (!models.getModel(ref.provider, ref.modelId)) throw new Error("Unknown model");
@@ -1969,6 +2033,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			// Stop MCP servers & loopback listeners, custom provider watcher and codemode workers before closing the Harness.
 			stopCustomProvidersCache();
 			customProviders.close();
+			networkProxy.close();
+			if (!sharedDispatcher) await networkDispatcher.destroy();
 			stopMcpTools();
 			await mcp.close();
 			if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});

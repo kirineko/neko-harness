@@ -153,6 +153,27 @@ try {
 			server.close(() => resolvePort(address.port));
 		});
 	});
+	// A stand-in proxy that refuses every tunnel but records it: seeing the CONNECT proves the installed gateway
+	// routes its own fetches through the global dispatcher. Nothing is ever forwarded to a real host.
+	const proxied: string[] = [];
+	const proxy = createServer((socket) => {
+		let head = "";
+		socket.on("error", () => {});
+		socket.on("data", (chunk) => {
+			head += chunk.toString("latin1");
+			if (!head.includes("\r\n\r\n")) return;
+			proxied.push(head.split("\r\n", 1)[0]!);
+			socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+		});
+	});
+	const proxyPort = await new Promise<number>((resolvePort, reject) => {
+		proxy.once("error", reject);
+		proxy.listen(0, "127.0.0.1", () => {
+			const address = proxy.address();
+			if (!address || typeof address === "string") throw new Error("Missing proxy port");
+			resolvePort(address.port);
+		});
+	});
 	web = start(
 		[
 			...cli,
@@ -166,7 +187,15 @@ try {
 			join(temp, "data", "neko.sqlite"),
 		],
 		temp,
-		env,
+		{
+			...env,
+			HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+			HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+			NO_PROXY: "",
+			https_proxy: undefined,
+			http_proxy: undefined,
+			no_proxy: undefined,
+		},
 	);
 	const logs = () => `${web?.out.stdout}${web?.out.stderr}`;
 	let url: string | undefined;
@@ -200,8 +229,19 @@ try {
 			client.application.info.value?.installedVersion !== manifest.version
 		)
 			throw new Error("Gateway version mismatch");
+		for (let i = 0; i < 100 && !client.networkProxy.snapshot.value; i++) await sleep(50);
+		const state = client.networkProxy.snapshot.value;
+		if (state?.effective.source !== "environment")
+			throw new Error(`Gateway did not pick up HTTPS_PROXY: ${JSON.stringify(state)}`);
+		await client.networkProxy.test({});
+		for (let i = 0; i < 200 && client.networkProxy.snapshot.value?.test.state !== "done"; i++) await sleep(50);
+		if (client.networkProxy.snapshot.value?.test.state !== "done")
+			throw new Error("Proxy connectivity test did not finish");
+		if (!proxied.some((line) => line.startsWith("CONNECT ") && line.includes(":443")))
+			throw new Error(`Gateway fetch bypassed the proxy: ${JSON.stringify(proxied)}`);
 	} finally {
 		await client.close();
+		proxy.close();
 	}
 	const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)];
 	if (assets.length < 2) throw new Error("Missing Web assets");

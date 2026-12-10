@@ -193,6 +193,45 @@ export {
 	SECRET_MASK_SENTINEL,
 } from "./mcp-types.ts";
 export {
+	followSystemPlan,
+	installedNetworkDispatcher,
+	installNetworkDispatcher,
+	RoutingDispatcher,
+	type RoutingDispatcherOptions,
+	uninstallNetworkDispatcher,
+} from "./network-dispatcher.ts";
+export {
+	NETWORK_PROXY_CREDENTIAL_ID,
+	NETWORK_PROXY_INVALID,
+	NETWORK_PROXY_STORAGE,
+	NetworkProxyDoc,
+	NetworkProxyService,
+	type NetworkProxyServiceOptions,
+	type NetworkProxyStore,
+	networkTestTargets,
+	type SavedNetworkProxy,
+} from "./network-proxy.ts";
+export {
+	DEFAULT_NETWORK_PROXY_MODE,
+	isNetworkProxyMode,
+	NETWORK_PROXY_LIMITS,
+	NETWORK_PROXY_MODES,
+	type NetworkProxyCustomInput,
+	type NetworkProxyCustomState,
+	type NetworkProxyEffective,
+	type NetworkProxyInput,
+	type NetworkProxyMode,
+	type NetworkProxyPassword,
+	type NetworkProxyProblem,
+	type NetworkProxyState,
+	type NetworkProxyTestResult,
+	type NetworkProxyTestState,
+	networkProxyProblemMessage,
+	PROXY_ERROR_CODES,
+	type ProxyErrorCode,
+	validateCustomInput,
+} from "./network-proxy-mode.ts";
+export {
 	type ChatImage,
 	type ChatItem,
 	type ChatView,

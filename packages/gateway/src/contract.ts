@@ -27,6 +27,7 @@ import {
 	MCP_SIGN_IN_STATUSES,
 	MCP_TRANSPORTS,
 } from "@neko-harness/core/mcp";
+import { NETWORK_PROXY_LIMITS, NETWORK_PROXY_MODES, PROXY_ERROR_CODES } from "@neko-harness/core/network-proxy-mode";
 
 /** Every gateway service lives on the one host kind that serves it; the server id is verified through application info. */
 export const GatewayKind = hostKind("neko");
@@ -957,6 +958,96 @@ export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 	},
 });
 
+const proxyErrorCode = oneOf([...PROXY_ERROR_CODES]);
+const proxyVia = oneOf(["proxy", "direct"]);
+export const NetworkProxyStateSchema = obj(
+	{
+		revision: integer,
+		mode: oneOf([...NETWORK_PROXY_MODES]),
+		modeSource: oneOf(["default", "saved"]),
+		custom: nullable(
+			obj(
+				{
+					url: text,
+					username: opt(text),
+					hasPassword: boolean,
+					bypass: arr(text, { maxItems: NETWORK_PROXY_LIMITS.bypassEntries }),
+				},
+				{ open: true },
+			),
+		),
+		effective: obj(
+			{
+				route: proxyVia,
+				source: oneOf(["environment", "system", "saved", "none"]),
+				proxyUrl: opt(text),
+				httpProxyUrl: opt(text),
+				bypass: arr(
+					obj({ entry: text, origin: oneOf(["builtin", "environment", "system", "saved"]) }, { open: true }),
+					{ maxItems: NETWORK_PROXY_LIMITS.ambientBypassEntries + NETWORK_PROXY_LIMITS.bypassEntries },
+				),
+				unsupported: opt(oneOf(["pac", "socks"])),
+				credentialsUnavailable: opt(boolean),
+				checkedAt: number,
+			},
+			{ open: true },
+		),
+		lastProxyError: nullable(obj({ code: proxyErrorCode, host: text, at: number }, { open: true })),
+		test: obj(
+			{
+				state: oneOf(["idle", "running", "done"]),
+				at: opt(number),
+				results: arr(
+					obj(
+						{
+							host: text,
+							via: proxyVia,
+							ok: boolean,
+							status: opt(integer),
+							ms: number,
+							error: opt(proxyErrorCode),
+						},
+						{ open: true },
+					),
+					{ maxItems: 8 },
+				),
+			},
+			{ open: true },
+		),
+	},
+	{ open: true },
+);
+/** Keep / replace / remove the saved proxy password; the password itself only ever travels in `set`. */
+const NetworkProxyPasswordSchema = union([
+	obj({ kind: lit("keep") }),
+	obj({ kind: lit("set"), value: str({ minLength: 1, maxLength: NETWORK_PROXY_LIMITS.passwordChars }) }),
+	obj({ kind: lit("clear") }),
+]);
+const NetworkProxyInputSchema = obj({
+	mode: oneOf([...NETWORK_PROXY_MODES]),
+	custom: opt(
+		obj({
+			url: str({ maxLength: NETWORK_PROXY_LIMITS.urlChars }),
+			username: opt(str({ maxLength: NETWORK_PROXY_LIMITS.usernameChars })),
+			password: NetworkProxyPasswordSchema,
+			bypass: arr(str({ maxLength: NETWORK_PROXY_LIMITS.bypassEntryChars }), {
+				maxItems: NETWORK_PROXY_LIMITS.bypassEntries,
+			}),
+		}),
+	),
+});
+export const NekoNetworkProxy = remote("neko.network-proxy", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: NetworkProxyStateSchema },
+	methods: {
+		set: method(NetworkProxyInputSchema, nil),
+		reset: method(obj({}), nil),
+		test: method(obj({}), nil),
+	},
+});
+
 const mcpExposure = oneOf([...MCP_EXPOSURES]);
 const mcpProtocol = oneOf([...MCP_PROTOCOLS]);
 const mcpTransport = oneOf([...MCP_TRANSPORTS]);
@@ -1298,6 +1389,9 @@ export type NekoSearchSettings = ClientRef<typeof NekoSearchSettings>;
 export type NekoContextSettings = ClientRef<typeof NekoContextSettings>;
 export type NekoCodemodeSettings = ClientRef<typeof NekoCodemodeSettings>;
 export type NekoCodemodeSettingsState = Static<typeof CodemodeSettingsStateSchema>;
+export type NekoNetworkProxy = ClientRef<typeof NekoNetworkProxy>;
+export type NekoNetworkProxyState = Static<typeof NetworkProxyStateSchema>;
+export type NekoNetworkProxyInput = Static<typeof NetworkProxyInputSchema>;
 export type NekoMcp = ClientRef<typeof NekoMcp>;
 export type NekoMcpState = Static<typeof McpStateSchema>;
 export type NekoMcpServer = Static<typeof McpServerSnapshotSchema>;

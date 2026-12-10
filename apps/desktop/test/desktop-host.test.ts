@@ -93,6 +93,38 @@ describe("desktop host core modules", () => {
 		});
 	});
 
+	describe("network proxy variables", () => {
+		it("carries login shell proxy variables into the gateway child environment", async () => {
+			if (process.platform === "win32") return;
+			const dir = await mkdtemp(join(tmpdir(), "neko-shell-proxy-"));
+			tempDirs.push(dir);
+			const shell = join(dir, "proxy-sh.sh");
+			await writeFile(
+				shell,
+				`#!/bin/sh\nexport HTTPS_PROXY="http://127.0.0.1:7890"\nexport NO_PROXY="internal.test"\nexport https_proxy="http://127.0.0.1:7890"\neval "$2"\n`,
+			);
+			await chmod(shell, 0o755);
+
+			const env = await loadLoginShellEnv({ platform: "darwin", shell, baseEnv: { PATH: "/usr/bin" }, force: true });
+			let received: NodeJS.ProcessEnv | undefined;
+			await startDesktopGateway({
+				storagePath: join(dir, "neko.sqlite"),
+				cwd: dir,
+				env,
+				launch: { kind: "bundled", entry: "/app/resources/runtime/gateway.js", electronBinary: "/app/neko harness" },
+				ensureGateway: async (opts) => {
+					received = opts.env;
+					throw new Error("stop after capturing the child environment");
+				},
+			});
+			expect(received).toMatchObject({
+				HTTPS_PROXY: "http://127.0.0.1:7890",
+				https_proxy: "http://127.0.0.1:7890",
+				NO_PROXY: "internal.test",
+			});
+		});
+	});
+
 	describe("window state persistence and off-screen reset", () => {
 		it("round-trips state atomically and resets bounds when external monitor is gone", async () => {
 			const dir = await mkdtemp(join(tmpdir(), "neko-win-state-"));

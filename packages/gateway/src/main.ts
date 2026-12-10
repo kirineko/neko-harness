@@ -1,6 +1,7 @@
 // neko 网关独立入口（供后续 `neko serve` 接入）：
 //   node --conditions=neko-source packages/gateway/src/main.ts [选项]
 // 选项优先级：CLI flag > neko.config.json（向上查找，兜底 ~/.neko/） > 内置默认。
+import { followSystemPlan, installNetworkDispatcher } from "@neko-harness/core/network-dispatcher";
 import { GATEWAY_USAGE, parseGatewayArgs } from "./cli-args.ts";
 import { startGateway } from "./gateway.ts";
 import { installShutdown } from "./shutdown.ts";
@@ -18,6 +19,9 @@ const shutdown = installShutdown({
 	exit: (code) => process.exit(code),
 });
 const options = parseGatewayArgs(argv);
+// Only the process entry changes the process-wide dispatcher (embedded and test gateways must not). The runtime swaps
+// in the saved proxy settings as soon as it has read them; until then requests follow the environment and the system.
+installNetworkDispatcher(await followSystemPlan());
 const gateway = await startGateway({
 	...options,
 	onError: (error) => console.error("gateway error:", error.message),

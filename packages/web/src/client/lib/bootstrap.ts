@@ -9,6 +9,7 @@ import type {
 	NekoCustomProviderConfigInput,
 	NekoDiscoverModelsInput,
 	NekoMcpServerConfigInput,
+	NekoNetworkProxyInput,
 	WirePlanDecision,
 	WireQuestionResponse,
 } from "./contract.ts";
@@ -140,6 +141,7 @@ export function startNekoApp(): void {
 				onContextSettings: storeActions.setContextSettings,
 				onCodemodeSettings: storeActions.setCodemodeSettings,
 				onMcp: storeActions.setMcp,
+				onNetworkProxy: storeActions.setNetworkProxy,
 				onCustomProviders: storeActions.setCustomProviders,
 				onDefaultModel: storeActions.setDefaultModel,
 				onWorkspaces: (state) => storeActions.setWorkspaces(state.workspaces),
@@ -208,6 +210,15 @@ export const appActions = {
 	},
 	resetCodemodeMode() {
 		return requireConnection().resetCodemodeMode();
+	},
+	setNetworkProxy(input: NekoNetworkProxyInput) {
+		return requireConnection().setNetworkProxy(input);
+	},
+	resetNetworkProxy() {
+		return requireConnection().resetNetworkProxy();
+	},
+	testNetworkProxy() {
+		return requireConnection().testNetworkProxy();
 	},
 	upsertMcpServer(name: string, config: NekoMcpServerConfigInput) {
 		return requireConnection().upsertMcpServer(name, config);
