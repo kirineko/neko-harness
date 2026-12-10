@@ -15,6 +15,7 @@ import {
 	NekoMcp,
 	NekoModels,
 	NekoNetworkProxy,
+	NekoPermissions,
 	NekoSearchSettings,
 	NekoSessionDirectory,
 	NekoSessionManagement,
@@ -291,6 +292,7 @@ export type NekoGatewayConnection = {
 	readonly searchSettings: NekoSearchSettings;
 	readonly contextSettings: NekoContextSettings;
 	readonly codemodeSettings: NekoCodemodeSettings;
+	readonly permissions: NekoPermissions;
 	readonly defaultModel: NekoDefaultModel;
 	readonly mcp: NekoMcp;
 	readonly networkProxy: NekoNetworkProxy;
@@ -341,6 +343,7 @@ export function createGatewayConnection(
 			searchSettings = get(NekoSearchSettings),
 			contextSettings = get(NekoContextSettings),
 			codemodeSettings = get(NekoCodemodeSettings),
+			permissions = get(NekoPermissions),
 			defaultModel = get(NekoDefaultModel),
 			mcp = get(NekoMcp),
 			networkProxy = get(NekoNetworkProxy),
@@ -353,6 +356,7 @@ export function createGatewayConnection(
 			subscribeState(searchSettings.snapshot, () => {}),
 			subscribeState(contextSettings.snapshot, () => {}),
 			subscribeState(codemodeSettings.snapshot, () => {}),
+			subscribeState(permissions.snapshot, () => {}),
 			subscribeState(defaultModel.snapshot, () => {}),
 			subscribeState(mcp.snapshot, () => {}),
 			subscribeState(networkProxy.snapshot, () => {}),
@@ -368,6 +372,7 @@ export function createGatewayConnection(
 			searchSettings,
 			contextSettings,
 			codemodeSettings,
+			permissions,
 			defaultModel,
 			mcp,
 			networkProxy,
@@ -396,6 +401,7 @@ export function createGatewayConnection(
 			searchSettings,
 			contextSettings,
 			codemodeSettings,
+			permissions,
 			defaultModel,
 			mcp,
 			networkProxy,
@@ -413,6 +419,7 @@ export function createGatewayConnection(
 				searchSettings,
 				contextSettings,
 				codemodeSettings,
+				permissions,
 				defaultModel,
 				mcp,
 				networkProxy,
@@ -466,6 +473,9 @@ export function createGatewayConnection(
 		},
 		get codemodeSettings() {
 			return services().codemodeSettings;
+		},
+		get permissions() {
+			return services().permissions;
 		},
 		get defaultModel() {
 			return services().defaultModel;
@@ -550,5 +560,3 @@ export function createGatewayConnection(
 }
 
 const READY_TIMEOUT_MS = 5000;
-
-export { ApprovalQueue, type PendingApproval } from "./approval-queue.ts";

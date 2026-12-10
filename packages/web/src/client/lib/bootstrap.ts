@@ -1,6 +1,7 @@
 import type { NekoConversationChange, NekoModelRef, NekoSkillInfo } from "@neko-harness/core";
 import { ApplicationProtocolError } from "@neko-harness/core/application-version";
 import type { ImageFile } from "@neko-harness/core/image-transfer";
+import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
 import type {
 	NekoBrowseOptions,
@@ -140,6 +141,7 @@ export function startNekoApp(): void {
 				onSearchSettings: storeActions.setSearchSettings,
 				onContextSettings: storeActions.setContextSettings,
 				onCodemodeSettings: storeActions.setCodemodeSettings,
+				onPermissions: storeActions.setPermissions,
 				onMcp: storeActions.setMcp,
 				onNetworkProxy: storeActions.setNetworkProxy,
 				onCustomProviders: storeActions.setCustomProviders,
@@ -210,6 +212,18 @@ export const appActions = {
 	},
 	resetCodemodeMode() {
 		return requireConnection().resetCodemodeMode();
+	},
+	setPermissionDefaultMode(mode: PermissionMode) {
+		return requireConnection().setPermissionDefaultMode(mode);
+	},
+	addPermissionRule(list: PermissionRuleListKind, rule: string) {
+		return requireConnection().addPermissionRule(list, rule);
+	},
+	removePermissionRule(list: PermissionRuleListKind, rule: string) {
+		return requireConnection().removePermissionRule(list, rule);
+	},
+	resetPermissionSettings() {
+		return requireConnection().resetPermissionSettings();
 	},
 	setNetworkProxy(input: NekoNetworkProxyInput) {
 		return requireConnection().setNetworkProxy(input);
@@ -312,6 +326,18 @@ export const appActions = {
 	},
 	planRespond(sessionId: string, input: { version: string; decision: WirePlanDecision }) {
 		return requireConnection().planRespond(sessionId, input);
+	},
+	setSessionPermissionMode(sessionId: string, mode: PermissionMode) {
+		return requireConnection().setSessionPermissionMode(sessionId, mode);
+	},
+	clearSessionPermissionRules(sessionId: string) {
+		return requireConnection().clearSessionPermissionRules(sessionId);
+	},
+	decideApproval(
+		sessionId: string,
+		input: { id: number; version: string; decision: ApprovalDecision; reason?: string },
+	) {
+		return requireConnection().decideApproval(sessionId, input);
 	},
 	searchFiles(query: string, workspaceRoot: string, signal: AbortSignal) {
 		return requireConnection().searchFiles(query, workspaceRoot, signal);

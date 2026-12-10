@@ -600,6 +600,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get approvalAllowOnce => '允许本次';
 
   @override
+  String get approvalAllowSession => '本会话允许同类';
+
+  @override
+  String get approvalMainTitle => '主会话';
+
+  @override
+  String get approvalViaCodemode => '经由 codemode';
+
+  @override
+  String get approvalHighRisk => '高风险操作（仅支持单次放行或拒绝）';
+
+  @override
+  String approvalRulePreview(String rule) {
+    return '规则：$rule';
+  }
+
+  @override
   String get todoStatusPending => '待办';
 
   @override

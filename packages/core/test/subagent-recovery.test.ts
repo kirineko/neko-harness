@@ -331,7 +331,7 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 		}
 		return results.length
 			? fauxAssistantMessage("approved child done")
-			: fauxAssistantMessage([fauxToolCall("bash", { command: "printf ok" })], { stopReason: "toolUse" });
+			: fauxAssistantMessage([fauxToolCall("bash", { command: "printf ok > ok.txt" })], { stopReason: "toolUse" });
 	};
 	faux.setResponses(Array.from({ length: 20 }, () => respond));
 
@@ -342,6 +342,7 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 		credentials: new InMemoryCredentialStore(),
 		providers: [faux.provider],
 		model: { provider: "faux", modelId: "faux-1" },
+		permissionSettings: { defaultMode: "auto-edit" as const },
 		onReport: (_err: unknown, report: unknown) => {
 			if (report) reports.push(report);
 		},

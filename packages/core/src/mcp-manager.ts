@@ -53,6 +53,14 @@ export type OfferedMcpTool = {
 	readonly tool: Tool;
 	readonly registeredName: string;
 	readonly readOnly: boolean;
+	readonly destructive: boolean;
+};
+
+export type McpToolMetadata = {
+	readonly server: string;
+	readonly tool: string;
+	readonly readOnly: boolean;
+	readonly destructive: boolean;
 };
 
 export type OfferedMcpServer = {
@@ -232,7 +240,7 @@ export class McpManager {
 
 	#revision = 1;
 	#lastToolKey = "";
-	#registeredReadOnly = new Map<string, boolean>();
+	#registeredMetadata = new Map<string, McpToolMetadata>();
 	#registeredNameByTool = new Map<string, string>();
 	#closed = false;
 	#unsubConfig: (() => void) | null = null;
@@ -284,7 +292,11 @@ export class McpManager {
 	}
 
 	isToolReadOnly(registeredName: string): boolean {
-		return this.#registeredReadOnly.get(registeredName) === true;
+		return this.#registeredMetadata.get(registeredName)?.readOnly === true;
+	}
+
+	toolMetadata(registeredName: string): McpToolMetadata | undefined {
+		return this.#registeredMetadata.get(registeredName);
 	}
 
 	offeredServers(): OfferedMcpServer[] {
@@ -301,6 +313,7 @@ export class McpManager {
 					tool,
 					registeredName,
 					readOnly: tool.annotations?.readOnlyHint === true,
+					destructive: tool.annotations?.destructiveHint === true,
 				};
 			});
 			return {
@@ -949,7 +962,7 @@ export class McpManager {
 
 	#rebuildToolIndex(): boolean {
 		const offered = this.offeredServers();
-		const nextReadOnly = new Map<string, boolean>();
+		const nextMetadata = new Map<string, McpToolMetadata>();
 		const nextNames = new Map<string, string>();
 		const signature = offered.map((srv) => ({
 			name: srv.name,
@@ -958,19 +971,25 @@ export class McpManager {
 			summary: srv.summary,
 			instructions: srv.instructions ?? null,
 			tools: srv.tools.map((t) => {
-				nextReadOnly.set(t.registeredName, t.readOnly);
+				nextMetadata.set(t.registeredName, {
+					server: srv.name,
+					tool: t.tool.name,
+					readOnly: t.readOnly,
+					destructive: t.destructive,
+				});
 				nextNames.set(`${srv.name}\0${t.tool.name}`, t.registeredName);
 				return {
 					name: t.registeredName,
 					description: t.tool.description ?? null,
 					title: t.tool.title ?? t.tool.annotations?.title ?? null,
 					readOnly: t.readOnly,
+					destructive: t.destructive,
 					inputSchema: t.tool.inputSchema,
 					outputSchema: t.tool.outputSchema ?? null,
 				};
 			}),
 		}));
-		this.#registeredReadOnly = nextReadOnly;
+		this.#registeredMetadata = nextMetadata;
 		this.#registeredNameByTool = nextNames;
 		const key = JSON.stringify(signature);
 		if (key === this.#lastToolKey) return false;

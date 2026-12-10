@@ -30,6 +30,7 @@
 		{ "term": "/codemode", "kind": "command" },
 		{ "term": "/mcp", "kind": "command" },
 		{ "term": "/network", "kind": "command" },
+		{ "term": "/permission", "kind": "command" },
 		{ "term": "neko update", "kind": "cli" },
 		{ "term": "neko tui", "kind": "cli" },
 		{ "term": "neko web", "kind": "cli" },

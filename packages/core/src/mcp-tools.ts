@@ -83,7 +83,19 @@ function expandMcpNamespaces(agent: Agent, offered: readonly OfferedMcpServer[])
 	};
 }
 
-function createToolRegistration(manager: McpManager, server: OfferedMcpServer, item: OfferedMcpTool): ToolRegistration {
+type McpAuthGuard = (
+	toolName: string,
+	args: Record<string, unknown>,
+	api: ToolExecutionApi,
+	context: Context,
+) => Promise<void>;
+
+function createToolRegistration(
+	manager: McpManager,
+	server: OfferedMcpServer,
+	item: OfferedMcpTool,
+	assertAuthorized?: McpAuthGuard,
+): ToolRegistration {
 	const title = item.tool.title ?? item.tool.annotations?.title;
 	return {
 		name: item.registeredName,
@@ -95,6 +107,9 @@ function createToolRegistration(manager: McpManager, server: OfferedMcpServer, i
 		async execute(args, api, context) {
 			if ((await api.snapshot(PlanDoc, api.conversationId, context))?.mode === "plan" && !item.readOnly) {
 				throw new Error(blockedMcpTool(item.registeredName));
+			}
+			if (assertAuthorized) {
+				await assertAuthorized(item.registeredName, args as Record<string, unknown>, api, context);
 			}
 			const result = await manager.callTool(server.name, item.tool.name, args as Record<string, unknown>, {
 				...(context.abortSignal ? { signal: context.abortSignal } : {}),
@@ -120,12 +135,12 @@ function createToolRegistration(manager: McpManager, server: OfferedMcpServer, i
  * - Virtual per-server namespaces injected into `codemode` via `wrapSection` and `wrapTool`.
  * - `mcp_servers` prompt section rendered only when `codemode` is off and deferred servers exist.
  */
-export function createMcpExtension(manager: McpManager): Extension {
+export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAuthGuard): Extension {
 	const offered = manager.offeredServers();
 	if (offered.length === 0) return defineExtension({ name: MCP_EXTENSION_NAME });
 
 	const tools: ToolRegistration[] = offered.flatMap((server) =>
-		server.tools.map((item) => createToolRegistration(manager, server, item)),
+		server.tools.map((item) => createToolRegistration(manager, server, item, assertAuthorized)),
 	);
 
 	const deferredServers = offered.filter((server) => server.exposure !== "direct");

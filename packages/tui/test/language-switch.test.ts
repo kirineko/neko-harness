@@ -1,7 +1,6 @@
 import "./support/lang-en.ts";
 import { stripTerminalSequences, Text } from "@earendil-works/pi-tui";
-import type { ChatView, Delegation, ToolApproval } from "@neko-harness/core";
-import type { NekoGatewayConnection } from "@neko-harness/gateway/client-session";
+import type { ToolApproval } from "@neko-harness/core";
 import type { WireQuestionRecord, WireQueuedInput } from "@neko-harness/gateway/contract";
 import { afterEach, expect, it } from "vitest";
 import { ApprovalDock } from "../src/approval-dock.ts";
@@ -212,27 +211,12 @@ it("keeps the approval choice and the pending request while the dock follows the
 		decidedAt: null,
 	};
 	const decisions: string[] = [];
-	const value = { approvals: [item] } as ChatView;
-	const service = {
-		view: {
-			get value() {
-				return value;
-			},
-			subscribe(fn: (view: ChatView) => void) {
-				fn(value);
-				return () => {};
-			},
-		},
-		decideApproval: async ({ decision }: { decision: ToolApproval["status"] }) => {
-			decisions.push(decision);
-			return decision;
-		},
-	} as unknown as ReturnType<NekoGatewayConnection["subagent"]>;
-	const dock = new ApprovalDock(
-		() => service,
-		() => {},
-	);
-	dock.update([{ taskId: 1, title: "Inspect", approvalCount: 1 }] as Delegation[]);
+	const dock = new ApprovalDock(() => {});
+	dock.update([item], async ({ decision }) => {
+		decisions.push(decision);
+		return { status: decision === "deny" ? "denied" : "allowed", cascadedCount: 0, appliedRule: null };
+	});
+	dock.render(80);
 	dock.handleInput(DOWN);
 	expect(plain(dock.render(80))).toContain("Deny");
 
@@ -243,7 +227,7 @@ it("keeps the approval choice and the pending request while the dock follows the
 	expect(zh).toContain("git status --short");
 	dock.handleInput(ENTER);
 	await tick();
-	expect(decisions).toEqual(["denied"]);
+	expect(decisions).toEqual(["deny"]);
 });
 
 it("renders session status words and plain Text components in the current language", () => {

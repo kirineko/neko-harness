@@ -4,6 +4,7 @@ dist/
 .neko/
 coverage/
 *.log
+*.tsbuildinfo
 .DS_Store
 
 artifacts/

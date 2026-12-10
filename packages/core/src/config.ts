@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { type CodemodeSettings, parseCodemodeSettings } from "./codemode-mode.ts";
 import { type ContextSettings, mergeContextSettings, parseContextSettings } from "./context-settings.ts";
+import { type PermissionSettings, parsePermissionSettings } from "./permissions.ts";
 import type { NekoModelRef } from "./runtime.ts";
 import { isSearchProvider, SEARCH_PROVIDERS, type SearchProviderId } from "./search-providers.ts";
 
@@ -48,6 +49,8 @@ export type NekoConfig = {
 	readonly context?: ContextSettings;
 	/** Codemode mode for new sessions: off (default), on or only. */
 	readonly codemode?: CodemodeSettings;
+	/** Global permission defaults and explicit allow/deny rules. */
+	readonly permissions?: PermissionSettings;
 	readonly shell?: NekoShellConfig;
 	/** Tool rounds one run may take in new main sessions and their sub-agents; unset means no limit. */
 	readonly maxTurns?: number;
@@ -90,13 +93,42 @@ export function findNekoConfigFile(startDir: string = process.cwd()): string | u
 export function loadNekoConfig(startDir?: string, env: NodeJS.ProcessEnv = process.env): NekoConfig {
 	const file = findNekoConfigFile(startDir);
 	if (file === undefined) return {};
-	let raw: string;
+	const readAndParse = (target: string): NekoConfig => {
+		let raw: string;
+		try {
+			raw = readFileSync(target, "utf8");
+		} catch (error) {
+			throw new Error(`neko config: cannot read ${target}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		return parseNekoConfig(raw, target, env);
+	};
+	const globalFile = resolve(join(homedir(), ".neko", NEKO_CONFIG_BASENAME));
+	const parsed = readAndParse(file);
+	if (resolve(file) === globalFile) return parsed;
+	// Project-level `neko.config.json` cannot inject or override `permissions` (global-only, like mcp.json/providers.json).
+	const { permissions: _ignoredProjectPermissions, ...projectConfig } = parsed;
+	if (!existsSync(globalFile)) return projectConfig;
+	// Only extract and validate `permissions` from global config so unrelated errors in other global fields do not break project startup.
+	let globalRaw: string;
 	try {
-		raw = readFileSync(file, "utf8");
-	} catch (error) {
-		throw new Error(`neko config: cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+		globalRaw = readFileSync(globalFile, "utf8");
+	} catch {
+		return projectConfig;
 	}
-	return parseNekoConfig(raw, file, env);
+	let globalJson: unknown;
+	try {
+		globalJson = JSON.parse(globalRaw);
+	} catch {
+		return projectConfig;
+	}
+	if (globalJson === null || typeof globalJson !== "object" || Array.isArray(globalJson)) return projectConfig;
+	const rawPermissions = (globalJson as Record<string, unknown>).permissions;
+	if (rawPermissions === undefined) return projectConfig;
+	try {
+		return { ...projectConfig, permissions: parsePermissionSettings(rawPermissions) };
+	} catch (error) {
+		throw new Error(`neko config: ${globalFile}: ${error instanceof Error ? error.message : String(error)}`);
+	}
 }
 
 /** Parse one config document (exported for tests). `source` labels error messages. */
@@ -112,7 +144,7 @@ export function parseNekoConfig(raw: string, source: string, env: NodeJS.Process
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw new Error(`neko config: ${source} must hold a JSON object.`);
 	}
-	const config = interpolate(parsed, source, env) as Record<string, unknown>;
+	const config = interpolate(parsed, source, env, true) as Record<string, unknown>;
 	validate(config, source);
 	return config as NekoConfig;
 }
@@ -150,6 +182,9 @@ export function mergeNekoConfig(base: NekoConfig, overrides: NekoConfig): NekoCo
 		...(base.codemode !== undefined || overrides.codemode !== undefined
 			? { codemode: { ...base.codemode, ...overrides.codemode } }
 			: {}),
+		...(base.permissions !== undefined || overrides.permissions !== undefined
+			? { permissions: { ...base.permissions, ...overrides.permissions } }
+			: {}),
 		...(base.shell !== undefined || overrides.shell !== undefined
 			? { shell: { ...base.shell, ...overrides.shell } }
 			: {}),
@@ -177,7 +212,7 @@ function mergeGateway(
 
 const ENV_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
-function interpolate(value: unknown, source: string, env: NodeJS.ProcessEnv): unknown {
+function interpolate(value: unknown, source: string, env: NodeJS.ProcessEnv, isRoot = false): unknown {
 	if (typeof value === "string") {
 		return value.replace(ENV_REFERENCE, (whole: string, braced: string | undefined, bare: string | undefined) => {
 			const name = braced ?? bare ?? whole;
@@ -188,10 +223,13 @@ function interpolate(value: unknown, source: string, env: NodeJS.ProcessEnv): un
 			return replacement;
 		});
 	}
-	if (Array.isArray(value)) return value.map((item) => interpolate(item, source, env));
+	if (Array.isArray(value)) return value.map((item) => interpolate(item, source, env, false));
 	if (value !== null && typeof value === "object") {
 		const out: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value)) out[key] = interpolate(item, source, env);
+		for (const [key, item] of Object.entries(value)) {
+			// Keep permission rules literal so `$HOME` / `$VAR` inside shell patterns are not rewritten or rejected.
+			out[key] = isRoot && key === "permissions" ? item : interpolate(item, source, env, false);
+		}
 		return out;
 	}
 	return value;
@@ -282,6 +320,13 @@ function validate(config: Record<string, unknown>, source: string): void {
 	if (config.codemode !== undefined) {
 		try {
 			parseCodemodeSettings(config.codemode);
+		} catch (error) {
+			throw new Error(`neko config: ${source}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	if (config.permissions !== undefined) {
+		try {
+			parsePermissionSettings(config.permissions);
 		} catch (error) {
 			throw new Error(`neko config: ${source}: ${error instanceof Error ? error.message : String(error)}`);
 		}

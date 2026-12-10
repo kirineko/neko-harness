@@ -2,6 +2,7 @@ import type { NekoSkillInfo } from "@neko-harness/core";
 import { replaceMention } from "@neko-harness/core/file-mentions";
 import { compactInstructions, type ImageFile } from "@neko-harness/core/image-transfer";
 import { promptHistory } from "@neko-harness/core/input-history";
+import { PERMISSION_MODES, type PermissionMode } from "@neko-harness/core/permissions";
 import type { WireQueuedInput } from "@neko-harness/gateway/contract";
 import { Link } from "@tanstack/react-router";
 import {
@@ -15,12 +16,13 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { appActions } from "../lib/bootstrap";
-import { commandSuggestions, isCommandQuery } from "../lib/command-suggestions";
+import { commandSuggestions, isCommandMenuQuery } from "../lib/command-suggestions";
 import { fitHeight } from "../lib/composer-height";
 import { desktopUpdateErrorText, getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
 import { localizeCoreError, localizeCoreText } from "../lib/i18n/core-text.ts";
 import { getT, type PlainKey, useT } from "../lib/i18n/index.ts";
 import { type HistoryBrowse, stepHistory } from "../lib/input-history";
+import { PERMISSION_MODE_TEXT, parsePermissionCommandMode, permissionCommandArgs } from "../lib/permission-ui";
 import {
 	isPlanBusy,
 	planCommandArgs,
@@ -41,7 +43,7 @@ import {
 import { ComposerSuggestions } from "./composer-suggestions";
 import { useFileMentions } from "./file-mentions";
 import { ModelPicker } from "./model-picker";
-import { Icon } from "./primitives";
+import { Icon, Popover } from "./primitives";
 import { QueueBar } from "./queue-bar";
 import { RunFailureBar } from "./run-failure-bar";
 
@@ -209,6 +211,9 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	const [skillStatus, setSkillStatus] = useState<PlainKey | "">("");
 	const commandId = useId();
 	const [drag, setDrag] = useState(false);
+	const [permMenuAnchor, setPermMenuAnchor] = useState<HTMLElement | null>(null);
+	const [permBusy, setPermBusy] = useState(false);
+	const permButton = useRef<HTMLButtonElement>(null);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const card = useRef<HTMLDivElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
@@ -497,6 +502,78 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			setPending(false);
 		}
 	};
+	const sessionPerm = view?.permissions;
+	const currentPermMode: PermissionMode = sessionPerm?.mode ?? "yolo";
+	const switchPermissionMode = async (mode: PermissionMode, fromCommand = false) => {
+		if (permBusy || props.disabled) return;
+		setError("");
+		setNote("");
+		if (props.sessionId.startsWith("none:")) {
+			setNote(t("permission.command.needSession"));
+			return;
+		}
+		setPermBusy(true);
+		const before = current.current;
+		try {
+			const res = await appActions.setSessionPermissionMode(props.sessionId, mode);
+			setPermMenuAnchor(null);
+			setMenu(false);
+			if (fromCommand && current.current === before && drafts.get(props.sessionId) === before) {
+				update({ ...before, text: "", requestId: crypto.randomUUID() });
+			}
+			const modeText = t(PERMISSION_MODE_TEXT[res.view.mode].short);
+			setNote(
+				res.cascadedCount > 0
+					? t("permission.pill.switchedCascaded", { mode: modeText, count: res.cascadedCount })
+					: t("permission.pill.switched", { mode: modeText }),
+			);
+		} catch (e) {
+			setError(e instanceof Error ? localizeCoreError(e.message) : t("settings.permissions.saveFailed"));
+		} finally {
+			setPermBusy(false);
+		}
+	};
+	const clearSessionRules = async () => {
+		if (permBusy || props.disabled || props.sessionId.startsWith("none:")) return;
+		setPermBusy(true);
+		setError("");
+		setNote("");
+		try {
+			await appActions.clearSessionPermissionRules(props.sessionId);
+			setNote(t("permission.pill.cleared"));
+		} catch (e) {
+			setError(e instanceof Error ? localizeCoreError(e.message) : t("settings.permissions.saveFailed"));
+		} finally {
+			setPermBusy(false);
+		}
+	};
+	const handlePermissionCommand = async (args: string) => {
+		setError("");
+		setNote("");
+		if (args === "") {
+			const before = current.current;
+			if (props.sessionId.startsWith("none:")) {
+				setNote(t("permission.command.needSession"));
+				return;
+			}
+			if (permButton.current) {
+				setPermMenuAnchor(permButton.current);
+				if (current.current === before && drafts.get(props.sessionId) === before) {
+					update({ ...before, text: "", requestId: crypto.randomUUID() });
+				}
+				setMenu(false);
+				return;
+			}
+			setNote(t("permission.command.usage"));
+			return;
+		}
+		const mode = parsePermissionCommandMode(args);
+		if (!mode) {
+			setNote(t("permission.command.usage"));
+			return;
+		}
+		await switchPermissionMode(mode, true);
+	};
 	const submit = async () => {
 		const instructions = compactInstructions(current.current.text);
 		if (instructions !== null) {
@@ -506,6 +583,11 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		const planArgs = planCommandArgs(current.current.text);
 		if (planArgs !== null) {
 			await togglePlan(planArgs);
+			return;
+		}
+		const permArgs = permissionCommandArgs(current.current.text);
+		if (permArgs !== null) {
+			await handlePermissionCommand(permArgs);
 			return;
 		}
 		const before = current.current;
@@ -563,13 +645,18 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			submitting.delete(props.sessionId);
 		}
 	};
-	const menuItems = commandSuggestions(draft.text, skills, { plan: plan !== null });
+	const menuItems = commandSuggestions(draft.text, skills, {
+		plan: plan !== null,
+		permissions: view?.permissions !== undefined,
+	});
 	const selectedCommand = Math.min(commandSelected, Math.max(0, menuItems.length - 1));
 	const acceptCommand = (index = selectedCommand) => {
 		const item = menuItems[index];
 		if (!item) return;
 		edit({ text: `${item.label} ` });
-		setMenu(false);
+		// `/permission ` continues straight into the mode choices.
+		setCommandSelected(0);
+		setMenu(item.key === "permission");
 		textarea.current?.focus();
 	};
 	const qUi = useQuestionUi();
@@ -760,7 +847,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						}
 						onClick={(e) => {
 							mentions.refresh();
-							setMenu(isCommandQuery(e.currentTarget.value));
+							setMenu(isCommandMenuQuery(e.currentTarget.value));
 						}}
 						onBlur={() => {
 							mentions.close();
@@ -772,14 +859,14 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						}}
 						onCompositionEnd={(e) => {
 							mentions.refresh();
-							setMenu(isCommandQuery(e.currentTarget.value));
+							setMenu(isCommandMenuQuery(e.currentTarget.value));
 						}}
 						className="composer-input max-h-40 min-h-10 min-w-0 w-full resize-none bg-transparent px-4 py-2 text-ink-900 focus:outline-none"
 						onChange={(e) => {
 							browse.current = null;
 							edit({ text: e.target.value });
 							setCommandSelected(0);
-							setMenu(!(e.nativeEvent as InputEvent).isComposing && isCommandQuery(e.target.value));
+							setMenu(!(e.nativeEvent as InputEvent).isComposing && isCommandMenuQuery(e.target.value));
 							if (!(e.nativeEvent as InputEvent).isComposing) mentions.refresh();
 						}}
 						onPaste={(e) => {
@@ -868,6 +955,31 @@ function SessionComposer(props: Props & { sessionId: string }) {
 								Ctx {context.percent === null ? "?" : `${context.percent.toFixed(1)}%`}/{formatTokens(context.window)}
 							</span>
 						)}
+						{!props.sessionId.startsWith("none:") && sessionPerm && (
+							<button
+								ref={permButton}
+								type="button"
+								data-permission-pill
+								data-permission-mode={currentPermMode}
+								disabled={props.disabled || permBusy}
+								aria-label={t("permission.pill.aria", { mode: t(PERMISSION_MODE_TEXT[currentPermMode].short) })}
+								aria-expanded={permMenuAnchor !== null}
+								onClick={(e) => setPermMenuAnchor(permMenuAnchor ? null : e.currentTarget)}
+								className={`focus-neko inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+									currentPermMode === "ask"
+										? "border-sakura-300 bg-sakura-50 text-sakura-800 hover:bg-sakura-100"
+										: currentPermMode === "auto-edit"
+											? "border-tianyi-300 bg-tianyi-50 text-tianyi-800 hover:bg-tianyi-100"
+											: "border-ink-200 bg-base text-ink-600 hover:bg-ink-100"
+								}`}
+							>
+								<Icon name="shield" size={13} />
+								<span>{t(PERMISSION_MODE_TEXT[currentPermMode].short)}</span>
+								{sessionPerm.sessionRules.length > 0 && (
+									<span className="font-mono text-[10px]">+{sessionPerm.sessionRules.length}</span>
+								)}
+							</button>
+						)}
 						<output aria-live="polite" aria-atomic="true" className="contents">
 							{compaction && (
 								<span
@@ -933,6 +1045,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 									(!draft.text.trim() && !draft.files.length) ||
 									(compactInstructions(draft.text) === null &&
 										planCommandArgs(draft.text) === null &&
+										permissionCommandArgs(draft.text) === null &&
 										(missingKey || noVision || draft.files.some((a) => !!a.error || a.processing)))
 								}
 								onClick={() => void submit()}
@@ -954,6 +1067,79 @@ function SessionComposer(props: Props & { sessionId: string }) {
 					</div>
 				</div>
 				{mentions.panel}
+				{permMenuAnchor && sessionPerm && (
+					<Popover
+						anchor={permMenuAnchor}
+						label={t("settings.permissions.title")}
+						onClose={() => setPermMenuAnchor(null)}
+					>
+						<div className="w-full space-y-2 p-2.5 text-xs">
+							<div className="space-y-1">
+								{PERMISSION_MODES.map((mode) => (
+									<button
+										key={mode}
+										type="button"
+										disabled={permBusy}
+										data-permission-option={mode}
+										onClick={() => void switchPermissionMode(mode)}
+										className={`focus-neko flex w-full items-start gap-2 rounded-xl border px-2.5 py-2 text-left ${
+											mode === currentPermMode
+												? "border-sakura-400 bg-sakura-50 text-ink-900"
+												: "border-transparent hover:bg-ink-100 text-ink-700"
+										}`}
+									>
+										<span className="mt-0.5 inline-flex w-4 shrink-0 justify-center">
+											{mode === currentPermMode && <Icon name="check" size={13} />}
+										</span>
+										<span className="min-w-0 flex-1">
+											<span className="block font-semibold text-ink-900">{t(PERMISSION_MODE_TEXT[mode].label)}</span>
+											<span className="block text-[11px] text-ink-500">
+												{t(PERMISSION_MODE_TEXT[mode].description)}
+											</span>
+										</span>
+									</button>
+								))}
+							</div>
+							<div className="border-t border-sakura-100 pt-2">
+								<div className="flex items-center justify-between gap-2">
+									<span className="font-medium text-ink-700">
+										{t("permission.pill.sessionRules", { count: sessionPerm.sessionRules.length })}
+									</span>
+									{sessionPerm.sessionRules.length > 0 && (
+										<button
+											type="button"
+											disabled={permBusy}
+											onClick={() => void clearSessionRules()}
+											className="focus-neko text-[11px] text-sakura-700 underline hover:text-sakura-800 disabled:opacity-50"
+										>
+											{t("permission.pill.clearSessionRules")}
+										</button>
+									)}
+								</div>
+								{sessionPerm.sessionRules.length === 0 ? (
+									<p className="mt-1 text-[11px] text-ink-400">{t("permission.pill.noSessionRules")}</p>
+								) : (
+									<ul className="mt-1 max-h-24 space-y-1 overflow-auto font-mono text-[11px] text-ink-600">
+										{sessionPerm.sessionRules.map((rule) => (
+											<li key={rule} className="truncate" title={rule}>
+												{rule}
+											</li>
+										))}
+									</ul>
+								)}
+							</div>
+							<div className="border-t border-sakura-100 pt-2">
+								<Link
+									to="/settings/permissions"
+									onClick={() => setPermMenuAnchor(null)}
+									className="focus-neko block rounded-lg px-2 py-1 text-center font-medium text-sakura-700 hover:bg-sakura-50"
+								>
+									{t("permission.pill.manageGlobal")}
+								</Link>
+							</div>
+						</div>
+					</Popover>
+				)}
 				{menu && !mentions.open && (
 					<ComposerSuggestions
 						anchor={card}

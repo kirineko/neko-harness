@@ -65,14 +65,16 @@ const QUESTION_STATUS_KEY: Record<QuestionStatus, PlainKey> = {
 export const todoStatusLabel = (status: TodoStatus): string => getT()(TODO_STATUS_KEY[status]);
 export const questionStatusLabel = (status: QuestionStatus): string => getT()(QUESTION_STATUS_KEY[status]);
 
-/** Suffix of a session row: a question waiting for the user replaces "running"; absent `awaitingAnswer` = unsupported. */
+/** Suffix of a session row: a question or tool approval waiting for the user replaces "running". */
 export function sessionStatusText(session: {
 	status: "idle" | "running" | "error";
 	awaitingAnswer?: boolean;
 	awaitingPlan?: boolean;
+	awaitingApproval?: boolean;
 }): string {
 	const t = getT();
 	if (session.awaitingAnswer === true) return t("session.suffix.awaitingAnswer");
+	if (session.awaitingApproval === true) return t("session.suffix.awaitingApproval");
 	if (session.awaitingPlan === true) return t("session.suffix.awaitingPlan");
 	return session.status === "running"
 		? t("session.suffix.running")

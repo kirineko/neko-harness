@@ -635,6 +635,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get approvalAllowOnce => 'Allow once';
 
   @override
+  String get approvalAllowSession => 'Allow for session';
+
+  @override
+  String get approvalMainTitle => 'Main session';
+
+  @override
+  String get approvalViaCodemode => 'Via codemode';
+
+  @override
+  String get approvalHighRisk => 'High-risk action (allow once or deny only)';
+
+  @override
+  String approvalRulePreview(String rule) {
+    return 'Rule: $rule';
+  }
+
+  @override
   String get todoStatusPending => 'To do';
 
   @override

@@ -254,15 +254,25 @@ it("requires a new approval for an identical command on a continued round and re
 	let id = "";
 	faux.setResponses([
 		call({ type: "explore", title: "Explore", task: "First command" }),
-		fauxAssistantMessage([fauxToolCall("bash", { command: "printf evidence" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("bash", { command: "printf evidence > evidence.txt" })], {
+			stopReason: "toolUse",
+		}),
 		fauxAssistantMessage("First report"),
 		fauxAssistantMessage("Main one"),
 		() => call({ action: "continue", agentId: id, title: "Second", task: "Same command again" }),
-		fauxAssistantMessage([fauxToolCall("bash", { command: "printf evidence" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("bash", { command: "printf evidence > evidence.txt" })], {
+			stopReason: "toolUse",
+		}),
 		fauxAssistantMessage("Second report"),
 		fauxAssistantMessage("Main two"),
 	]);
-	const opts = { ...options(faux), cwd: dir, storage: "sqlite" as const, storagePath: join(dir, "state.sqlite") };
+	const opts = {
+		...options(faux),
+		cwd: dir,
+		storage: "sqlite" as const,
+		storagePath: join(dir, "state.sqlite"),
+		permissionSettings: { defaultMode: "auto-edit" as const },
+	};
 	let runtime = await createNekoRuntime(opts);
 	try {
 		const firstJob = await runtime.submit("First");

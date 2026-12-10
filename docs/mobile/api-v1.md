@@ -55,7 +55,7 @@
 - `sessions.list { workspace, query?, cursor? } → { sessions, nextCursor? }`
   （`sessions-list-request.json` / `sessions-list-result.json`）：按工作区过滤、按最近消息时间倒序（无消息时用创建时间，同值按会话 ID 倒序，与 Web 一致；仅打开/attach 不改变顺序）、
   每页 ≤ `pageItems`、`query` 搜索标题/首条预览；`cwd` 必须是已登记工作区（未知工作区拒绝为 `invalid_params`，不落回启动目录）。
-- 会话摘要 `{ id, workspace, title, preview, lastUsedAt, lastMessageAt, archived, awaitingAnswer? }`：`lastMessageAt` 为排序/展示用的最近消息时间（无消息时 = 创建时间）；`lastUsedAt` 为最近使用（含打开）时间，仅作回退。`lastMessageAt` 是 v1 内的新增字段：旧 App 忽略它，新 App 连接缺少该字段的旧网关时回退为 `lastUsedAt`。`awaitingAnswer`（可选，声明 `questions` 能力时出现）为真表示该会话有问题在等用户回答，列表应显示「等待回答」而非「运行中」；缺省表示电脑端无法判断，App 不应推测。`awaitingPlan`（可选，声明 `plan` 能力时出现）为真表示该会话（空闲）有已提交的计划等待批准，列表应显示「等待批准」；缺省同样表示无法判断。
+- 会话摘要 `{ id, workspace, title, preview, lastUsedAt, lastMessageAt, archived, awaitingAnswer?, awaitingPlan?, awaitingApproval? }`：`lastMessageAt` 为排序/展示用的最近消息时间（无消息时 = 创建时间）；`lastUsedAt` 为最近使用（含打开）时间，仅作回退。`lastMessageAt` 是 v1 内的新增字段：旧 App 忽略它，新 App 连接缺少该字段的旧网关时回退为 `lastUsedAt`。`awaitingAnswer`（可选，声明 `questions` 能力时出现）为真表示该会话有问题在等用户回答，列表应显示「等待回答」而非「运行中」；缺省表示电脑端无法判断，App 不应推测。`awaitingPlan`（可选，声明 `plan` 能力时出现）为真表示该会话（空闲）有已提交的计划等待批准，列表应显示「等待批准」；缺省同样表示无法判断。`awaitingApproval`（可选）为真表示该会话有工具执行等待审批；缺省表示无法判断。
 - `sessions.create { workspace } → session`（`sessions-create-request.json` / `sessions-create-result.json`）：新会话用电脑默认模型。
 - 通知 `sessions.changed { revision }`（`sessions-changed-notification.json`）。
 
@@ -92,9 +92,9 @@
 
 ### approvals
 
-- `approvals.list { subscriptionId } → { approvals }`：当前会话全部子 agent 的待决 Bash 审批 `{ id, version, taskId, agentId?, title?, command, cwd, timeoutSeconds?, requestedAt }`。
+- `approvals.list { subscriptionId } → { approvals }`：当前会话（含主会话与子 agent）的全部待决工具审批 `{ id, version, taskId, agentId?, title?, command, cwd, timeoutSeconds?, requestedAt, toolName?, summary?, preview?, risk?, suggestedRule?, source?, viaCodemode? }`。主会话审批的 `taskId` 为 `0`、`source` 为 `"main"`（子 agent 为 `"subagent"`），`toolName` / `summary` / `preview` / `risk` / `suggestedRule` / `source` / `viaCodemode` 为向后兼容的可选增量字段（旧客户端可继续仅读取 `command`/`cwd`）。
 - `approvals.get { subscriptionId, id }`：已结算 → `not_found`。
-- `approvals.decide { subscriptionId, taskId, id, version, decision: allow|deny } → { status: pending|allowed|denied|cancelled }`：竞争只生效一次；已结算或版本不符时直接返回实际状态。
+- `approvals.decide { subscriptionId, taskId, id, version, decision: allow|deny, scope?: once|session, reason? } → { status: pending|allowed|denied|cancelled, cascadedCount? }`：竞争只生效一次；已结算或版本不符时直接返回实际状态。`scope` 缺省按 `once`，设为 `session` 时可记住本次会话的建议规则（移动端不支持 `always`，传 `always` 返回 `invalid_params`）；`reason` 为可选拒绝说明；`cascadedCount` 为同提交级联放行的其他待批条数。
 - 通知 `approvals.changed { subscriptionId, revision }`。
 
 ### todos / questions

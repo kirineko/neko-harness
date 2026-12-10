@@ -12,11 +12,15 @@ export function recentlyVisited(sessions: readonly NekoSessionSummary[], cwd: st
 }
 
 export const awaitingAnswerLabel = (): string => t("session.awaitingAnswer");
+export const awaitingApprovalLabel = (): string => t("session.awaitingApproval");
 export const awaitingPlanLabel = (): string => t("session.awaitingPlan");
 
-/** Status word of a directory entry; a session whose assistant waits for an answer shows that, not "Running". */
-export function sessionStatusText(s: Pick<NekoSessionSummary, "status" | "awaitingAnswer" | "awaitingPlan">): string {
+/** Status word of a directory entry; a session waiting on user input shows that, not "Running". */
+export function sessionStatusText(
+	s: Pick<NekoSessionSummary, "status" | "awaitingAnswer" | "awaitingPlan" | "awaitingApproval">,
+): string {
 	if (s.awaitingAnswer === true) return awaitingAnswerLabel();
+	if (s.awaitingApproval === true) return awaitingApprovalLabel();
 	if (s.awaitingPlan === true) return awaitingPlanLabel();
 	return s.status === "running" ? t("session.running") : s.status === "error" ? t("session.error") : t("session.idle");
 }
@@ -27,14 +31,21 @@ export function sessionPickerItems(
 	current: string,
 	now = Date.now(),
 ) {
-	return workspaceSessions(sessions, cwd).map((s) => ({
-		value: s.id,
-		label: `${s.id === current ? "* " : ""}${sessionName(s)}`,
-		rightLabel:
-			s.awaitingAnswer === true || s.awaitingPlan === true
-				? `${s.awaitingAnswer === true ? awaitingAnswerLabel() : awaitingPlanLabel()} · ${relativeTime(messageTime(s), now)}`
-				: relativeTime(messageTime(s), now),
-		searchText: `${s.firstPromptPreview} ${s.id}`,
-		description: `${s.model ? `${s.model.provider}/${s.model.modelId}` : t("session.noModel")} | ${sessionStatusText(s)}${s.id === current ? ` | ${t("common.current")}` : ""}\n${formatDateTime(messageTime(s))}`,
-	}));
+	return workspaceSessions(sessions, cwd).map((s) => {
+		const waitLabel =
+			s.awaitingAnswer === true
+				? awaitingAnswerLabel()
+				: s.awaitingApproval === true
+					? awaitingApprovalLabel()
+					: s.awaitingPlan === true
+						? awaitingPlanLabel()
+						: undefined;
+		return {
+			value: s.id,
+			label: `${s.id === current ? "* " : ""}${sessionName(s)}`,
+			rightLabel: waitLabel ? `${waitLabel} · ${relativeTime(messageTime(s), now)}` : relativeTime(messageTime(s), now),
+			searchText: `${s.firstPromptPreview} ${s.id}`,
+			description: `${s.model ? `${s.model.provider}/${s.model.modelId}` : t("session.noModel")} | ${sessionStatusText(s)}${s.id === current ? ` | ${t("common.current")}` : ""}\n${formatDateTime(messageTime(s))}`,
+		};
+	});
 }

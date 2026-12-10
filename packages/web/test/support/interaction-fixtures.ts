@@ -57,6 +57,8 @@ export type ViewOptions = {
 	plan?: { mode?: PlanMode; revision?: number; current?: PlanRecord | null };
 	items?: ChatView["items"];
 	subagents?: ChatView["subagents"];
+	approvals?: ChatView["approvals"];
+	permissions?: ChatView["permissions"];
 	queued?: ChatView["queued"];
 	/** Leaving it out behaves like a gateway built before the workspace browser (no `changes`). */
 	changes?: ChatView["changes"];
@@ -85,6 +87,8 @@ export function chatView(options: ViewOptions = {}): ChatView {
 		streaming: null,
 		...(options.queued ? { queued: options.queued } : {}),
 		...(options.subagents ? { subagents: options.subagents } : {}),
+		...(options.approvals ? { approvals: options.approvals } : {}),
+		...(options.permissions ? { permissions: options.permissions } : {}),
 		...(options.changes ? { changes: options.changes } : {}),
 		...(options.agents ? { agents: options.agents } : {}),
 		...(options.jobs ? { jobs: options.jobs } : {}),

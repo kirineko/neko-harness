@@ -79,6 +79,11 @@
 			"types": "./dist/interactions.d.ts",
 			"import": "./dist/interactions.js"
 		},
+		"./permissions": {
+			"neko-source": "./src/permissions.ts",
+			"types": "./dist/permissions.d.ts",
+			"import": "./dist/permissions.js"
+		},
 		"./job-summary": {
 			"neko-source": "./src/job-summary.ts",
 			"types": "./dist/job-summary.d.ts",

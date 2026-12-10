@@ -145,7 +145,8 @@ export function SessionList({
 							{group.items.map((session) => {
 								const name = sessionName(session, newName);
 								const exactTime = formatDateTime(messageTime(session));
-								const waiting = session.awaitingAnswer === true || session.awaitingPlan === true;
+								const waiting =
+									session.awaitingAnswer === true || session.awaitingApproval === true || session.awaitingPlan === true;
 								const running = !waiting && session.status === "running";
 								return (
 									<li

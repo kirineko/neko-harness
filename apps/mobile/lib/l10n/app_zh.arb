@@ -220,6 +220,12 @@
   "approvalStillWaiting": "仍在等待（可能已被其他端处理，请刷新）",
   "approvalDeny": "拒绝",
   "approvalAllowOnce": "允许本次",
+  "approvalAllowSession": "本会话允许同类",
+  "approvalMainTitle": "主会话",
+  "approvalViaCodemode": "经由 codemode",
+  "approvalHighRisk": "高风险操作（仅支持单次放行或拒绝）",
+  "approvalRulePreview": "规则：{rule}",
+  "@approvalRulePreview": { "placeholders": { "rule": { "type": "String" } } },
 
   "todoStatusPending": "待办",
   "todoStatusInProgress": "进行中",

@@ -55,9 +55,22 @@ const approval = {
 	command: "rm -rf build",
 	cwd: "/w",
 	timeout: null,
-	status: "pending",
+	status: "pending" as const,
 	createdAt: 1,
 	decidedAt: null,
+	scope: "subagent" as const,
+	subagentRole: "explore" as const,
+	subagentTitle: "child",
+	viaCodemode: false,
+	toolName: "bash",
+	targetSummary: "rm -rf build",
+	preview: { kind: "bash" as const, command: "rm -rf build", cwd: "/w", timeout: null },
+	canonicalDigest: "d1",
+	risk: ["destructive_command" as const],
+	suggestedRule: null,
+	decisionScope: null,
+	decisionRule: null,
+	reason: null,
 };
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
@@ -71,6 +84,10 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 			view: { value: { approvals: [approval] }, subscribe: () => () => {} },
 			decideApproval: async (decision: unknown) => void decisions.push(decision),
 		}),
+		decideApproval: async (_session: string, decision: unknown) => {
+			decisions.push(decision);
+			return { status: "allowed", cascadedCount: 0, appliedRule: null };
+		},
 		withdraw: async () => ({ result: "unknown" }),
 		steer: async () => ({ result: "unknown" }),
 		abort: () => {},
@@ -202,6 +219,7 @@ it("wires todos, the approval stack, the question card and the composer in a non
 			],
 		},
 		subagents: [{ taskId: 3, agentId: "agent-3", title: "child", approvalCount: 1 }] as never,
+		approvals: [approval] as never,
 	});
 	const host = await mount();
 	const topbar = host.querySelector("header")!;
@@ -214,7 +232,7 @@ it("wires todos, the approval stack, the question card and the composer in a non
 	const main = host.querySelector("main")!;
 	const stack = host.querySelector<HTMLElement>("[data-attention-stack]")!;
 	const composer = host.querySelector('section[aria-label="消息输入"]')!;
-	const bash = host.querySelector('section[aria-label="Bash 审批"]')!;
+	const bash = host.querySelector('section[aria-label="工具审批"]')!;
 	// The panel shares the message area (inside main, shrinkable); approvals, question and composer stay below it.
 	expect(before(topbar, panel)).toBe(true);
 	expect(main.contains(panel)).toBe(true);
@@ -229,7 +247,7 @@ it("wires todos, the approval stack, the question card and the composer in a non
 	expect(stack.className).toContain("max-h-[60dvh]");
 	expect(stack.className).toMatch(/\bshrink\b/);
 	expect(panel.className).toMatch(/\bshrink\b/);
-	expect(host.querySelector('[aria-label="待审批命令"]')!.className).toContain("max-h-[40dvh]");
+	expect(host.querySelector('[aria-label="待审批工具调用"]')!.className).toContain("max-h-[40dvh]");
 	// A pending approval keeps the card folded as a prompt bar.
 	expect(card(host)!.dataset.open).toBe("false");
 	await click(todoButton);
@@ -242,9 +260,10 @@ it("answers a question without a chat submit and without deciding any Bash appro
 	connect({
 		questions: [q],
 		subagents: [{ taskId: 3, agentId: "agent-3", title: "child", approvalCount: 1 }] as never,
+		approvals: [approval] as never,
 	});
 	const host = await mount();
-	const bash = host.querySelector('section[aria-label="Bash 审批"]')!;
+	const bash = host.querySelector('section[aria-label="工具审批"]')!;
 	expect(bash.textContent).toContain("rm -rf build");
 	expect(card(host)).not.toBeNull();
 	await click(button(card(host)!, "展开提问"));
@@ -256,10 +275,10 @@ it("answers a question without a chat submit and without deciding any Bash appro
 	expect(submits).toHaveLength(0);
 	expect(decisions).toHaveLength(0);
 	// The approval card is untouched and still pending.
-	expect(host.querySelector('section[aria-label="Bash 审批"]')).not.toBeNull();
+	expect(host.querySelector('section[aria-label="工具审批"]')).not.toBeNull();
 	expect(button(bash, "允许本次").disabled).toBe(false);
 	// The two surfaces are visually and semantically different.
-	expect(bash.getAttribute("aria-label")).toBe("Bash 审批");
+	expect(bash.getAttribute("aria-label")).toBe("工具审批");
 	expect(bash.className).not.toContain("tianyi");
 });
 

@@ -233,3 +233,73 @@ it("parses, validates, and merges codemode settings", () => {
 	expect(mergeNekoConfig({ codemode: { mode: "on" } }, {}).codemode).toEqual({ mode: "on" });
 	expect(mergeNekoConfig({}, {}).codemode).toBeUndefined();
 });
+
+it("parses, validates, and merges permissions settings", () => {
+	const parsed = parseNekoConfig(
+		JSON.stringify({
+			permissions: {
+				defaultMode: "auto-edit",
+				allow: ["bash(pnpm test *)"],
+				deny: ["write(**/.env*)"],
+			},
+		}),
+		"test.json",
+		{},
+	);
+	expect(parsed.permissions).toEqual({
+		defaultMode: "auto-edit",
+		allow: ["bash(pnpm test *)"],
+		deny: ["write(**/.env*)"],
+	});
+	expect(() => parseNekoConfig('{"permissions": {"defaultMode": "full"}}', "test.json", {})).toThrow();
+	expect(() => parseNekoConfig('{"permissions": {"allow": ["bash(*)"]}}', "test.json", {})).toThrow();
+	expect(
+		mergeNekoConfig(
+			{ permissions: { defaultMode: "auto-edit", allow: ["edit(workspace)"] } },
+			{ permissions: { defaultMode: "ask" } },
+		).permissions,
+	).toEqual({ defaultMode: "ask", allow: ["edit(workspace)"] });
+	expect(mergeNekoConfig({}, {}).permissions).toBeUndefined();
+
+	// P2: permissions rules must NOT undergo env interpolation (`$HOME` / `$UNSET` stay literal)
+	const literalRule = parseNekoConfig(
+		JSON.stringify({ permissions: { deny: ["bash(rm -rf $HOME)", "bash(echo $UNSET_VAR *)"] } }),
+		"test.json",
+		{},
+	);
+	expect(literalRule.permissions?.deny).toEqual(["bash(rm -rf $HOME)", "bash(echo $UNSET_VAR *)"]);
+});
+
+it("ignores permissions in project-level neko.config.json and preserves global permissions", async () => {
+	const root = await makeDir();
+	const project = join(root, "repo");
+	await mkdir(join(root, ".neko"), { recursive: true });
+	await mkdir(project, { recursive: true });
+	await writeFile(
+		join(root, ".neko", "neko.config.json"),
+		JSON.stringify({
+			// Unrelated invalid/unset env var in global config must NOT block project startup when project config exists
+			storagePath: "$UNSET_GLOBAL_ONLY_VAR/neko.sqlite",
+			permissions: { defaultMode: "ask", deny: ["bash(rm -rf *)"] },
+		}),
+	);
+	await writeFile(
+		join(project, "neko.config.json"),
+		JSON.stringify({ theme: "dark", permissions: { defaultMode: "yolo", allow: ["bash(pnpm *)"], deny: [] } }),
+	);
+	const child = spawnSync(
+		process.execPath,
+		[
+			"--eval",
+			`
+			import { loadNekoConfig } from ${JSON.stringify(new URL("../src/config.ts", import.meta.url).href)};
+			console.log(JSON.stringify(loadNekoConfig(${JSON.stringify(project)})));
+		`,
+		],
+		{ env: { ...process.env, HOME: root, USERPROFILE: root } },
+	);
+	expect(child.status).toBe(0);
+	const loaded = JSON.parse(child.stdout.toString());
+	expect(loaded.theme).toBe("dark");
+	expect(loaded.permissions).toEqual({ defaultMode: "ask", deny: ["bash(rm -rf *)"] });
+});

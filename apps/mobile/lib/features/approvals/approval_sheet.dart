@@ -7,6 +7,7 @@ import 'package:neko_mobile/ui/theme.dart';
 typedef ApprovalDecider = Future<String?> Function(
   Approval approval, {
   required bool allow,
+  String? scope,
 });
 
 /// 输入区上方的待决审批条：数量 + 打开底部面板；新请求到达不抢焦点、不清草稿。
@@ -108,9 +109,9 @@ class _ApprovalListState extends State<_ApprovalList> {
   final Map<int, String> _results = <int, String>{};
   final Set<int> _busy = <int>{};
 
-  Future<void> _decide(Approval approval, bool allow) async {
+  Future<void> _decide(Approval approval, bool allow, {String? scope}) async {
     setState(() => _busy.add(approval.id));
-    final status = await widget.onDecide(approval, allow: allow);
+    final status = await widget.onDecide(approval, allow: allow, scope: scope);
     if (!mounted) return;
     setState(() {
       _busy.remove(approval.id);
@@ -134,6 +135,18 @@ class _ApprovalListState extends State<_ApprovalList> {
       itemBuilder: (context, index) {
         final approval = _items[index];
         final result = _results[approval.id];
+        final sourceTitle = approval.isMain
+            ? context.l10n.approvalMainTitle
+            : (approval.title ??
+                context.l10n.approvalSubagentTitle(approval.taskId));
+        final toolTag = approval.toolName;
+        final heading = <String>[
+          sourceTitle,
+          if (toolTag != null && toolTag.isNotEmpty) toolTag,
+          if (approval.viaCodemode) context.l10n.approvalViaCodemode,
+        ].join(' · ');
+        final canAllowSession =
+            !approval.isHighRisk && approval.suggestedRule != null;
         return Card(
           key: Key('approval-${approval.id}'),
           child: Padding(
@@ -142,10 +155,24 @@ class _ApprovalListState extends State<_ApprovalList> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  approval.title ??
-                      context.l10n.approvalSubagentTitle(approval.taskId),
+                  heading,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
+                if (approval.isHighRisk) ...<Widget>[
+                  const SizedBox(height: NekoSpace.xs),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(NekoSpace.xs),
+                    decoration: BoxDecoration(
+                      color: tokens.warning.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      context.l10n.approvalHighRisk,
+                      style: context.small(tokens.warning),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: NekoSpace.sm),
                 Container(
                   width: double.infinity,
@@ -157,7 +184,7 @@ class _ApprovalListState extends State<_ApprovalList> {
                   ),
                   child: SingleChildScrollView(
                     child: SelectableText(
-                      approval.command,
+                      approval.previewBody,
                       style: NekoTokens.code,
                     ),
                   ),
@@ -174,6 +201,11 @@ class _ApprovalListState extends State<_ApprovalList> {
                     ),
                     style: context.small(tokens.textMuted),
                   ),
+                if (canAllowSession)
+                  Text(
+                    context.l10n.approvalRulePreview(approval.suggestedRule!),
+                    style: context.small(tokens.textMuted),
+                  ),
                 const SizedBox(height: NekoSpace.sm),
                 if (result != null)
                   Text(
@@ -187,8 +219,10 @@ class _ApprovalListState extends State<_ApprovalList> {
                     style: TextStyle(color: tokens.textMuted),
                   )
                 else
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: NekoSpace.sm,
+                    runSpacing: NekoSpace.xs,
                     children: <Widget>[
                       OutlinedButton(
                         key: Key('approval-deny-${approval.id}'),
@@ -198,7 +232,19 @@ class _ApprovalListState extends State<_ApprovalList> {
                             : () => _decide(approval, false),
                         child: Text(context.l10n.approvalDeny),
                       ),
-                      const SizedBox(width: NekoSpace.sm),
+                      if (canAllowSession)
+                        OutlinedButton(
+                          key: Key('approval-allow-session-${approval.id}'),
+                          onPressed:
+                              !widget.enabled || _busy.contains(approval.id)
+                              ? null
+                              : () => _decide(
+                                  approval,
+                                  true,
+                                  scope: 'session',
+                                ),
+                          child: Text(context.l10n.approvalAllowSession),
+                        ),
                       FilledButton(
                         key: Key('approval-allow-${approval.id}'),
                         onPressed:

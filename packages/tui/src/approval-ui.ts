@@ -1,25 +1,12 @@
-import { matchesKey, type TuiMouseEvent, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ToolApproval } from "@neko-harness/core";
-import type { NekoGatewayConnection } from "@neko-harness/gateway/client-session";
+import { type ApprovalRisk, isHighRisk } from "@neko-harness/core/permissions";
+import { type PlainKey, t } from "./i18n/index.ts";
 
-type SubagentClient = ReturnType<NekoGatewayConnection["subagent"]>;
-
-import type { PickerDetail } from "./components/picker.ts";
-import { shortcutHints } from "./components/shortcut-hints.ts";
-import { t } from "./i18n/index.ts";
-import { theme } from "./theme/index.ts";
-
-const approvalStatus = (status: ToolApproval["status"]): string => {
-	switch (status) {
-		case "pending":
-			return t("approval.status.pending");
-		case "allowed":
-			return t("approval.status.allowed");
-		case "denied":
-			return t("approval.status.denied");
-		default:
-			return t("approval.status.cancelled");
-	}
+const RISK_KEY: Record<ApprovalRisk, PlainKey> = {
+	outside_workspace: "approval.risk.outside_workspace",
+	protected_path: "approval.risk.protected_path",
+	destructive_command: "approval.risk.destructive_command",
+	mcp_destructive: "approval.risk.mcp_destructive",
 };
 
 export const approvalText = (text: string) =>
@@ -34,120 +21,68 @@ export const approvalText = (text: string) =>
 				: c;
 		})
 		.join("");
-/** A separate review surface binds every action to the visible request. */
-export class ApprovalDetail implements PickerDetail {
-	#item: ToolApproval;
-	#stop: () => void;
-	#offset = 0;
-	#max = 0;
-	#height = 1;
-	#actionRow = -1;
-	#busy = false;
-	#error = "";
-	#service: SubagentClient;
-	#changed: () => void;
-	#compact: boolean;
-	constructor(item: ToolApproval, service: SubagentClient, changed: () => void, compact = false) {
-		this.#compact = compact;
-		this.#item = item;
-		this.#service = service;
-		this.#changed = changed;
-		this.#stop = service.view.subscribe((view) => {
-			const latest = view?.approvals?.find((a) => a.id === this.#item.id);
-			if (latest) this.#item = latest;
-			changed();
-		});
+
+export function approvalSourceTitle(item: ToolApproval): string {
+	const isMain = item.scope === "main" || (item.scope === undefined && item.childId === 0);
+	const source = isMain
+		? t("approval.source.main")
+		: item.subagentTitle
+			? item.subagentRole
+				? `${item.subagentTitle} (${item.subagentRole})`
+				: item.subagentTitle
+			: (item.subagentRole ?? t("approval.source.main"));
+	const preview = item.preview;
+	const toolLabel = !preview
+		? (item.toolName ?? "Bash")
+		: preview.kind === "bash"
+			? "Bash"
+			: preview.kind === "job"
+				? "Job"
+				: preview.kind === "edit"
+					? "Edit"
+					: preview.kind === "write"
+						? "Write"
+						: `MCP ${preview.server}:${preview.tool}`;
+	return `${source} · ${toolLabel}${item.viaCodemode ? ` · ${t("approval.viaCodemode")}` : ""}`;
+}
+
+export function formatApprovalBody(item: ToolApproval, error = ""): string {
+	const lines: string[] = [];
+	const risks = item.risk ?? [];
+	if (isHighRisk(risks)) {
+		lines.push(`! ${t("approval.riskHeading")}`);
+		for (const risk of risks) lines.push(`  - ${t(RISK_KEY[risk])}`);
 	}
-	close() {
-		this.#stop();
-	}
-	get help() {
-		return shortcutHints(
-			["↑↓/Wheel", t("action.scroll")],
-			...((this.#service.view.value?.approvals?.filter((a) => a.status === "pending").length ?? 0) > 1
-				? [["[/]", t("action.request")] as const]
-				: []),
-			...(this.#item.status === "pending"
-				? ([
-						["A", t("approval.allowOnce")],
-						["D", t("approval.deny")],
-					] as const)
-				: []),
-			["Esc", t("action.back")],
+	const preview = item.preview;
+	if (!preview || preview.kind === "bash" || preview.kind === "job") {
+		const command = preview ? preview.command : item.command;
+		const cwd = preview ? preview.cwd : item.cwd;
+		const timeout = (preview ? preview.timeout : item.timeout) ?? t("approval.timeoutDefault");
+		lines.push(command);
+		lines.push(t("approval.cwd", { cwd }));
+		lines.push(
+			`${t("approval.timeout", { timeout })}${preview?.kind === "job" && preview.title ? ` · ${preview.title}` : ""}`,
 		);
+	} else if (preview.kind === "edit") {
+		lines.push(preview.resolvedPath);
+		lines.push(preview.diff);
+		if (preview.truncated) lines.push(t("approval.truncated"));
+	} else if (preview.kind === "write") {
+		lines.push(preview.resolvedPath);
+		lines.push(
+			t("approval.writeMeta", {
+				action: t(preview.overwrite ? "approval.writeOverwrite" : "approval.writeCreate"),
+				lines: preview.lines,
+				bytes: preview.bytes,
+			}),
+		);
+		lines.push(preview.contentPreview);
+		if (preview.truncated) lines.push(t("approval.truncated"));
+	} else if (preview.kind === "mcp") {
+		lines.push(`${preview.server}:${preview.tool}`);
+		lines.push(preview.argsJson);
+		if (preview.truncated) lines.push(t("approval.truncated"));
 	}
-	scroll(delta: number) {
-		this.#offset = Math.max(0, Math.min(this.#max, this.#offset + delta));
-	}
-	async decide(decision: "allowed" | "denied") {
-		if (this.#busy || this.#item.status !== "pending") return;
-		this.#busy = true;
-		this.#changed();
-		try {
-			const status = await this.#service.decideApproval({ id: this.#item.id, version: this.#item.version, decision });
-			this.#item = { ...this.#item, status };
-		} catch (e) {
-			this.#error = String(e);
-		} finally {
-			this.#busy = false;
-			this.#changed();
-		}
-	}
-	handleKey(key: string) {
-		if (key === "[" || key === "]") {
-			const pending = this.#service.view.value?.approvals?.filter((a) => a.status === "pending") ?? [];
-			if (this.#busy || pending.length < 1) return false;
-			const index = pending.findIndex((a) => a.id === this.#item.id);
-			this.#item = pending[(index + (key === "]" ? 1 : -1) + pending.length) % pending.length]!;
-			this.#offset = 0;
-			this.#error = "";
-		} else if (key.toLowerCase() === "a") void this.decide("allowed");
-		else if (key.toLowerCase() === "d") void this.decide("denied");
-		else if (matchesKey(key, "up")) this.scroll(-1);
-		else if (matchesKey(key, "down")) this.scroll(1);
-		else if (matchesKey(key, "pageUp")) this.scroll(-this.#height);
-		else if (matchesKey(key, "pageDown")) this.scroll(this.#height);
-		else return false;
-		return true;
-	}
-	handleMouse(event: TuiMouseEvent) {
-		if (event.type !== "click" || event.button !== "left" || event.y !== this.#actionRow || event.x < 0 || event.x > 21)
-			return false;
-		void this.decide(event.x < 16 ? "allowed" : "denied");
-		return true;
-	}
-	lines(width: number, height: number) {
-		this.#height = height;
-		const a = this.#item;
-		const timeout = a.timeout ?? t("approval.timeoutDefault");
-		const rows = [
-			...(this.#compact
-				? []
-				: [
-						theme.accent(
-							t("approval.title", { status: this.#busy ? t("approval.submitting") : approvalStatus(a.status) }),
-						),
-					]),
-			...wrapTextWithAnsi(
-				approvalText(
-					this.#compact
-						? `${t("approval.cwdTimeout", { cwd: a.cwd, timeout })}\n${a.command}`
-						: `${t("approval.cwd", { cwd: a.cwd })}\n${t("approval.timeout", { timeout })}\n\n${a.command}`,
-				),
-				width,
-			),
-		];
-		if (this.#error) rows.push(...wrapTextWithAnsi(approvalText(this.#error), width));
-		const actionable = a.status === "pending" && !this.#busy;
-		const bodyHeight = Math.max(1, height - (actionable ? 1 : 0));
-		this.#max = Math.max(0, rows.length - bodyHeight);
-		this.#offset = Math.min(this.#offset, this.#max);
-		const visible = rows.slice(this.#offset, this.#offset + bodyHeight);
-		this.#actionRow = -1;
-		if (actionable && height > 1) {
-			this.#actionRow = visible.length;
-			visible.push(shortcutHints(["A", t("approval.allowOnce")], ["D", t("approval.deny")]));
-		}
-		return visible;
-	}
+	if (error) lines.push(error);
+	return approvalText(lines.join("\n"));
 }

@@ -9,6 +9,7 @@ const skills = [
 it("discovers skills before the colon and filters command prefixes", () => {
 	expect(commandSuggestions("/", skills).map((s) => s.label)).toEqual([
 		"/compact",
+		"/permission",
 		"/skill:alpha",
 		"/skill:beta",
 		"/skill:plugin:task",
@@ -23,7 +24,7 @@ it("lists /plan only when the gateway supports plan mode", () => {
 	expect(commandSuggestions("/", skills).map((s) => s.label)).not.toContain("/plan");
 	expect(commandSuggestions("/pl", skills, { plan: false })).toEqual([]);
 	const withPlan = commandSuggestions("/", skills, { plan: true }).map((s) => s.label);
-	expect(withPlan).toEqual(["/compact", "/plan", "/skill:alpha", "/skill:beta", "/skill:plugin:task"]);
+	expect(withPlan).toEqual(["/compact", "/plan", "/permission", "/skill:alpha", "/skill:beta", "/skill:plugin:task"]);
 	expect(commandSuggestions("/pl", skills, { plan: true }).map((s) => s.label)).toEqual(["/plan"]);
 	expect(commandSuggestions("/plan", [], { plan: true })[0]?.description).toBeTruthy();
 });

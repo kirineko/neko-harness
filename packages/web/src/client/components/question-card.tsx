@@ -29,6 +29,7 @@ const focusComposer = () => document.querySelector<HTMLTextAreaElement>("textare
 function otherPanelBusy(view: ChatView | null): boolean {
 	return (
 		document.querySelector("dialog[open]") !== null ||
+		(view?.approvals ?? []).some((a) => a.status === "pending") ||
 		(view?.subagents ?? []).some((d) => (d.approvalCount ?? 0) > 0 && d.historyThrough === undefined)
 	);
 }

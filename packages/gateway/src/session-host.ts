@@ -13,15 +13,20 @@ import {
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import {
+	ApprovalsDoc,
 	type ChatView,
+	compactSettledApproval,
 	type JobSummary,
 	listDelegations,
 	mergeUsage,
 	type NekoRuntime,
 	type NekoSession,
 	onCommits,
+	PERMISSION_LIMITS,
+	PermissionSettingsDoc,
 	prepareImage,
 	projectChatView,
+	SessionPermissionsDoc,
 	SubagentsDoc,
 	summarizeSubagents,
 	totalUsage,
@@ -76,14 +81,16 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 					(change.type === "document" &&
 						(([
 							"app.neko.delegations",
-							"app.neko.approvals",
-							"app.neko.subagents",
+							ApprovalsDoc.definition.kind,
+							SubagentsDoc.definition.kind,
 							"app.neko.jobs",
 							"app.neko.todos",
 							"app.neko.questions",
 							"app.neko.plan",
+							SessionPermissionsDoc.definition.kind,
 						].includes(change.record.kind) &&
 							change.conversationId === session.id) ||
+							change.record.kind === PermissionSettingsDoc.definition.kind ||
 							(change.record.kind === "pi.usage" &&
 								change.conversationId !== undefined &&
 								childIds.has(change.conversationId)))),
@@ -119,14 +126,25 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 				{ models: runtime.listModels(), compaction },
 			);
 			const jobs = (await session.jobs()).map(clipJob);
-			const [todos, questions, plan] = await Promise.all([session.todos(), session.questions(), session.plan()]);
+			const [todos, questions, plan, permissions] = await Promise.all([
+				session.todos(),
+				session.questions(),
+				session.plan(),
+				session.permissions(),
+			]);
 			const changes = await session.changeSummary().catch(() => undefined);
 			const subagents = await listDelegations(runtime.harness, session.id, context);
-			const approvals = await runtime.approvals.list(session.id, context);
+			const allApprovals = await runtime.approvals.list(session.id, context);
+			const pendingApprovals = allApprovals.filter((a) => a.status === "pending");
+			const settledApprovals = allApprovals
+				.filter((a) => a.status !== "pending")
+				.slice(-PERMISSION_LIMITS.maxRecentSettled)
+				.map(compactSettledApproval);
+			const approvals = [...pendingApprovals, ...settledApprovals];
 			for (const entry of subagents)
 				entry.approvalCount =
 					entry.historyThrough === undefined
-						? approvals.filter((a) => a.delegationTaskId === entry.taskId && a.status === "pending").length
+						? pendingApprovals.filter((a) => a.delegationTaskId === entry.taskId).length
 						: 0;
 			childIds = new Set(subagents.filter((entry) => entry.historyThrough === undefined).map((entry) => entry.childId));
 			let aggregate = await session.usage();
@@ -147,6 +165,8 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 				todos,
 				questions,
 				plan,
+				permissions,
+				approvals,
 				...(changes ? { changes } : {}),
 				agents: summarizeSubagents(
 					subagents,
@@ -184,7 +204,14 @@ type SharedSessionProjection = {
 	dispose(): void;
 };
 
-const NO_ARG_CHAT_METHODS = new Set<string>(["abort", "continueRun", "skills", "changesList", "usage"]);
+const NO_ARG_CHAT_METHODS = new Set<string>([
+	"abort",
+	"continueRun",
+	"skills",
+	"changesList",
+	"usage",
+	"clearSessionPermissionRules",
+]);
 
 export function registerSessionServices(
 	host: FacetHost<GatewayPrincipal>,
@@ -499,6 +526,32 @@ export function registerSessionServices(
 					return await handle.value.session.setPlanMode(mode);
 				} catch (error) {
 					throw invalid("args", error instanceof Error ? error.message : "Cannot change plan mode");
+				}
+			},
+			setPermissionMode: async ({ mode }) => {
+				try {
+					return await handle.value.session.setPermissionMode(mode);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot change permission mode");
+				}
+			},
+			clearSessionPermissionRules: async () => {
+				try {
+					return await handle.value.session.clearSessionPermissionRules();
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot clear session permission rules");
+				}
+			},
+			decideApproval: async ({ id, version, decision, reason }) => {
+				try {
+					return await handle.value.session.decideApproval({
+						id,
+						version,
+						decision,
+						...(reason !== undefined ? { reason } : {}),
+					});
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot decide approval");
 				}
 			},
 			skills: () => runtime.listSkills(handle.value.session.id),

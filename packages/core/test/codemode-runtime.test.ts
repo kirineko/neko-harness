@@ -94,6 +94,7 @@ it("runs a script that reads a file in on mode and hands back only its output", 
 it("in only mode offers codemode and main-only tools; other tools are reachable from scripts only", async () => {
 	const faux = fauxProvider();
 	const runtime = await open(faux, "only");
+	await runtime.root.setPermissionMode("auto-edit");
 	const cwd = (await runtime.conversation.agent(runtime.context)).cwd!;
 	faux.setResponses([
 		call("bash", { command: "echo direct" }),
@@ -307,6 +308,7 @@ it("keeps codemode when an on-mode session leaves plan mode, and a plan-mode scr
 it("gives subagents the parent's mode and gates an explore script's bash behind approval", async () => {
 	const faux = fauxProvider();
 	const runtime = await open(faux, "only");
+	await runtime.root.setPermissionMode("auto-edit");
 	const cwd = (await runtime.conversation.agent(runtime.context)).cwd!;
 	faux.setResponses([
 		call("subagent", { type: "explore", title: "Inspect", task: "Inspect" }),

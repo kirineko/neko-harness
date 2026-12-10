@@ -119,6 +119,14 @@ import {
 } from "./network-proxy.ts";
 import type { NetworkProxyInput, NetworkProxyState } from "./network-proxy-mode.ts";
 import { resolveProxyPlan } from "./network-proxy-plan.ts";
+import type {
+	ApprovalDecision,
+	PermissionMode,
+	PermissionRuleListKind,
+	PermissionSettings,
+	PermissionSettingsState,
+	SessionPermissionView,
+} from "./permissions.ts";
 import { approvedPlanPrompt, createPlanExtension, PLAN_BUSY, PlanService, planRevisionPrompt } from "./plan.ts";
 import type { PlanItem } from "./plan-doc.ts";
 import { totalUsage } from "./projection.ts";
@@ -145,7 +153,14 @@ import {
 	removeMainOnlyTools,
 } from "./subagents.ts";
 import { createTodoExtension, TodosDoc } from "./todos.ts";
-import { createApprovalExtension, prepareApprovalConversations, ToolApprovals } from "./tool-approvals.ts";
+import {
+	type ApprovalDecisionResult,
+	createApprovalExtension,
+	type NormalizedToolApproval,
+	prepareApprovalConversations,
+	SessionPermissionsDoc,
+	ToolApprovals,
+} from "./tool-approvals.ts";
 import { createQuestionExtension, UserQuestions } from "./user-questions.ts";
 import { createDeepseekProvider } from "./web-search/deepseek.ts";
 import { createWebSearchTools } from "./web-search/index.ts";
@@ -232,6 +247,8 @@ export type NekoRuntimeOptions = {
 	readonly contextSettings?: ContextSettings;
 	/** Config-file codemode mode for new sessions; a saved UI value takes precedence. */
 	readonly codemodeSettings?: CodemodeSettings;
+	/** Config-file global permission defaults & rules; saved UI values take precedence. */
+	readonly permissionSettings?: PermissionSettings;
 	/**
 	 * Where the network proxy service reads its environment, the system proxy and its connectivity targets from.
 	 * In-memory runtimes see no environment and no system proxy unless a test says otherwise.
@@ -370,6 +387,23 @@ export type NekoSession = {
 	changes(): Promise<ChangeList>;
 	/** Every recorded edit/write of one changed file (workspace-relative, or absolute when outside); `undefined` if none. */
 	change(path: string): Promise<ChangeDetail | undefined>;
+	/** Active permission mode, source and session-scoped allow rules. */
+	permissions(): Promise<SessionPermissionView>;
+	/** Switch this session's permission mode immediately (switching to yolo wakes matching pending approvals). */
+	setPermissionMode(
+		mode: PermissionMode,
+	): Promise<{ readonly view: SessionPermissionView; readonly cascadedCount: number }>;
+	/** Clear all session-scoped allow rules of this conversation. */
+	clearSessionPermissionRules(): Promise<SessionPermissionView>;
+	/** Pending and recent settled approvals belonging to this session (main + subagents). */
+	approvals(): Promise<NormalizedToolApproval[]>;
+	/** Decide a pending tool approval of this session. */
+	decideApproval(input: {
+		readonly id: number;
+		readonly version: string;
+		readonly decision: ApprovalDecision;
+		readonly reason?: string | null;
+	}): Promise<ApprovalDecisionResult>;
 };
 
 /** Directory entry of `listConversations()`. */
@@ -389,6 +423,8 @@ export type NekoConversationInfo = {
 	readonly awaitingAnswer: boolean;
 	/** A submitted plan of this idle session waits for approval. */
 	readonly awaitingPlan: boolean;
+	/** One or more tool calls of this session wait for approval. */
+	readonly awaitingApproval: boolean;
 };
 
 /** A chat model offered by the runtime's Models registry, for frontend selectors. */
@@ -623,6 +659,16 @@ export type NekoRuntime = {
 	setCodemodeMode(mode: CodemodeMode): Promise<CodemodeSettingsState>;
 	/** Clear the saved mode. */
 	resetCodemodeMode(): Promise<CodemodeSettingsState>;
+	/** Effective global permission settings (saved > config > default) and their source. */
+	permissionSettings(): Promise<PermissionSettingsState>;
+	/** Update the saved global default permission mode. */
+	setPermissionDefaultMode(mode: PermissionMode): Promise<PermissionSettingsState>;
+	/** Add a validated rule to the global allow or deny list. */
+	addPermissionRule(list: PermissionRuleListKind, rule: string): Promise<PermissionSettingsState>;
+	/** Remove a rule from the global allow or deny list. */
+	removePermissionRule(list: PermissionRuleListKind, rule: string): Promise<PermissionSettingsState>;
+	/** Clear saved global permission overrides back to config/defaults. */
+	resetPermissionSettings(): Promise<PermissionSettingsState>;
 	/** Network proxy settings and status (saved mode, effective route, last proxy error); never includes the password. */
 	networkProxy(): NetworkProxyState;
 	/** Subscribe to every change of {@link networkProxy}. Returns the unsubscribe function. */
@@ -867,9 +913,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			(ref) => guardProvider(ref),
 		),
 	);
-	const jobs = new JobManager(
-		options.timings?.jobStartWindowMs === undefined ? {} : { startWindowMs: options.timings.jobStartWindowMs },
-	);
+	let approvals!: ToolApprovals;
+	const jobs = new JobManager({
+		...(options.timings?.jobStartWindowMs === undefined ? {} : { startWindowMs: options.timings.jobStartWindowMs }),
+		assertAuthorized: (args, api, ctx) => approvals.assertAuthorized("job", args, api, ctx),
+	});
 	registry.install(jobs.extension);
 	registry.install(createTodoExtension());
 	let questions!: UserQuestions;
@@ -889,7 +937,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const syncMcpExtensions = () => {
 		const hasDeferredMcp = mcp.offeredServers().some((srv) => srv.exposure !== "direct");
 		registry.install(createMcpToolSearchExtension(hasDeferredMcp));
-		registry.install(createMcpExtension(mcp));
+		registry.install(
+			createMcpExtension(mcp, (name, args, api, ctx) => approvals.assertAuthorized(name, args, api, ctx)),
+		);
 	};
 	await mcp.start().catch(async (error) => {
 		stopCustomProvidersCache();
@@ -904,7 +954,6 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	syncMcpExtensions();
 	const stopMcpTools = mcp.onToolsChange(() => syncMcpExtensions());
 	for (const extension of options.extensions ?? []) registry.install(extension);
-	let approvals!: ToolApprovals;
 	const approvalExtension = createApprovalExtension(() => approvals);
 	registry.install(approvalExtension);
 
@@ -955,7 +1004,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			},
 			context,
 		);
-		approvals = new ToolApprovals(openedHarness, context);
+		approvals = new ToolApprovals(openedHarness, {
+			config: options.permissionSettings,
+			mcp,
+			context,
+		});
 		questions = new UserQuestions(openedHarness, context);
 		plans = new PlanService(openedHarness, context);
 		changes = new ChangeTracker(openedHarness, context);
@@ -1016,6 +1069,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	}
 	const harness = openedHarness;
 	const conversation = rootConversation;
+	approvals.setRoot(conversation.id);
 	enabled = new Set(
 		normalizeEnabledProviders((await harness.snapshot(ProviderSettingsDoc, conversation.id, context))?.enabled),
 	);
@@ -1118,7 +1172,12 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const target = await harness.conversation(record.id, context);
 			if (!target || savedWorkspace((await target.agent(context)).cwd) !== path) continue;
 			const info = await harness.snapshot(SessionMetadataDoc, record.id, context);
-			if (info?.status === "running" || info?.awaiting === true || info?.awaitingPlan === true)
+			if (
+				info?.status === "running" ||
+				info?.awaiting === true ||
+				info?.awaitingPlan === true ||
+				info?.awaitingApproval === true
+			)
 				throw new Error(WORKSPACE_BUSY);
 		}
 		await harness.commit(async (tx) => {
@@ -1489,6 +1548,21 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		change(path) {
 			return changes.detail(target.id, path);
 		},
+		permissions() {
+			return approvals.sessionPermissions(target.id, context);
+		},
+		setPermissionMode(mode) {
+			return approvals.setSessionMode(target.id, mode, context);
+		},
+		clearSessionPermissionRules() {
+			return approvals.clearSessionRules(target.id, context);
+		},
+		approvals() {
+			return approvals.list(target.id, context);
+		},
+		decideApproval(input) {
+			return approvals.decideApproval(target.id, input, context);
+		},
 		async compact(instructions) {
 			const agent = await target.agent(context);
 			await guardProvider(agent.model);
@@ -1697,7 +1771,13 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				(await tx.doc(DelegationsDoc, child.id)).items = inherited;
 				// A fork with history gets the mode as of its fork point (the document is rewindable); an empty copy
 				// has no history to carry it, so it takes the source's current mode.
-				if (at === undefined) (await tx.doc(CodemodeDoc, child.id)).mode = (await tx.doc(CodemodeDoc, id)).mode;
+				if (at === undefined) {
+					(await tx.doc(CodemodeDoc, child.id)).mode = (await tx.doc(CodemodeDoc, id)).mode;
+					const srcPerm = await tx.doc(SessionPermissionsDoc, id);
+					const dstPerm = await tx.doc(SessionPermissionsDoc, child.id);
+					dstPerm.mode = srcPerm.mode;
+					dstPerm.allow = [...srcPerm.allow];
+				}
 				if (sourceMetadata) {
 					const doc = await tx.doc(SessionMetadataDoc, child.id);
 					doc.title = sourceMetadata.title || sourceMetadata.firstPromptPreview;
@@ -1762,6 +1842,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 						status: info.status,
 						awaitingAnswer: info.awaiting === true,
 						awaitingPlan: info.awaitingPlan === true,
+						awaitingApproval: info.awaitingApproval === true,
 						model: (await target.agent(context)).model ?? null,
 						id: record.id,
 						archived: false,
@@ -1886,6 +1967,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			}, context);
 			return codemodeState();
 		},
+		permissionSettings: () => approvals.settings(context),
+		setPermissionDefaultMode: (mode) => approvals.setDefaultMode(mode, context),
+		addPermissionRule: (list, rule) => approvals.addRule(list, rule, context),
+		removePermissionRule: (list, rule) => approvals.removeRule(list, rule, context),
+		resetPermissionSettings: () => approvals.resetSettings(context),
 		networkProxy: () => networkProxy.state(),
 		onNetworkProxyChange: (listener) => networkProxy.subscribe(listener),
 		setNetworkProxy: (input) => networkProxy.set(input),

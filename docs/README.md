@@ -6,6 +6,7 @@
 | [README.zh-CN.md](README.zh-CN.md) | 同上，中文主版本（两版不一致时以中文为准） | 中文 |
 | [mobile/api-v1.md](mobile/api-v1.md) | 手机端 JSON-RPC 协议 | 中文 |
 | [dev/releasing.md](dev/releasing.md) | 发布流程与失败处理 | 中文 |
+| [ROADMAP.md](ROADMAP.md) | 演进路线图与优先级规划 | 中文 |
 | [releases/](releases/README.md) | 各版本发布说明（`vX.Y.Z.md`，同时是 GitHub Release 正文） | 中文 |
 | [../apps/mobile/README.md](../apps/mobile/README.md) | Flutter 手机端的构建、测试与发版 | 中文 |
 | [../AGENTS.md](../AGENTS.md) | 架构、模块与开发约定 | 中文 |

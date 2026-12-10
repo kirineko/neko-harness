@@ -1,14 +1,13 @@
 import "./support/lang-en.ts";
 import { stripTerminalSequences, Text } from "@earendil-works/pi-tui";
 import { renderLayoutFrame } from "@earendil-works/pi-tui/dist/layout.js";
-import type { ChatView, Delegation, ToolApproval } from "@neko-harness/core";
-import type { NekoGatewayConnection } from "@neko-harness/gateway/client-session";
+import type { NormalizedToolApproval } from "@neko-harness/core";
 import { expect, it } from "vitest";
 import { ApprovalDock } from "../src/approval-dock.ts";
 import { createAppLayout } from "../src/layout.ts";
 
-it("reviews from either main or agent view, automatically selects and explicitly confirms, and settled requests disappear", async () => {
-	const item: ToolApproval = {
+function makeApproval(overrides: Partial<NormalizedToolApproval> = {}): NormalizedToolApproval {
+	return {
 		id: 3,
 		version: "v",
 		childId: 2,
@@ -20,35 +19,35 @@ it("reviews from either main or agent view, automatically selects and explicitly
 		status: "pending",
 		createdAt: 0,
 		decidedAt: null,
+		scope: "subagent",
+		subagentRole: "explore",
+		subagentTitle: "Inspect",
+		viaCodemode: false,
+		toolName: "bash",
+		targetSummary: "git status --short",
+		preview: { kind: "bash", command: "git status --short", cwd: "/work", timeout: null },
+		canonicalDigest: "d1",
+		risk: [],
+		suggestedRule: null,
+		decisionScope: null,
+		decisionRule: null,
+		reason: null,
+		...overrides,
 	};
-	let value = { approvals: [item] } as ChatView;
-	const listeners = new Set<(view: ChatView) => void>();
-	const decisions: number[] = [];
-	const service = {
-		view: {
-			get value() {
-				return value;
-			},
-			subscribe(fn: (view: ChatView) => void) {
-				listeners.add(fn);
-				fn(value);
-				return () => {
-					listeners.delete(fn);
-				};
-			},
-		},
-		decideApproval: async ({ id, decision }: { id: number; decision: ToolApproval["status"] }) => {
-			decisions.push(id);
-			value = { ...value, approvals: value.approvals!.map((a) => (a.id === id ? { ...a, status: decision } : a)) };
-			for (const fn of listeners) fn(value);
-			return decision;
-		},
-	} as unknown as ReturnType<NekoGatewayConnection["subagent"]>;
-	const dock = new ApprovalDock(
-		() => service,
-		() => {},
-	);
-	dock.update([{ taskId: 1, title: "Inspect", approvalCount: 1 }] as Delegation[]);
+}
+
+it("reviews unified approvals, automatically selects and explicitly confirms, and settled requests disappear", async () => {
+	let items = [makeApproval()];
+	const decisions: Array<{ id: number; decision: string; reason?: string }> = [];
+	const decide = async (input: { id: number; version: string; decision: string; reason?: string }) => {
+		decisions.push({ id: input.id, decision: input.decision, ...(input.reason ? { reason: input.reason } : {}) });
+		const status = input.decision === "deny" ? ("denied" as const) : ("allowed" as const);
+		items = items.map((a) => (a.id === input.id ? { ...a, status } : a));
+		dock.update(items, decide);
+		return { status, cascadedCount: 0, appliedRule: null };
+	};
+	const dock = new ApprovalDock(() => {});
+	dock.update(items, decide);
 	expect(dock.visible).toBe(true);
 	for (const panelOpen of [false, true]) {
 		for (const [width, height] of [
@@ -73,29 +72,46 @@ it("reviews from either main or agent view, automatically selects and explicitly
 			expect(rows).toContain("Confirm");
 		}
 	}
+	// Esc never authorizes
+	expect(dock.handleInput("\x1b")).toBe(true);
+	expect(decisions).toEqual([]);
 	expect(dock.handleInput("a")).toBe(true);
 	expect(decisions).toEqual([]);
 	dock.handleInput("\x1b[B");
 	expect(decisions).toEqual([]);
 	dock.handleInput("\r");
 	await Promise.resolve();
-	expect(decisions).toEqual([3]);
-	expect(value.approvals![0]!.status).toBe("denied");
+	expect(decisions).toEqual([{ id: 3, decision: "deny" }]);
+	expect(items[0]!.status).toBe("denied");
 	expect(dock.visible).toBe(false);
 	expect(dock.render(60)).toEqual([]);
-	value = { ...value, approvals: [{ ...item, id: 4, command: "echo next" }] };
-	for (const fn of listeners) fn(value);
+
+	items = [
+		makeApproval({
+			id: 4,
+			command: "echo next",
+			preview: { kind: "bash", command: "echo next", cwd: "/work", timeout: null },
+		}),
+	];
+	dock.update(items, decide);
 	expect(dock.visible).toBe(true);
 	expect(dock.focused).toBe(true);
 	expect(dock.handleInput("a")).toBe(true);
-	expect(decisions).toEqual([3]);
+	expect(decisions).toEqual([{ id: 3, decision: "deny" }]);
 	dock.handleInput("\r"); // A new request cannot confirm before it has been rendered.
-	expect(decisions).toEqual([3]);
+	expect(decisions).toEqual([{ id: 3, decision: "deny" }]);
 	dock.render(60);
+	// Number keys 1-4 select an option without immediately submitting; Enter confirms it.
+	dock.handleInput("2");
+	expect(decisions).toEqual([{ id: 3, decision: "deny" }]);
+	dock.handleInput("1");
+	expect(decisions).toEqual([{ id: 3, decision: "deny" }]);
 	dock.handleInput("\r");
 	await Promise.resolve();
-	expect(decisions).toEqual([3, 4]);
-	expect(value.approvals![0]!.status).toBe("allowed");
+	expect(decisions).toEqual([
+		{ id: 3, decision: "deny" },
+		{ id: 4, decision: "allow_once" },
+	]);
+	expect(items[0]!.status).toBe("allowed");
 	dock.close();
-	expect(listeners.size).toBe(0);
 });

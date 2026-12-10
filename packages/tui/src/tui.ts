@@ -69,6 +69,7 @@ import { openLanguagePanel } from "./language-ui.ts";
 import { createAppLayout, usableSize } from "./layout.ts";
 import { openMcpPanel, runMcpSubcommand } from "./mcp-ui.ts";
 import { openNetworkPanel } from "./network-ui.ts";
+import { openPermissionPanel, runPermissionSubcommand } from "./permission-ui.ts";
 import { plainText } from "./plain-text.ts";
 import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
@@ -175,6 +176,7 @@ class NekoTuiApp {
 	#searchStop: (() => void) | undefined;
 	#contextStop: (() => void) | undefined;
 	#codemodeStop: (() => void) | undefined;
+	#permissionStop: (() => void) | undefined;
 	#mcpStop: (() => void) | undefined;
 	#networkStop: (() => void) | undefined;
 	#modelStop: (() => void) | undefined;
@@ -218,8 +220,8 @@ class NekoTuiApp {
 		this.#ui = new TuiAltScreen(this.#terminal);
 		this.#footer.onOpenAgents = () => this.#showAgents();
 		this.#approval = new ApprovalDock(
-			(id) => this.#gateway.client.subagent(id),
 			() => this.#ui.requestRender(),
+			(message) => this.addNotice(message),
 		);
 		this.#busyLoader = new Loader(this.#ui, theme.accent, theme.muted);
 		this.#editor = new BoundedEditor(this.#ui, getEditorTheme(), { paddingX: 1, autocompleteMaxVisible: 3 });
@@ -257,6 +259,8 @@ class NekoTuiApp {
 				this.#contextStop = undefined;
 				this.#codemodeStop?.();
 				this.#codemodeStop = undefined;
+				this.#permissionStop?.();
+				this.#permissionStop = undefined;
 				this.#mcpStop?.();
 				this.#mcpStop = undefined;
 				this.#networkStop?.();
@@ -558,6 +562,12 @@ class NekoTuiApp {
 			const args = trimmed.slice("/mcp".length).trim();
 			if (args === "") this.#showMcp();
 			else void runMcpSubcommand(args, this.#gateway.client, (msg, level, opts) => this.addNotice(msg, level, opts));
+			return;
+		}
+		if (trimmed === "/permission" || trimmed.startsWith("/permission ")) {
+			const args = trimmed.slice("/permission".length).trim();
+			if (args === "") this.#showPermissions();
+			else void runPermissionSubcommand(args, this.#chat, (msg, level) => this.addNotice(msg, level));
 			return;
 		}
 		if (trimmed === "/network") {
@@ -1304,6 +1314,18 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+	#showPermissions(): void {
+		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
+		this.#permissionStop = openPermissionPanel(
+			this.#panel,
+			this.#gateway.client,
+			this.#chat,
+			() => this.#lastView,
+			(message, level) => this.addNotice(message, level),
+			() => this.#ui.requestRender(),
+		);
+		this.#ui.setFocus(this.#panel);
+	}
 	#showNetwork(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#networkStop = openNetworkPanel(this.#panel, this.#gateway.client, (message, level) =>
@@ -1385,8 +1407,10 @@ class NekoTuiApp {
 			this.#historyItems = view.items;
 			this.#editor.setHistory(promptHistory(view.items));
 		}
-		if (this.#chat) this.#approval.update(view.subagents ?? []);
-		else this.#approval.close();
+		if (this.#chat) {
+			const chat = this.#chat;
+			this.#approval.update(view.approvals ?? [], (input) => chat.decideApproval(input));
+		} else this.#approval.close();
 		if (this.#agentsPanel) this.#panel.update(subagentItems(view.subagents ?? [], view.agents));
 		if (this.#jobsPanel) this.#panel.update(jobItems(view.jobs ?? []));
 		this.#queueRow.setItems(view.queued ?? []);
@@ -1662,13 +1686,18 @@ class NekoTuiApp {
 		const usage = view.taskUsage ?? view.usage;
 		const todoProgress = todoProgressText(view.todos);
 		const compaction = compactionStatus(view.compaction);
+		const pendingApprovals =
+			view.approvals !== undefined
+				? view.approvals.filter((a) => a.status === "pending").length
+				: (view.subagents?.reduce((n, d) => n + (d.approvalCount ?? 0), 0) ?? 0);
 		this.#footer.setStats({
 			subagentCount: view.agents?.length ?? 0,
 			jobCount: view.jobs?.filter((job) => job.status === "running").length ?? 0,
-			approvalCount: view.subagents?.reduce((n, d) => n + (d.approvalCount ?? 0), 0) ?? 0,
+			approvalCount: pendingApprovals,
 			questionCount: this.#question.pendingCount,
 			questionOpen: this.#question.open,
 			planMode: view.plan?.mode === "plan",
+			...(view.permissions ? { permissionMode: view.permissions.mode } : {}),
 			planAwaiting: view.plan?.current?.status === "awaiting_approval",
 			planOpen: this.#plan.open,
 			...(todoProgress !== undefined ? { todoProgress } : {}),

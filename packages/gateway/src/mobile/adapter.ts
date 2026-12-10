@@ -41,6 +41,15 @@ export type MobileApprovalRecord = {
 	readonly timeout: number | null;
 	readonly status: "pending" | "allowed" | "denied" | "cancelled";
 	readonly createdAt: number;
+	readonly scope?: "main" | "subagent";
+	readonly subagentRole?: "explore" | "plan" | "coder" | null;
+	readonly subagentTitle?: string | null;
+	readonly viaCodemode?: boolean;
+	readonly toolName?: string;
+	readonly targetSummary?: string;
+	readonly preview?: Record<string, unknown>;
+	readonly risk?: readonly string[];
+	readonly suggestedRule?: string | null;
 };
 
 /** 现有契约未暴露的只读查询，由 gateway 在校验 attachment 归属后直接读 runtime（design D6）。 */
@@ -421,6 +430,7 @@ export class MobileAdapter {
 				archived: false,
 				...(session.awaitingAnswer === undefined ? {} : { awaitingAnswer: session.awaitingAnswer }),
 				...(session.awaitingPlan === undefined ? {} : { awaitingPlan: session.awaitingPlan }),
+				...(session.awaitingApproval === undefined ? {} : { awaitingApproval: session.awaitingApproval }),
 			})),
 			...(offset + page.length < sessions.length ? { nextCursor: String(offset + page.length) } : {}),
 		};
@@ -442,6 +452,7 @@ export class MobileAdapter {
 			archived: false,
 			...(created.awaitingAnswer === undefined ? {} : { awaitingAnswer: created.awaitingAnswer }),
 			...(created.awaitingPlan === undefined ? {} : { awaitingPlan: created.awaitingPlan }),
+			...(created.awaitingApproval === undefined ? {} : { awaitingApproval: created.awaitingApproval }),
 		};
 	}
 
@@ -492,7 +503,7 @@ export class MobileAdapter {
 			throw new MobileMethodError("gone", "superseded by a newer attach");
 		}
 		// 审批集合先于快照读取；快照之后到最终响应之间不再有 await，补丁不会先于响应送达。
-		const approvalsKey = await this.approvalsKey(attachment.sessionId).catch(() => "");
+		const approvalsKey = await this.approvalsKey(attachment.sessionId, chat).catch(() => "");
 		if (generation !== this.attachGeneration || this.disposed) {
 			stopView();
 			chat.release();
@@ -630,31 +641,43 @@ export class MobileAdapter {
 	// ——— approvals ———
 
 	private async approvalRecords(state: ChatState): Promise<readonly MobileApprovalRecord[]> {
-		if (this.runtime === undefined) return [];
-		return this.runtime.listApprovals(state.sessionId);
+		if (this.runtime !== undefined) return this.runtime.listApprovals(state.sessionId);
+		return (safeValue(state.chat.view)?.approvals ?? []) as readonly MobileApprovalRecord[];
 	}
 
 	private async pendingApprovals(state: ChatState): Promise<Record<string, unknown>[]> {
 		const records = (await this.approvalRecords(state)).filter((record) => record.status === "pending");
 		const rounds = safeValue(state.chat.view)?.subagents ?? [];
 		return records.map((record) => {
-			const round = rounds.find((candidate) => candidate.taskId === record.delegationTaskId);
+			const isMain = record.scope === "main" || (record.scope === undefined && record.childId === 0);
+			const round = isMain ? undefined : rounds.find((candidate) => candidate.taskId === record.delegationTaskId);
+			const title = isMain ? undefined : (round?.title ?? record.subagentTitle ?? undefined);
 			return {
 				id: record.id,
 				version: record.version,
-				taskId: record.delegationTaskId,
-				agentId: round?.agentId ?? agentIdFor(record.childId),
-				...(round === undefined ? {} : { title: round.title }),
+				taskId: isMain ? 0 : record.delegationTaskId,
+				...(isMain ? {} : { agentId: round?.agentId ?? agentIdFor(record.childId) }),
+				...(title === undefined ? {} : { title }),
 				command: record.command,
 				cwd: record.cwd,
 				...(record.timeout === null ? {} : { timeoutSeconds: record.timeout }),
 				requestedAt: record.createdAt,
+				...(record.toolName === undefined ? {} : { toolName: record.toolName }),
+				...(record.targetSummary === undefined ? {} : { summary: record.targetSummary }),
+				...(record.preview === undefined ? {} : { preview: record.preview }),
+				...(record.risk === undefined ? {} : { risk: [...record.risk] }),
+				...(record.suggestedRule === undefined ? {} : { suggestedRule: record.suggestedRule }),
+				source: isMain ? "main" : "subagent",
+				...(record.viaCodemode === undefined ? {} : { viaCodemode: record.viaCodemode }),
 			};
 		});
 	}
 
-	private async approvalsKey(sessionId: string): Promise<string> {
-		const records = this.runtime === undefined ? [] : await this.runtime.listApprovals(sessionId);
+	private async approvalsKey(sessionId: string, chat: NekoChat): Promise<string> {
+		const records =
+			this.runtime !== undefined
+				? await this.runtime.listApprovals(sessionId)
+				: ((safeValue(chat.view)?.approvals ?? []) as readonly MobileApprovalRecord[]);
 		return records
 			.filter((record) => record.status === "pending")
 			.map((record) => `${record.id}:${record.version}`)
@@ -673,7 +696,7 @@ export class MobileAdapter {
 			try {
 				do {
 					state.approvalsDirty = false;
-					const key = await this.approvalsKey(state.sessionId);
+					const key = await this.approvalsKey(state.sessionId, state.chat);
 					if (this.chatState !== state) return;
 					if (key !== state.approvalsKey) {
 						state.approvalsKey = key;
@@ -705,6 +728,8 @@ export class MobileAdapter {
 		id: number;
 		version: string;
 		decision: "allow" | "deny";
+		scope?: "once" | "session";
+		reason?: string;
 	}): Promise<unknown> {
 		const state = this.requireChat(params);
 		const record = (await this.approvalRecords(state)).find(
@@ -713,9 +738,31 @@ export class MobileAdapter {
 		if (record === undefined) throw new MobileMethodError("not_found", "approval not found in this session");
 		// 已被其他前端结算或已失效：返回实际终态，不再调用决定。
 		if (record.status !== "pending" || record.version !== params.version) return { status: record.status };
+		this.assertAuthorized();
+		if (typeof state.chat.decideApproval === "function") {
+			const decision =
+				params.decision === "deny" ? "deny" : params.scope === "session" ? "allow_session" : "allow_once";
+			const result = await remote(
+				() =>
+					state.chat.decideApproval({
+						id: params.id,
+						version: params.version,
+						decision,
+						...(params.reason !== undefined ? { reason: params.reason } : {}),
+					}),
+				"rejected",
+			);
+			return {
+				status: result.status,
+				...(result.cascadedCount > 0 ? { cascadedCount: result.cascadedCount } : {}),
+			};
+		}
+		// Fallback for minimal mock chats without `decideApproval` (legacy subagent-only tests).
+		if (params.scope === "session") {
+			throw new MobileMethodError("invalid_params", "session approval scope is unavailable");
+		}
 		const openSubagent = this.services().openSubagent;
 		if (openSubagent === undefined) throw new MobileMethodError("not_found", "approvals are not available");
-		this.assertAuthorized();
 		const handle = openSubagent({ ...state.attachment, taskId: params.taskId });
 		try {
 			const status = await remote(() =>

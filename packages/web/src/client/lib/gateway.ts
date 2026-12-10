@@ -8,6 +8,7 @@ import type {
 } from "@neko-harness/core";
 import { ApplicationProtocolError, type UpdateState } from "@neko-harness/core/application-version";
 import { downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
+import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
 import { byMessage, byVisited, messageTime } from "@neko-harness/core/session-display";
 import {
@@ -53,6 +54,8 @@ import type {
 	NekoNetworkProxy,
 	NekoNetworkProxyInput,
 	NekoNetworkProxyState,
+	NekoPermissionSettingsState,
+	NekoPermissions,
 	NekoSearchSettings,
 	NekoSearchSettingsState,
 	NekoSessionManagement,
@@ -62,11 +65,13 @@ import type {
 	NekoWorkspaceFiles,
 	NekoWorkspaceState,
 	NekoWorkspaces,
+	WireApprovalDecisionResult,
 	WirePlanDecision,
 	WirePlanRecord,
 	WirePlanView,
 	WireQuestionRecord,
 	WireQuestionResponse,
+	WireSessionPermissionView,
 	WireSteerResult,
 	WireWithdrawResult,
 } from "./contract.ts";
@@ -81,6 +86,7 @@ export type GatewayEvents = {
 	onSearchSettings?(state: NekoSearchSettingsState | null): void;
 	onContextSettings?(state: NekoContextSettingsState | null): void;
 	onCodemodeSettings?(state: NekoCodemodeSettingsState | null): void;
+	onPermissions?(state: NekoPermissionSettingsState | null): void;
 	onMcp?(state: NekoMcpState | null): void;
 	onNetworkProxy?(state: NekoNetworkProxyState | null): void;
 	onCustomProviders?(state: NekoCustomProvidersState | null): void;
@@ -141,6 +147,7 @@ export class GatewayConnection {
 	#searchSettings: NekoSearchSettings | undefined;
 	#contextSettings: NekoContextSettings | undefined;
 	#codemodeSettings: NekoCodemodeSettings | undefined;
+	#permissions: NekoPermissions | undefined;
 	#mcp: NekoMcp | undefined;
 	#networkProxy: NekoNetworkProxy | undefined;
 	#customProviders: NekoCustomProviders | undefined;
@@ -208,6 +215,22 @@ export class GatewayConnection {
 	async resetCodemodeMode(): Promise<void> {
 		if (!this.#connected || !this.#codemodeSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#codemodeSettings.reset({});
+	}
+	async setPermissionDefaultMode(mode: PermissionMode): Promise<void> {
+		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
+		await this.#permissions.setDefaultMode({ mode });
+	}
+	async addPermissionRule(list: PermissionRuleListKind, rule: string): Promise<void> {
+		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
+		await this.#permissions.addRule({ list, rule });
+	}
+	async removePermissionRule(list: PermissionRuleListKind, rule: string): Promise<void> {
+		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
+		await this.#permissions.removeRule({ list, rule });
+	}
+	async resetPermissionSettings(): Promise<void> {
+		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
+		await this.#permissions.reset({});
 	}
 	async setNetworkProxy(input: NekoNetworkProxyInput): Promise<void> {
 		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
@@ -550,6 +573,24 @@ export class GatewayConnection {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedFeedbackDraft"));
 		return planClient(this.#chat!).respond(input);
 	}
+	async setSessionPermissionMode(
+		sessionId: string,
+		mode: PermissionMode,
+	): Promise<{ view: WireSessionPermissionView; cascadedCount: number }> {
+		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
+		return this.#chat!.setPermissionMode({ mode });
+	}
+	async clearSessionPermissionRules(sessionId: string): Promise<WireSessionPermissionView> {
+		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
+		return this.#chat!.clearSessionPermissionRules();
+	}
+	async decideApproval(
+		sessionId: string,
+		input: { id: number; version: string; decision: ApprovalDecision; reason?: string },
+	): Promise<WireApprovalDecisionResult> {
+		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
+		return this.#chat!.decideApproval(input);
+	}
 	/** Run again on the context as it is after a run that ended without an answer. */
 	async continueRun(sessionId: string): Promise<void> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
@@ -649,6 +690,7 @@ export class GatewayConnection {
 		this.#searchSettings = client.searchSettings;
 		this.#contextSettings = client.contextSettings;
 		this.#codemodeSettings = client.codemodeSettings;
+		this.#permissions = client.permissions;
 		this.#mcp = client.mcp;
 		this.#networkProxy = client.networkProxy;
 		this.#customProviders = client.customProviders;
@@ -680,6 +722,12 @@ export class GatewayConnection {
 		this.#unsub.push(
 			subscribeState(codemodeSettings.snapshot, (value) => {
 				if (epoch === this.#epoch) this.#options.events.onCodemodeSettings?.(value);
+			}),
+		);
+		const permissions = this.#permissions;
+		this.#unsub.push(
+			subscribeState(permissions.snapshot, (value) => {
+				if (epoch === this.#epoch) this.#options.events.onPermissions?.(value);
 			}),
 		);
 		const mcp = this.#mcp;
@@ -804,6 +852,8 @@ export class GatewayConnection {
 		this.#options.events.onContextSettings?.(null);
 		this.#codemodeSettings = undefined;
 		this.#options.events.onCodemodeSettings?.(null);
+		this.#permissions = undefined;
+		this.#options.events.onPermissions?.(null);
 		this.#mcp = undefined;
 		this.#options.events.onMcp?.(null);
 		this.#networkProxy = undefined;

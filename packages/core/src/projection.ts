@@ -18,11 +18,12 @@ import { type InputData, NekoInput } from "./input.ts";
 import type { PlanView, QuestionList, TodoList } from "./interactions.ts";
 import type { JobSummary } from "./jobs.ts";
 import { parseMcpToolName } from "./mcp-types.ts";
+import type { SessionPermissionView } from "./permissions.ts";
 import { projectQueued, type QueuedInput } from "./queued.ts";
 import type { NekoModelInfo, NekoModelRef } from "./runtime.ts";
 import type { SkillInvocation } from "./skill-invocation.ts";
 import type { Delegation, SubagentSummary } from "./subagents.ts";
-import type { ToolApproval } from "./tool-approvals.ts";
+import type { NormalizedToolApproval } from "./tool-approvals.ts";
 import { savedWorkspace } from "./workspace.ts";
 
 /**
@@ -45,7 +46,9 @@ export type UsageTotals = {
 /** 前端渲染所需的会话视图投影。 */
 export type ChatView = {
 	historyBefore?: number | null;
-	approvals?: ToolApproval[];
+	approvals?: NormalizedToolApproval[];
+	/** Active session permission mode, source and session-scoped allow rules. */
+	permissions?: SessionPermissionView;
 	subagents?: Delegation[];
 	agents?: SubagentSummary[];
 	/** Absent on a gateway without background jobs. */

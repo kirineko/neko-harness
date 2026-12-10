@@ -233,11 +233,12 @@ describe("mobile chat api", () => {
 
 	it("lists and decides subagent approvals, racing the desktop exactly once", async () => {
 		harness = await startMobileHarness();
+		await harness.gateway.runtime.root.setPermissionMode("auto-edit");
 		harness.faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("subagent", { type: "explore", title: "Approval", task: "Inspect" })], {
 				stopReason: "toolUse",
 			}),
-			fauxAssistantMessage([fauxToolCall("bash", { command: "printf approval", timeout: 30 })], {
+			fauxAssistantMessage([fauxToolCall("bash", { command: 'sh -c "printf approval"', timeout: 30 })], {
 				stopReason: "toolUse",
 			}),
 			fauxAssistantMessage("Child report"),
@@ -255,7 +256,7 @@ describe("mobile chat api", () => {
 		resultOk("approvals.list", listed);
 		const approval = listed.approvals[0];
 		if (approval === undefined) throw new Error("missing approval");
-		expect(approval).toMatchObject({ command: "printf approval", timeoutSeconds: 30 });
+		expect(approval).toMatchObject({ command: 'sh -c "printf approval"', timeoutSeconds: 30 });
 		expect(await phone.call<unknown>("approvals.get", { subscriptionId, id: approval.id })).toMatchObject({
 			id: approval.id,
 		});

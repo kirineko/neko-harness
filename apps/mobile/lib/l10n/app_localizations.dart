@@ -1160,6 +1160,36 @@ abstract class AppLocalizations {
   /// **'允许本次'**
   String get approvalAllowOnce;
 
+  /// No description provided for @approvalAllowSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'本会话允许同类'**
+  String get approvalAllowSession;
+
+  /// No description provided for @approvalMainTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'主会话'**
+  String get approvalMainTitle;
+
+  /// No description provided for @approvalViaCodemode.
+  ///
+  /// In zh, this message translates to:
+  /// **'经由 codemode'**
+  String get approvalViaCodemode;
+
+  /// No description provided for @approvalHighRisk.
+  ///
+  /// In zh, this message translates to:
+  /// **'高风险操作（仅支持单次放行或拒绝）'**
+  String get approvalHighRisk;
+
+  /// No description provided for @approvalRulePreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'规则：{rule}'**
+  String approvalRulePreview(String rule);
+
   /// No description provided for @todoStatusPending.
   ///
   /// In zh, this message translates to:

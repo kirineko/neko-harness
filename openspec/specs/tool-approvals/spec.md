@@ -7,34 +7,38 @@
 ## Requirements
 
 ### Requirement: 逐次明确授权
-系统 SHALL 在 explore 的每次 Bash 调用执行前请求用户审批，展示所属子任务、完整命令、工作目录和调用参数（含显式超时）。用户 SHALL 可选择仅允许本次或拒绝。授权 MUST 绑定具体调用及其操作内容，不能被模型、普通聊天消息或其他调用复用；未经允许不得启动命令。
+系统 SHALL 按权限档位、规则与只读白名单判定主会话、Codemode 嵌套调用与子 agent 的每次工具调用（`bash`、`job start`、`edit`、`write` 与非只读 MCP 工具）。需要审批的调用 MUST 在执行前暂停并展示来源（主会话、子 agent 或 Codemode）、工具名、目标操作预览（完整命令与目录/超时、编辑 diff、写入内容预览或 MCP 参数）与风险标记；用户 SHALL 可选择允许本次、本会话允许同类、永久允许同类或拒绝（可选附简短原因）。授权 MUST 绑定具体调用及其规范化操作内容与工作目录，未经放行不得执行；操作内容或目录变化时旧授权不得放行。
 
 #### Scenario: 允许与拒绝
-- **WHEN** 用户允许或拒绝一个待审批命令
-- **THEN** 允许时仅执行该调用，拒绝时不启动命令并把拒绝结果返回子 agent，由它选择其他方法或报告限制
+- **WHEN** 用户对一条待审批工具调用选择允许本次或拒绝（可附原因）
+- **THEN** 允许时仅放行该次调用并执行；拒绝时不启动工具并将拒绝状态及可选原因返回模型
 
 #### Scenario: 操作改变
-- **WHEN** 待执行命令、工作目录或参数与获批内容不一致
-- **THEN** 旧授权不能放行改变后的操作，系统拒绝执行或创建新的明确审批
+- **WHEN** 待执行命令、目标路径、编辑参数、工作目录或超时与获批快照不一致
+- **THEN** 旧授权不能放行改变后的操作，系统在执行前拒绝执行或发起新的明确审批
 
 #### Scenario: 新调用和无客户端
-- **WHEN** 子 agent 再次提交相同命令，或审批期间没有连接的前端
-- **THEN** 新调用仍需单独批准，未获决定的请求保持等待而不自动放行
+- **WHEN** 审批期间没有连接的前端，或需审批工具再次发起未命中记住规则的新调用
+- **THEN** 未获决定的请求保持持久等待而不自动放行；未命中记住规则的新调用仍需单独批准
+
+#### Scenario: Codemode 嵌套调用
+- **WHEN** 待批调用来自 Codemode 脚本的嵌套工具调用
+- **THEN** 嵌套调用与直接调用遵守相同的权限求值、审批等待与执行端复核规则
 
 ### Requirement: 持久审批与竞争处理
-系统 SHALL 持久保存审批身份、操作内容、决定、关联子 agent 和当前委派轮次，提供 pending、allowed、denied、cancelled 状态。接续执行时 SHALL 将新请求关联当前轮而非首个历史委派；相同调用的恢复 SHALL 复用原请求；多端决定 SHALL 原子结算，只有第一次有效决定生效，重复或冲突提交返回已结算状态。审批状态 MUST 与命令运行状态分开表达，允许不代表执行成功。
+系统 SHALL 持久保存审批身份、操作内容、来源（主会话或子 agent 及其当前委派轮次）、风险标记、推荐规则与决定，提供 `pending`、`allowed`、`denied`、`cancelled` 状态。接续子 agent 时 SHALL 将新请求关联当前轮而非历史轮；相同调用恢复 SHALL 复用原请求；多端决定 SHALL 原子结算，仅首次有效决定生效，重复或冲突提交返回已结算状态。审批状态 MUST 与工具执行结果分开表达，允许不代表执行成功。
 
 #### Scenario: 双端同时操作
 - **WHEN** Web 允许与 TUI 拒绝同一请求同时到达
-- **THEN** 只有一个决定生效，两端最终展示相同结果，不重复执行
+- **THEN** 只有一个决定生效，两端最终展示相同结果，工具不重复执行
 
 #### Scenario: 重连与等待期重启
 - **WHEN** 前端断线或 gateway 在等待审批时重启
-- **THEN** 重连后仍可处理同一未决请求；已持久保存的决定不会丢失或重复询问
+- **THEN** 重连后仍可处理同一未决请求；已持久保存的决定与会话临时允许规则不丢失、不重复询问
 
 #### Scenario: 接续轮的新命令
-- **WHEN** 同一子 agent 在第二轮再次请求第一轮曾获批的相同 Bash 命令
-- **THEN** 产生属于第二轮的新审批，原批准不复用；输入区只显示当前未决操作，结果附于该次命令
+- **WHEN** 同一子 agent 在第二轮再次请求未命中记住规则的需审批命令
+- **THEN** 产生属于第二轮的新审批，原单次批准不复用；结果附于该次调用
 
 #### Scenario: 旧轮决定迟到
 - **WHEN** 上一轮已停止或结算、下一轮已开始，客户端对旧请求提交决定
@@ -56,12 +60,67 @@
 - **THEN** 返回明确中断结果，不自动重复执行；模型发起的后续新调用重新审批
 
 ### Requirement: 后台任务不绕过 explore 审批边界
-explore 子 agent 的每次 Bash 调用审批边界 SHALL 保持不变，后台任务能力 MUST NOT 成为绕过它的途径：`job` 工具不提供给任何子 agent，审批请求只针对 explore 的 Bash 调用，不因后台任务产生新的审批类型。主会话 agent 的 `job start` 与其 `bash` 一致，不经逐次审批。
+`job` 工具 MUST 不提供给任何子 agent，避免子 agent 借后台任务绕过权限与角色边界。主会话的 `job` 工具中 `list`、`output`、`stop` 属只读或收敛控制操作 SHALL 免批放行；`job start` 启动后台命令 MUST 与主会话 `bash` 适用相同的权限档位、词法白名单、显式 `deny`/`allow` 规则与审批流。
 
 #### Scenario: explore 无法启动后台命令
 - **WHEN** explore 子 agent 需要执行长期命令
-- **THEN** 其工具集中没有 `job`，只能通过需审批的 Bash 调用，未经允许不启动命令
+- **THEN** 其工具集中没有 `job`，仍受其角色工具边界与权限策略约束
 
 #### Scenario: 审批流程不受影响
-- **WHEN** 主会话存在运行中 job，同时 explore 子 agent 提交 Bash 审批
-- **THEN** 审批的展示、决定与结算行为与没有 job 时相同
+- **WHEN** 主会话存在运行中 job，同时主会话或子 agent 提交新的待审批调用
+- **THEN** 审批的展示、决定与结算行为与没有运行中 job 时相同
+
+#### Scenario: 主会话 job start 受权限档位控制
+- **WHEN** 主会话处于 `ask` 或 `auto-edit` 档位且模型调用 `job start` 启动非只读命令
+- **THEN** 系统在启动子进程前进入持久审批等待；`job list`/`output`/`stop` 仍直接放行
+
+### Requirement: 三档权限模式与动态切换
+系统 SHALL 提供 `ask`、`auto-edit` 与 `yolo` 三档权限模式，默认档位为 `yolo`。全局默认档位按 UI 保存值 > 配置文件 `permissions.defaultMode` > `yolo` 解析；每个主会话 SHALL 支持在任意时刻动态切换当前档位（未覆盖时跟随全局默认），且切档立即影响后续工具调用。会话分叉 SHALL 继承分叉时刻的档位与会话临时规则。
+
+#### Scenario: 默认档位与会话覆盖
+- **WHEN** 用户未修改配置启动新会话，随后在会话内切换为 `auto-edit`
+- **THEN** 新会话起始档位为 `yolo`；切换后该会话立即按 `auto-edit` 拦截写命令、越界写、敏感路径写与非只读 MCP，不影响其他会话
+
+#### Scenario: 切至 yolo 自动放行未决审批
+- **WHEN** 会话处于 `ask` 或 `auto-edit` 且存在未决审批，用户将当前会话切换为 `yolo`
+- **THEN** 未命中显式 `deny` 规则的未决审批自动结算放行并继续执行；命中 `deny` 的调用保持拦截
+
+### Requirement: 规则语法与确定性求值顺序
+系统 SHALL 支持 `bash(<pattern>)`、`job(<pattern>)`、`edit(<scope>)`、`write(<scope>)` 与 `mcp(<server>:<tool>)` 规则语法，并提供全局显式 `deny`、全局永久 `allow` 与会话临时 `allow` 三组规则。求值顺序 MUST 固定为：Plan 模式护栏 > 全局 `deny`（全档位含 `yolo` 生效）> `yolo` 放行 > 内置只读安全白名单 > 全局/会话 `allow` 规则 > `auto-edit` 工作区内非敏感编辑放行 > 人工审批。
+
+#### Scenario: yolo 下显式 deny 依然生效
+- **WHEN** 全局 `deny` 包含 `bash(git push --force *)` 或 `write(**/.env*)`，且会话档位为 `yolo`
+- **THEN** 命中规则的调用在执行前被直接拒绝并返回规则拒绝原因，不因 `yolo` 放行
+
+#### Scenario: 非法规则被拒绝保存
+- **WHEN** 用户提交空规则、未知工具前缀或非法模式语法
+- **THEN** 系统拒绝保存并返回可读校验错误，既有规则集保持不变
+
+### Requirement: 结构化 Shell 词法分析与只读白名单
+系统 SHALL 使用结构化 POSIX Shell 词法解析器将 `bash` 与 `job start` 命令拆分为无引号嵌套的独立命令段，剥离前置环境变量赋值并识别重定向、管道与命令替换。仅当全部命令段均命中只读白名单且不含危险参数、写重定向、heredoc、后台 `&`、命令替换或 `eval`/`bash -c`/`sudo` 时，才判定为只读安全命令。通用审批只读白名单 MUST 排除 `curl` 与 `wget`，并 SHALL 包含常见只读静态检查（`tsc --noEmit`、`biome check`、`ruff check`、`mypy`、`go vet`、`cargo check`）与只读平台 CLI（`gh`/`docker`/`kubectl` 只读查询）。
+
+#### Scenario: 前置环境变量与只读组合命令免批
+- **WHEN** 会话处于 `ask` 或 `auto-edit`，模型执行 `NODE_ENV=test tsc --noEmit && git status`
+- **THEN** 词法解析剥离 `NODE_ENV=test` 后确认两段均为只读安全命令，直接放行不弹审批
+
+#### Scenario: curl 与混合危险命令必须拦截
+- **WHEN** 模型在 `auto-edit` 下执行 `curl https://example.com` 或 `git status && rm -rf build`
+- **THEN** `curl` 不在只读免批中、后者第二段非只读，两者均进入审批（或被 `deny` 规则拦截）
+
+### Requirement: 风险标记与高危防呆
+系统 SHALL 对待审批调用标注风险标记：`outside_workspace`（写/改路径在会话工作区外）、`protected_path`（命中受保护凭据文件如 `.env`、`*.pem`、`*.key`、SSH 私钥）、`destructive_command`（如 `rm -rf`、`git push --force`、`git reset --hard`、`sudo`、`| sh`）与 `mcp_destructive`（MCP 标注 `destructiveHint: true`）。命中任一高危标记时，审批 MUST NOT 生成宽泛的「允许同类」推荐规则，且已有宽泛 `allow` 规则（如 `bash(git *)`、`edit(workspace)`）MUST NOT 静默放行高危调用。
+
+#### Scenario: 高危命令不提供宽泛记住规则
+- **WHEN** 模型在 `auto-edit` 下请求执行 `git push --force origin main` 或修改 `.env`
+- **THEN** 审批请求携带对应高危标记且不提供宽泛记住规则，仅允许本次批准或拒绝
+
+#### Scenario: 宽泛规则不吞掉破坏性子命令
+- **WHEN** 用户已在本会话允许 `bash(git *)`，模型随后执行 `git reset --hard HEAD~3`
+- **THEN** 该调用命中 `destructive_command`，不被 `bash(git *)` 放行，仍需单独审批
+
+### Requirement: 记忆授权与并发级联唤醒
+用户选择「本会话允许同类」或「永久允许同类」时，系统 SHALL 校验推荐规则合法且非高危，将规则写入会话临时规则或全局永久规则，并立即重新求值当前会话（含子 agent）中所有仍处于 `pending` 的审批：凡被新规则放行者 MUST 自动结算为 `allowed` 并唤醒执行，无需逐条重复确认。
+
+#### Scenario: 同轮并行测试命令一键全放行
+- **WHEN** 模型同轮并行发起 3 条 `pnpm test <file>` 调用并全部进入待批，用户对第 1 条选择「本会话允许 `bash(pnpm test *)`」
+- **THEN** 规则写入会话临时规则，第 1 条及另外 2 条匹配的待批自动唤醒执行，随后同会话（含 `coder` 子 agent）的 `pnpm test` 调用均免批

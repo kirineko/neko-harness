@@ -28,6 +28,12 @@ import {
 	MCP_TRANSPORTS,
 } from "@neko-harness/core/mcp";
 import { NETWORK_PROXY_LIMITS, NETWORK_PROXY_MODES, PROXY_ERROR_CODES } from "@neko-harness/core/network-proxy-mode";
+import {
+	APPROVAL_DECISIONS,
+	APPROVAL_RISKS,
+	PERMISSION_LIMITS,
+	PERMISSION_MODES,
+} from "@neko-harness/core/permissions";
 
 /** Every gateway service lives on the one host kind that serves it; the server id is verified through application info. */
 export const GatewayKind = hostKind("neko");
@@ -461,6 +467,84 @@ export const ToolInteractionSchema = union([
 		{ open: true },
 	),
 ]);
+const permissionMode = oneOf([...PERMISSION_MODES]);
+const approvalDecision = oneOf([...APPROVAL_DECISIONS]);
+const approvalRisk = oneOf([...APPROVAL_RISKS]);
+const approvalStatus = oneOf(["pending", "allowed", "denied", "cancelled"]);
+export const ApprovalPreviewSchema = union([
+	obj({ kind: lit("bash"), command: text, cwd: text, timeout: union([number, nil]) }, { open: true }),
+	obj(
+		{ kind: lit("job"), command: text, cwd: text, title: nullableString, timeout: union([number, nil]) },
+		{ open: true },
+	),
+	obj({ kind: lit("edit"), path: text, resolvedPath: text, diff: text, truncated: boolean }, { open: true }),
+	obj(
+		{
+			kind: lit("write"),
+			path: text,
+			resolvedPath: text,
+			contentPreview: text,
+			bytes: integer,
+			lines: integer,
+			overwrite: boolean,
+			truncated: boolean,
+		},
+		{ open: true },
+	),
+	obj({ kind: lit("mcp"), server: text, tool: text, argsJson: text, truncated: boolean }, { open: true }),
+]);
+export const ToolApprovalSchema = obj(
+	{
+		id: integer,
+		version: text,
+		childId: integer,
+		delegationTaskId: integer,
+		callId: text,
+		command: text,
+		cwd: text,
+		timeout: union([number, nil]),
+		status: approvalStatus,
+		createdAt: number,
+		decidedAt: union([number, nil]),
+		scope: oneOf(["main", "subagent"]),
+		subagentRole: union([oneOf(["explore", "plan", "coder"]), nil]),
+		subagentTitle: nullableString,
+		viaCodemode: boolean,
+		toolName: text,
+		targetSummary: text,
+		preview: ApprovalPreviewSchema,
+		canonicalDigest: text,
+		risk: arr(approvalRisk),
+		suggestedRule: nullableString,
+		decisionScope: union([oneOf(["once", "session", "always"]), nil]),
+		decisionRule: nullableString,
+		reason: nullableString,
+	},
+	{ open: true },
+);
+export const SessionPermissionViewSchema = obj(
+	{
+		mode: permissionMode,
+		source: oneOf(["session", "saved", "config", "default"]),
+		sessionRules: arr(text),
+	},
+	{ open: true },
+);
+export const ApprovalDecisionResultSchema = obj(
+	{
+		status: approvalStatus,
+		cascadedCount: integer,
+		appliedRule: nullableString,
+	},
+	{ open: true },
+);
+export const SetSessionPermissionModeResultSchema = obj(
+	{
+		view: SessionPermissionViewSchema,
+		cascadedCount: integer,
+	},
+	{ open: true },
+);
 export const ChatViewSchema = obj(
 	{
 		historyBefore: opt(union([integer, nil])),
@@ -477,6 +561,10 @@ export const ChatViewSchema = obj(
 		plan: opt(PlanViewSchema),
 		/** Absent on a gateway without file change tracking; zero files means supported with none. */
 		changes: opt(ChangeSummarySchema),
+		/** Active session permission mode, source and session-scoped allow rules. */
+		permissions: opt(SessionPermissionViewSchema),
+		/** Unified pending and recent settled tool approvals across main session and subagents. */
+		approvals: opt(arr(ToolApprovalSchema)),
 		rounds: opt(arr(DelegationSchema)),
 		subagents: opt(arr(DelegationSchema)),
 		taskUsage: opt(usage),
@@ -620,6 +708,8 @@ export const SessionSummarySchema = obj(
 		awaitingAnswer: opt(boolean),
 		/** A submitted plan of this idle session waits for approval; absent on a gateway without plan mode. */
 		awaitingPlan: opt(boolean),
+		/** One or more tool calls of this session wait for approval. */
+		awaitingApproval: opt(boolean),
 		id: text,
 	},
 	{ open: true },
@@ -787,6 +877,17 @@ export const NekoChat = remote("neko.chat", {
 		planGet: method(obj({ version: text }), union([PlanRecordSchema, nil])),
 		planRespond: method(obj({ version: text, decision: PlanDecisionSchema }), PlanRecordSchema),
 		planMode: method(obj({ mode: oneOf(["normal", "plan"]) }), PlanViewSchema),
+		setPermissionMode: method(obj({ mode: permissionMode }), SetSessionPermissionModeResultSchema),
+		clearSessionPermissionRules: method(undefined, SessionPermissionViewSchema),
+		decideApproval: method(
+			obj({
+				id: integer,
+				version: text,
+				decision: approvalDecision,
+				reason: opt(union([str({ maxLength: PERMISSION_LIMITS.maxReasonChars }), nil])),
+			}),
+			ApprovalDecisionResultSchema,
+		),
 		usage: method(undefined, usage),
 		workspaceDir: method(obj({ path: text }), WorkspaceDirSchema),
 		workspaceFile: method(obj({ path: text }), WorkspaceFileSchema),
@@ -954,6 +1055,57 @@ export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 	state: { snapshot: CodemodeSettingsStateSchema },
 	methods: {
 		set: method(obj({ mode: oneOf([...CODEMODE_MODES]) }), nil),
+		reset: method(obj({}), nil),
+	},
+});
+
+const permissionRuleListKind = oneOf(["allow", "deny"]);
+export const PermissionSettingsStateSchema = obj(
+	{
+		revision: integer,
+		effective: obj(
+			{
+				defaultMode: permissionMode,
+				allow: arr(text),
+				deny: arr(text),
+			},
+			{ open: true },
+		),
+		saved: obj(
+			{
+				defaultMode: union([permissionMode, nil]),
+				allow: union([arr(text), nil]),
+				deny: union([arr(text), nil]),
+			},
+			{ open: true },
+		),
+		config: obj(
+			{
+				defaultMode: opt(permissionMode),
+				allow: opt(arr(text)),
+				deny: opt(arr(text)),
+			},
+			{ open: true },
+		),
+		source: oneOf(["default", "config", "saved"]),
+	},
+	{ open: true },
+);
+export const NekoPermissions = remote("neko.permissions", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: PermissionSettingsStateSchema },
+	methods: {
+		setDefaultMode: method(obj({ mode: permissionMode }), nil),
+		addRule: method(
+			obj({ list: permissionRuleListKind, rule: str({ minLength: 1, maxLength: PERMISSION_LIMITS.maxRuleChars }) }),
+			nil,
+		),
+		removeRule: method(
+			obj({ list: permissionRuleListKind, rule: str({ minLength: 1, maxLength: PERMISSION_LIMITS.maxRuleChars }) }),
+			nil,
+		),
 		reset: method(obj({}), nil),
 	},
 });
@@ -1389,6 +1541,10 @@ export type NekoSearchSettings = ClientRef<typeof NekoSearchSettings>;
 export type NekoContextSettings = ClientRef<typeof NekoContextSettings>;
 export type NekoCodemodeSettings = ClientRef<typeof NekoCodemodeSettings>;
 export type NekoCodemodeSettingsState = Static<typeof CodemodeSettingsStateSchema>;
+export type NekoPermissions = ClientRef<typeof NekoPermissions>;
+export type NekoPermissionSettingsState = Static<typeof PermissionSettingsStateSchema>;
+export type WireSessionPermissionView = Static<typeof SessionPermissionViewSchema>;
+export type WireApprovalDecisionResult = Static<typeof ApprovalDecisionResultSchema>;
 export type NekoNetworkProxy = ClientRef<typeof NekoNetworkProxy>;
 export type NekoNetworkProxyState = Static<typeof NetworkProxyStateSchema>;
 export type NekoNetworkProxyInput = Static<typeof NetworkProxyInputSchema>;

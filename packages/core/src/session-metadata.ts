@@ -18,6 +18,7 @@ import {
 import { onCommits } from "./commits.ts";
 import { type InputData, NekoInput } from "./input.ts";
 import { PlanDoc } from "./plan-doc.ts";
+import { ApprovalsDoc } from "./tool-approvals.ts";
 import { QuestionsDoc } from "./user-questions.ts";
 
 export type SessionMetadata = {
@@ -30,6 +31,8 @@ export type SessionMetadata = {
 	awaiting?: boolean;
 	/** A submitted plan waits for approval; unlike `awaiting` the session is idle. Absent on older sessions. */
 	awaitingPlan?: boolean;
+	/** One or more tool approvals of this session are pending. Absent on older sessions. */
+	awaitingApproval?: boolean;
 	firstRequest: string;
 	naming: "waiting" | "pending" | "running" | "ready" | "fallback";
 	prompt: string;
@@ -287,7 +290,8 @@ export class SessionMetadataManager {
 					if (
 						c.record.kind === "pi.agent" ||
 						c.record.kind === QuestionsDoc.definition.kind ||
-						c.record.kind === PlanDoc.definition.kind
+						c.record.kind === PlanDoc.definition.kind ||
+						c.record.kind === ApprovalsDoc.definition.kind
 					)
 						ids.add(c.conversationId);
 					if (c.record.kind === "pi.live") {
@@ -378,10 +382,14 @@ export class SessionMetadataManager {
 		const awaitingPlan = (await this.harness.snapshot(PlanDoc, id, this.context))?.items.some(
 			(item) => item.status === "awaiting_approval",
 		);
+		const awaitingApproval = (await this.harness.snapshot(ApprovalsDoc, id, this.context))?.items.some(
+			(item) => item.status === "pending",
+		);
 		await this.harness.commit(async (tx) => {
 			const d = await tx.doc(SessionMetadataDoc, id);
 			if ((d.awaiting ?? false) !== awaiting) d.awaiting = awaiting;
 			if ((d.awaitingPlan ?? false) !== (awaitingPlan ?? false)) d.awaitingPlan = awaitingPlan ?? false;
+			if ((d.awaitingApproval ?? false) !== (awaitingApproval ?? false)) d.awaitingApproval = awaitingApproval ?? false;
 			for (const { record, data, answer } of updates) {
 				if (!data) continue;
 				if (!d.firstRequest && d.naming === "waiting") {

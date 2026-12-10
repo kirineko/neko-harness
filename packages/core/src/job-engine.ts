@@ -5,6 +5,7 @@ import {
 	defineTask,
 	defineTool,
 	type Extension,
+	type ToolExecutionApi,
 	type Tx,
 } from "@earendil-works/pi-durable";
 import { int, lit, num, obj, opt, str, union } from "@earendil-works/pi-schema";
@@ -223,6 +224,8 @@ const stringField = (value: unknown, name: string) => {
 
 type StartArgs = { command: string; title: string; timeoutSeconds?: number };
 
+type JobAuthGuard = (args: Record<string, unknown>, api: ToolExecutionApi, context: Context) => Promise<void>;
+
 export class JobManager {
 	readonly registry = new JobRegistry();
 	readonly #reporter = createReporter();
@@ -230,9 +233,11 @@ export class JobManager {
 	readonly extension: Extension;
 
 	readonly #startWindowMs: number;
+	readonly #assertAuthorized: JobAuthGuard | undefined;
 
-	constructor(options: { readonly startWindowMs?: number } = {}) {
+	constructor(options: { readonly startWindowMs?: number; readonly assertAuthorized?: JobAuthGuard } = {}) {
 		this.#startWindowMs = options.startWindowMs ?? JOB_LIMITS.startWindowMs;
+		this.#assertAuthorized = options.assertAuthorized;
 		this.extension = this.#createExtension();
 	}
 
@@ -378,6 +383,7 @@ export class JobManager {
 						)
 							throw new Error("Invalid job arguments: timeout must be a positive number of seconds.");
 						const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : command;
+						if (this.#assertAuthorized) await this.#assertAuthorized(args, api, context);
 						const agent = await api.agent(context);
 						return this.#text(
 							await this.start(

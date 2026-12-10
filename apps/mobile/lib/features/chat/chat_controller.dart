@@ -577,7 +577,11 @@ class ChatController extends ChangeNotifier implements TranscriptActions {
   }
 
   /// 返回实际结算状态（allowed/denied/cancelled/pending）。
-  Future<String?> decide(Approval approval, {required bool allow}) async {
+  Future<String?> decide(
+    Approval approval, {
+    required bool allow,
+    String? scope,
+  }) async {
     final api = _api;
     final subscriptionId = _subscriptionId;
     if (api == null || subscriptionId == null) return null;
@@ -589,6 +593,7 @@ class ChatController extends ChangeNotifier implements TranscriptActions {
           'id': approval.id,
           'version': approval.version,
           'decision': allow ? 'allow' : 'deny',
+          if (allow && scope != null) 'scope': scope,
         }),
       );
       _approvals = _approvals.where((a) => a.id != approval.id).toList();

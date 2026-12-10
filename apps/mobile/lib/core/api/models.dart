@@ -40,6 +40,7 @@ class SessionSummary {
     this.lastMessageAt,
     this.awaitingAnswer,
     this.awaitingPlan,
+    this.awaitingApproval,
   });
 
   factory SessionSummary.fromJson(Json json) => SessionSummary(
@@ -54,6 +55,9 @@ class SessionSummary {
         : null,
     awaitingPlan: json['awaitingPlan'] is bool
         ? json['awaitingPlan'] as bool
+        : null,
+    awaitingApproval: json['awaitingApproval'] is bool
+        ? json['awaitingApproval'] as bool
         : null,
   );
 
@@ -75,6 +79,11 @@ class SessionSummary {
   final bool? awaitingPlan;
 
   bool get waitingForPlan => awaitingPlan == true;
+
+  /// 会话有工具执行等待审批；缺省表示电脑端无法判断。
+  final bool? awaitingApproval;
+
+  bool get waitingForApproval => awaitingApproval == true;
 
   /// 列表排序与展示用的时间：最近消息时间（无消息为创建时间），由服务端决定顺序。
   int get messageAt => lastMessageAt ?? lastUsedAt;
@@ -978,6 +987,13 @@ class Approval {
     this.agentId,
     this.title,
     this.timeoutSeconds,
+    this.toolName,
+    this.summary,
+    this.preview,
+    this.risk = const <String>[],
+    this.suggestedRule,
+    this.source,
+    this.viaCodemode = false,
   });
 
   factory Approval.fromJson(Json json) => Approval(
@@ -990,6 +1006,17 @@ class Approval {
     cwd: _str(json['cwd']),
     timeoutSeconds: _numOrNull(json['timeoutSeconds']),
     requestedAt: _int(json['requestedAt']),
+    toolName: _strOrNull(json['toolName']),
+    summary: _strOrNull(json['summary']),
+    preview: json['preview'] is Map
+        ? (json['preview'] as Map).cast<String, dynamic>()
+        : null,
+    risk: json['risk'] is List
+        ? (json['risk'] as List).whereType<String>().toList()
+        : const <String>[],
+    suggestedRule: _strOrNull(json['suggestedRule']),
+    source: _strOrNull(json['source']),
+    viaCodemode: _bool(json['viaCodemode']),
   );
 
   final int id;
@@ -1001,4 +1028,37 @@ class Approval {
   final String cwd;
   final double? timeoutSeconds;
   final int requestedAt;
+  final String? toolName;
+  final String? summary;
+  final Json? preview;
+  final List<String> risk;
+  final String? suggestedRule;
+  final String? source;
+  final bool viaCodemode;
+
+  bool get isHighRisk => risk.isNotEmpty;
+  bool get isMain => source == 'main' || (source == null && taskId == 0);
+
+  String get previewBody {
+    final p = preview;
+    if (p == null) return command;
+    final kind = _str(p['kind']);
+    if (kind == 'edit') {
+      final path = _str(p['resolvedPath'], _str(p['path']));
+      final diff = _str(p['diff']);
+      return path.isNotEmpty ? '$path\n$diff' : diff;
+    }
+    if (kind == 'write') {
+      final path = _str(p['resolvedPath'], _str(p['path']));
+      final content = _str(p['contentPreview']);
+      return path.isNotEmpty ? '$path\n$content' : content;
+    }
+    if (kind == 'mcp') {
+      final server = _str(p['server']);
+      final tool = _str(p['tool']);
+      final args = _str(p['argsJson']);
+      return '$server:$tool\n$args';
+    }
+    return _str(p['command'], command);
+  }
 }

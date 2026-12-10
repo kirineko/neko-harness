@@ -16,6 +16,7 @@ import { SettingsMcpPage } from "./pages/settings-mcp-page";
 import { SettingsMobilePage } from "./pages/settings-mobile-page";
 import { SettingsNetworkPage } from "./pages/settings-network-page";
 import { SettingsPage } from "./pages/settings-page";
+import { SettingsPermissionsPage } from "./pages/settings-permissions-page";
 import { SettingsSearchPage } from "./pages/settings-search-page";
 import { SkillsPage } from "./pages/skills-page";
 import "./styles.css";
@@ -44,6 +45,11 @@ const settingsMcpRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/mcp",
 	component: SettingsMcpPage,
+});
+const settingsPermissionsRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings/permissions",
+	component: SettingsPermissionsPage,
 });
 const settingsNetworkRoute = createRoute({
 	getParentRoute: () => rootRoute,
@@ -79,6 +85,7 @@ const routeTree = rootRoute.addChildren([
 	settingsContextRoute,
 	settingsCodemodeRoute,
 	settingsMcpRoute,
+	settingsPermissionsRoute,
 	settingsNetworkRoute,
 	settingsAppearanceRoute,
 	settingsLanguageRoute,

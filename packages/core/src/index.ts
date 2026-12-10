@@ -232,6 +232,30 @@ export {
 	validateCustomInput,
 } from "./network-proxy-mode.ts";
 export {
+	APPROVAL_DECISIONS,
+	APPROVAL_RISKS,
+	type ApprovalDecision,
+	type ApprovalPreview,
+	type ApprovalRisk,
+	DEFAULT_PERMISSION_MODE,
+	type EffectivePermissionSettings,
+	isPermissionMode,
+	PERMISSION_LIMITS,
+	PERMISSION_MODES,
+	type PermissionMode,
+	type PermissionRuleListKind,
+	type PermissionSettings,
+	type PermissionSettingsSource,
+	type PermissionSettingsState,
+	PRESET_DENY_RULES,
+	parsePermissionMode,
+	parsePermissionRule,
+	parsePermissionSettings,
+	type SavedPermissionSettings,
+	type SessionPermissionSource,
+	type SessionPermissionView,
+} from "./permissions.ts";
+export {
 	type ChatImage,
 	type ChatItem,
 	type ChatView,
@@ -300,7 +324,18 @@ export {
 	summarizeSubagents,
 } from "./subagents.ts";
 export { TodosDoc } from "./todos.ts";
-export { ApprovalsDoc, type ToolApproval, ToolApprovals } from "./tool-approvals.ts";
+export {
+	APPROVAL_EXTENSION_NAME,
+	type ApprovalDecisionResult,
+	ApprovalsDoc,
+	compactSettledApproval,
+	type NormalizedToolApproval,
+	normalizeApproval,
+	PermissionSettingsDoc,
+	SessionPermissionsDoc,
+	type ToolApproval,
+	ToolApprovals,
+} from "./tool-approvals.ts";
 export { mergeTranscriptItems } from "./transcript-items.ts";
 export { QuestionDoc, QuestionsDoc, UserQuestions } from "./user-questions.ts";
 export {

@@ -23,18 +23,20 @@ function gatedProvider() {
 	const respond: FauxResponseFactory = (_context, options) =>
 		open
 			? fauxAssistantMessage([fauxText("answered")])
-			: new Promise((resolve, reject) => {
-					const go = () => resolve(fauxAssistantMessage([fauxText("answered")]));
-					waiting.add(go);
-					options?.signal?.addEventListener(
-						"abort",
-						() => {
-							waiting.delete(go);
-							reject(new Error("aborted"));
-						},
-						{ once: true },
-					);
-				});
+			: options?.signal?.aborted
+				? Promise.reject(new Error("aborted"))
+				: new Promise((resolve, reject) => {
+						const go = () => resolve(fauxAssistantMessage([fauxText("answered")]));
+						waiting.add(go);
+						options?.signal?.addEventListener(
+							"abort",
+							() => {
+								waiting.delete(go);
+								reject(new Error("aborted"));
+							},
+							{ once: true },
+						);
+					});
 	faux.setResponses(Array.from({ length: 20 }, () => respond));
 	return {
 		faux,

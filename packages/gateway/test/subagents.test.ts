@@ -295,7 +295,7 @@ it("stops one live child through the read-only service while its siblings contin
 
 it("synchronizes approvals without an open child and scopes decisions across attachments", async () => {
 	const target = await makeGateway();
-	const command = `printf approval\n# ${"long command ".repeat(7000)}`;
+	const command = `sh -c "printf approval"\n# ${"long command ".repeat(7000)}`;
 	target.faux.setResponses([
 		fauxAssistantMessage([fauxToolCall("subagent", { type: "explore", title: "Approval", task: "Inspect" })], {
 			stopReason: "toolUse",
@@ -311,6 +311,7 @@ it("synchronizes approvals without an open child and scopes decisions across att
 		const parent = String(target.gateway.runtime.root.id);
 		const chat = await one.attach(parent),
 			other = await two.attach(parent);
+		await chat.setPermissionMode({ mode: "auto-edit" });
 		await chat.submit({ content: "Investigate" });
 		await waitFor(
 			() =>

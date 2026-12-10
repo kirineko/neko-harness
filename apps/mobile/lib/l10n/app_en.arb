@@ -192,6 +192,12 @@
   "approvalStillWaiting": "Still waiting (another device may have handled it, refresh)",
   "approvalDeny": "Deny",
   "approvalAllowOnce": "Allow once",
+  "approvalAllowSession": "Allow for session",
+  "approvalMainTitle": "Main session",
+  "approvalViaCodemode": "Via codemode",
+  "approvalHighRisk": "High-risk action (allow once or deny only)",
+  "approvalRulePreview": "Rule: {rule}",
+  "@approvalRulePreview": { "placeholders": { "rule": { "type": "String" } } },
 
   "todoStatusPending": "To do",
   "todoStatusInProgress": "In progress",

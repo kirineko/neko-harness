@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { type Component, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { PermissionMode } from "@neko-harness/core/permissions";
 import { formatTokens, modelDisplayName } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { labels } from "../labels.ts";
@@ -17,6 +18,8 @@ export type FooterStats = {
 	readonly questionOpen?: boolean;
 	/** The session is in plan mode (read-only planning); shown first in the identity so narrow rows keep it. */
 	readonly planMode?: boolean;
+	/** Active session permission mode; omitted or `"yolo"` shows no badge to keep the default chrome clean. */
+	readonly permissionMode?: PermissionMode;
 	/** A submitted plan waits for the user's decision. */
 	readonly planAwaiting?: boolean;
 	/** The plan panel is open, so Esc closes it rather than stopping the run. */
@@ -86,8 +89,15 @@ export class StatusFooter implements Component {
 						? theme.accent(statusText)
 						: theme.ok(statusText);
 		const modelShort = modelDisplayName(s.model);
+		const permBadge =
+			s.permissionMode === "ask"
+				? [{ text: `[${t("footer.permission.ask")}]`, slot: theme.warning }]
+				: s.permissionMode === "auto-edit"
+					? [{ text: `[${t("footer.permission.auto-edit")}]`, slot: theme.accent }]
+					: [];
 		const identity: Array<{ text: string; slot: (t: string) => string }> = [
 			...(s.planMode ? [{ text: t("footer.plan"), slot: theme.warning }] : []),
+			...permBadge,
 			{ text: basename(s.cwd) || s.cwd, slot: theme.muted },
 			{ text: modelShort, slot: theme.model },
 			...(s.thinkingLevel ? [{ text: t("footer.think", { level: s.thinkingLevel }), slot: theme.dim }] : []),
@@ -112,11 +122,13 @@ export class StatusFooter implements Component {
 		const first = ` ${left}${" ".repeat(gap)}${statusStyled}`;
 
 		// —— 副行:度量 + 键位(候选逐级退化)——
-		const agentHint = s.subagentCount
-			? this.panelOpen
-				? ""
-				: `${t("footer.agents", { count: s.subagentCount })}${s.approvalCount ? ` · ${t("footer.approval", { count: s.approvalCount })}` : ""}`
-			: "";
+		const agentHint = this.panelOpen
+			? ""
+			: s.subagentCount
+				? `${t("footer.agents", { count: s.subagentCount })}${s.approvalCount ? ` · ${t("footer.approval", { count: s.approvalCount })}` : ""}`
+				: s.approvalCount
+					? t("footer.approval", { count: s.approvalCount })
+					: "";
 		const jobHint = s.jobCount && !this.panelOpen ? t("footer.jobs", { count: s.jobCount }) : "";
 		const questionHint = s.questionCount
 			? t(s.questionCount > 1 ? "footer.questionsWaiting" : "footer.questionWaiting", { count: s.questionCount })

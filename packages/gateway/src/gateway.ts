@@ -16,6 +16,7 @@ import {
 	type NekoRuntime,
 	type NekoRuntimeOptions,
 	type NekoRuntimeTimings,
+	type PermissionSettings,
 	type SearchProviderId,
 	type WindowsShellResolver,
 } from "@neko-harness/core";
@@ -48,6 +49,7 @@ export type NekoGatewayOptions = {
 	readonly credentialsPath?: string;
 	/** 用户未保存选择时的搜索 provider；缺省读取配置 webSearch.provider，再回落 tavily。 */
 	readonly searchProvider?: SearchProviderId;
+	readonly permissionSettings?: PermissionSettings;
 	readonly model?: NekoModelRef;
 	readonly thinkingLevel?: ModelThinkingLevel;
 	readonly cwd?: string;
@@ -139,6 +141,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 			? options.port
 			: (fileConfig.gateway?.port ?? (process.platform === "win32" ? 0 : DEFAULT_PORT));
 	const searchProvider = options.searchProvider ?? fileConfig.webSearch?.provider;
+	const permissionSettings = options.permissionSettings ?? fileConfig.permissions;
 	const marketUrl = options.marketUrl ?? fileConfig.skills?.marketUrl ?? DEFAULT_SKILL_MARKET_URL;
 	const nekoDir = dirname(storagePath);
 	const serverId = options.serverId ?? (await loadOrCreateServerId(nekoDir));
@@ -162,6 +165,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 		...(searchProvider !== undefined ? { searchProvider } : {}),
 		...(fileConfig.context !== undefined ? { contextSettings: fileConfig.context } : {}),
 		...(fileConfig.codemode !== undefined ? { codemodeSettings: fileConfig.codemode } : {}),
+		...(permissionSettings !== undefined ? { permissionSettings } : {}),
 		...(fileConfig.maxTurns !== undefined ? { maxTurns: fileConfig.maxTurns } : {}),
 		// CLI --model 是本次启动的显式覆盖（source "cli"）；配置文件 defaultModel 只在配置存在时传，
 		// core 以 options.model 是否给出区分来源 "config" 与内置 "default"。

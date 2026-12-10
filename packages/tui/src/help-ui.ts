@@ -161,6 +161,10 @@ export function helpLines(platform: string = process.platform, wsl: boolean = ru
 		["L / O", t("help.mcp.oauth")],
 		[t("help.label.mcpPaste"), t("help.mcp.paste")],
 	]);
+	section(t("help.section.permissions"), [
+		["/permission", t("help.permissions.open")],
+		["1-4 / R", t("help.permissions.keys")],
+	]);
 	section(t("help.section.network"), [
 		["/network", t("help.network.open")],
 		["Enter", t("help.network.apply")],

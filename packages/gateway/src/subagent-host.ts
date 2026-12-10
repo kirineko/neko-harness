@@ -2,6 +2,7 @@ import { broken, ChordError, type FacetHost, forbidden, invalid, isChordError } 
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, type EntryId, type EntryRecord, type TaskId, UsageDoc } from "@earendil-works/pi-durable";
 import {
+	ApprovalsDoc,
 	agentIdFor,
 	type ChatView,
 	listDelegations,
@@ -111,7 +112,9 @@ async function openReader(
 					changes.some(
 						(c) =>
 							c.type === "document" &&
-							["app.neko.approvals", "app.neko.delegations", "app.neko.subagents"].includes(c.record.kind) &&
+							[ApprovalsDoc.definition.kind, "app.neko.delegations", SubagentsDoc.definition.kind].includes(
+								c.record.kind,
+							) &&
 							c.conversationId === parentId,
 					)
 				)

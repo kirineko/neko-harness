@@ -91,11 +91,12 @@ TUI 输入 `/login`，或打开 Web「设置 → 模型服务」，填入 [DeepS
 - **向你提问。** 缺少必要决策时，助手用 `ask_user` 提问：可单选或多选（带「推荐」提示但不预选），可附加文字，也可跳过。Web 在输入区上方、TUI 按 `Ctrl+O` 或 `/question`、手机在聊天页回答；选择需提交（TUI 按 `Enter`）才生效，等待期间助手暂停、期间发送的消息排到回答之后。问题与选项按纯文本显示。
 - **Codemode。** 不必每步一次工具调用：助手可以写一小段 JavaScript 脚本，一次调用 `read`、`grep`、`edit`、`bash` 等工具。三种模式：`off`（默认）、`on`（普通工具之外再提供脚本工具）、`only`（模型只看到脚本工具以及待办、提问、子 agent）。在 TUI `/codemode`、Web「设置 → Codemode」或配置文件 `codemode.mode` 选择；界面保存的值优先于配置文件，只对新会话生效。嵌套调用在工具卡片里列出，脚本里的编辑与其他编辑一样出现在工作区「本次改动」。脚本在 worker 中运行（同时最多 2 个、每个 256 MiB），等待上限 60 秒；审批与 plan 模式对嵌套调用照常生效。
 - **MCP 服务器。** 经全局 `~/.neko/mcp.json` 接入本地 `stdio` 或远程 Streamable HTTP MCP 工具服务（含 OAuth 2.1 登录与静默刷新），支持文件热重载。在 Web「设置 → MCP」以表单或原始 `mcp.json` 管理，或在 TUI `/mcp` 查看状态、启停、重连与完成 OAuth 登录。默认按需发现（`codemode: off` 经 `tool_search`，`codemode: on/only` 经 `mcp__<server>` 命名空间直接供脚本调用），也可将单个服务器设为 `direct` 直接暴露；`plan` 模式下自动拦截未声明只读的 MCP 工具，子 agent 中仅 `coder` 继承 MCP 工具。
+- **工具权限与审批。** 统一覆盖主会话、Codemode 嵌套调用与子 agent 的权限策略（`yolo` 默认、`auto-edit`、`ask`）。可在 Web 输入栏档位胶囊或 Web/TUI 的 `/permission [ask|auto-edit|yolo]` 随时切换当前会话档位，并在 Web「设置 → 工具权限」（`/settings/permissions`）或 TUI `/permission` 管理全局默认档位与 `allow`/`deny` 规则。全局 `deny` 规则在包括 `yolo` 在内的所有档位强制拦截，Plan 模式只读护栏同样不受 `yolo` 绕过；审批卡片支持多工具预览（命令、diff、写入预览、MCP 参数）、高危警示、可选拒绝附言与会话/全局规则记忆级联放行。
 - **联网搜索。** 默认 Tavily（无 Key 时为有限流的 keyless 模式），也可改用 DeepSeek 搜索与抓取并复用 DeepSeek Key。在 Web「设置 → 联网搜索」、TUI `/search` 或配置文件 `webSearch.provider` 选择。DeepSeek 搜索按成功请求计费（5 元 / 千次）。
 
 ### 多端
 
-**Web**：聊天、工作区侧栏（文件、改动、在本机打开）、技能市场，以及设置页：`/settings` 模型服务、`/settings/search` 联网搜索、`/settings/context` 上下文、`/settings/codemode` Codemode、`/settings/mcp` MCP 服务器、`/settings/appearance` 外观、`/settings/language` 语言、`/settings/mobile` 手机配对、`/about` 关于与更新。工作区、任务、子 agent 三个右侧面板共用同一个宽度：拖拽边缘（或用 ←/→、Home/End，双击恢复默认）调整，宽度记在浏览器里。
+**Web**：聊天、工作区侧栏（文件、改动、在本机打开）、技能市场，以及设置页：`/settings` 模型服务、`/settings/search` 联网搜索、`/settings/context` 上下文、`/settings/codemode` Codemode、`/settings/mcp` MCP 服务器、`/settings/permissions` 工具权限、`/settings/network` 网络、`/settings/appearance` 外观、`/settings/language` 语言、`/settings/mobile` 手机配对、`/about` 关于与更新。工作区、任务、子 agent 三个右侧面板共用同一个宽度：拖拽边缘（或用 ←/→、Home/End，双击恢复默认）调整，宽度记在浏览器里。
 
 Web 界面有中文（默认）与 English 两种语言，在「设置 → 语言」切换；「设置 → 外观」可选主题（樱花、纸白、夜墨）和聊天排版（字体、字号、字重、行高）。两者只保存在当前浏览器，不影响 TUI 与手机端。
 
@@ -109,6 +110,7 @@ Web 界面有中文（默认）与 English 两种语言，在「设置 → 语�
 | `/continue` | 一轮运行未得到回答就结束后，在原上下文上继续（Web 显示「继续」按钮） |
 | `/codemode` | 新会话的 codemode 模式（off、on、only） |
 | `/mcp` | 查看与控制全局 MCP 服务器（`/mcp paste <url>` 提交 OAuth 回调） |
+| `/permission` | 切换当前会话权限档位（`/permission ask\|auto-edit\|yolo`）或管理全局放行/拒绝规则 |
 | `/copy`、`/export` | 复制上一条回答、导出会话 |
 | `/agents`、`/jobs`、`/todos`、`/question`、`/plan` | 委派、后台任务、待办、提问、规划模式 |
 | `/search`、`/skills`、`/theme`、`/language`、`/version`、`/help` | 搜索服务、技能市场、主题、界面语言、版本与更新、快捷键 |

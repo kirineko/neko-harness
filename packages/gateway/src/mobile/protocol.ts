@@ -17,6 +17,7 @@ import {
 import { RUNNING_VERSION } from "@neko-harness/core/application-version";
 import { CODEMODE_VIEW_LIMITS } from "@neko-harness/core/codemode-mode";
 import { PLAN_LIMITS, QUESTION_LIMITS, TODO_LIMITS } from "@neko-harness/core/interactions";
+import { PERMISSION_LIMITS } from "@neko-harness/core/permissions";
 
 export const MOBILE_LIMITS = {
 	maxFrameBytes: 262_144,
@@ -406,6 +407,8 @@ export const MobileSessionSummarySchema = obj(
 		awaitingAnswer: opt(bool()),
 		/** A submitted plan of this idle session waits for approval; absent when the computer cannot tell. */
 		awaitingPlan: opt(bool()),
+		/** One or more tool executions in this session wait for approval; absent when the computer cannot tell. */
+		awaitingApproval: opt(bool()),
 	},
 	{ open: true },
 );
@@ -421,6 +424,13 @@ export const MobileApprovalSchema = obj(
 		cwd: text,
 		timeoutSeconds: opt(num({ minimum: 0 })),
 		requestedAt: num(),
+		toolName: opt(text),
+		summary: opt(text),
+		preview: opt(obj({}, { open: true })),
+		risk: opt(arr(text)),
+		suggestedRule: opt(nullable(text)),
+		source: opt(union([lit("main"), lit("subagent")])),
+		viaCodemode: opt(bool()),
 	},
 	{ open: true },
 );
@@ -643,12 +653,15 @@ export const MOBILE_API_V1_METHODS: Readonly<Record<string, { readonly params: u
 				id: count,
 				version: str({ minLength: 1 }),
 				decision: union([lit("allow"), lit("deny")]),
+				scope: opt(union([lit("once"), lit("session")])),
+				reason: opt(str({ maxLength: PERMISSION_LIMITS.maxReasonChars })),
 			},
 			{ open: true },
 		),
 		result: obj(
 			{
 				status: union([lit("pending"), lit("allowed"), lit("denied"), lit("cancelled")]),
+				cascadedCount: opt(count),
 			},
 			{ open: true },
 		),

@@ -9,6 +9,7 @@ import {
 	type CustomProvidersSnapshot,
 	type NekoRuntime,
 	onCommits,
+	PermissionSettingsDoc,
 } from "@neko-harness/core";
 import { UpdateChecker, type UpdateCheckerOptions } from "@neko-harness/core/application-updates";
 import type { UpdateState } from "@neko-harness/core/application-version";
@@ -32,6 +33,8 @@ import {
 	NekoModels,
 	NekoNetworkProxy,
 	type NekoNetworkProxyState,
+	type NekoPermissionSettingsState,
+	NekoPermissions,
 	NekoSearchSettings,
 	type NekoSearchSettingsState,
 	NekoSessionDirectory,
@@ -144,6 +147,7 @@ export async function createNekoServerServices<
 			status: item.status,
 			awaitingAnswer: item.awaitingAnswer,
 			awaitingPlan: item.awaitingPlan,
+			awaitingApproval: item.awaitingApproval,
 		}));
 
 	const parseJsonObject = (raw: string | undefined, label: string): Record<string, unknown> | undefined => {
@@ -206,16 +210,25 @@ export async function createNekoServerServices<
 		);
 		return Object.fromEntries([...builtinEntries, ...customEntries]);
 	};
-	const [sessions, workspaces, statuses, search, contextSettings0, codemodeSettings0, defaultModel0] =
-		await Promise.all([
-			list(),
-			runtime.listWorkspaces(),
-			readStatuses(),
-			runtime.searchSettings(),
-			runtime.contextSettings(),
-			runtime.codemodeSettings(),
-			runtime.defaultModel(),
-		]);
+	const [
+		sessions,
+		workspaces,
+		statuses,
+		search,
+		contextSettings0,
+		codemodeSettings0,
+		permissionSettings0,
+		defaultModel0,
+	] = await Promise.all([
+		list(),
+		runtime.listWorkspaces(),
+		readStatuses(),
+		runtime.searchSettings(),
+		runtime.contextSettings(),
+		runtime.codemodeSettings(),
+		runtime.permissionSettings(),
+		runtime.defaultModel(),
+	]);
 
 	const directoryHub = createStateHub<NekoDirectoryState>({ revision: 1, sessions });
 	const workspacesHub = createStateHub({ revision: 1, workspaces });
@@ -223,6 +236,31 @@ export async function createNekoServerServices<
 	const searchSettingsHub = createStateHub<NekoSearchSettingsState>({ revision: 1, ...search });
 	const contextSettingsHub = createStateHub<NekoContextSettingsState>({ revision: 1, ...contextSettings0 });
 	const codemodeSettingsHub = createStateHub<NekoCodemodeSettingsState>({ revision: 1, ...codemodeSettings0 });
+	const toWirePermissionSettings = (
+		state: Awaited<ReturnType<NekoRuntime["permissionSettings"]>>,
+		revision: number,
+	): NekoPermissionSettingsState => ({
+		revision,
+		effective: {
+			defaultMode: state.effective.defaultMode,
+			allow: [...state.effective.allow],
+			deny: [...state.effective.deny],
+		},
+		saved: {
+			defaultMode: state.saved.defaultMode,
+			allow: state.saved.allow === null ? null : [...state.saved.allow],
+			deny: state.saved.deny === null ? null : [...state.saved.deny],
+		},
+		config: {
+			...(state.config.defaultMode !== undefined ? { defaultMode: state.config.defaultMode } : {}),
+			...(state.config.allow !== undefined ? { allow: [...state.config.allow] } : {}),
+			...(state.config.deny !== undefined ? { deny: [...state.config.deny] } : {}),
+		},
+		source: state.source,
+	});
+	const permissionSettingsHub = createStateHub<NekoPermissionSettingsState>(
+		toWirePermissionSettings(permissionSettings0, 1),
+	);
 	const defaultModelHub = createStateHub<NekoDefaultModelState>(defaultModel0);
 	// Every change the runtime reports (a saved setting, a polled system proxy, a test starting or ending, a proxy
 	// failure) is a new revision; a rejected change never reaches here, so the state and its revision stay as they were.
@@ -307,6 +345,17 @@ export async function createNekoServerServices<
 		}
 		return null;
 	};
+	const refreshPermissionSettings = async () => {
+		if (closed) return null;
+		const next = await runtime.permissionSettings();
+		const { revision, ...current } = permissionSettingsHub.value;
+		const nextWire = toWirePermissionSettings(next, revision + 1);
+		const { revision: _ignored, ...nextBody } = nextWire;
+		if (JSON.stringify(nextBody) !== JSON.stringify(current)) {
+			permissionSettingsHub.set(nextWire);
+		}
+		return null;
+	};
 	const refreshDefaultModel = async () => {
 		if (closed) return null;
 		const next = await runtime.defaultModel();
@@ -318,6 +367,13 @@ export async function createNekoServerServices<
 
 	const stopDirectoryCommits = onCommits(runtime.harness, (event) => {
 		if (closed) return;
+		if (
+			event.changes.some(
+				(change) => change.type === "document" && change.record.kind === PermissionSettingsDoc.definition.kind,
+			)
+		) {
+			void serialize(() => refreshPermissionSettings()).catch(() => {});
+		}
 		if (
 			!event.changes.some(
 				(change) =>
@@ -434,6 +490,33 @@ export async function createNekoServerServices<
 				serialize(async () => {
 					await runtime.resetCodemodeMode();
 					return refreshCodemodeSettings();
+				}),
+		}));
+
+		const toPermissionError = (error: unknown): never => {
+			throw invalid("args", error instanceof Error ? error.message : String(error));
+		};
+		facetHost.serve(NekoPermissions, (_input, _principal, self) => ({
+			snapshot: watchHub(self, permissionSettingsHub),
+			setDefaultMode: (input) =>
+				serialize(async () => {
+					await runtime.setPermissionDefaultMode(input.mode).catch(toPermissionError);
+					return refreshPermissionSettings();
+				}),
+			addRule: (input) =>
+				serialize(async () => {
+					await runtime.addPermissionRule(input.list, input.rule).catch(toPermissionError);
+					return refreshPermissionSettings();
+				}),
+			removeRule: (input) =>
+				serialize(async () => {
+					await runtime.removePermissionRule(input.list, input.rule).catch(toPermissionError);
+					return refreshPermissionSettings();
+				}),
+			reset: () =>
+				serialize(async () => {
+					await runtime.resetPermissionSettings().catch(toPermissionError);
+					return refreshPermissionSettings();
 				}),
 		}));
 
@@ -721,6 +804,7 @@ export async function createNekoServerServices<
 			searchSettingsHub.clear();
 			contextSettingsHub.clear();
 			codemodeSettingsHub.clear();
+			permissionSettingsHub.clear();
 			networkProxyHub.clear();
 			defaultModelHub.clear();
 			mcpHub.clear();

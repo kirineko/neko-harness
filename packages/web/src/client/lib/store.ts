@@ -10,6 +10,7 @@ import type {
 	NekoDefaultModelState,
 	NekoMcpState,
 	NekoNetworkProxyState,
+	NekoPermissionSettingsState,
 	NekoSearchSettingsState,
 	NekoShellStatus,
 	NekoWorkspaceSummary,
@@ -54,6 +55,7 @@ export type NekoState = {
 	searchSettings: NekoSearchSettingsState | null;
 	contextSettings: NekoContextSettingsState | null;
 	codemodeSettings: NekoCodemodeSettingsState | null;
+	permissions: NekoPermissionSettingsState | null;
 	mcp: NekoMcpState | null;
 	networkProxy: NekoNetworkProxyState | null;
 	customProviders: NekoCustomProvidersState | null;
@@ -83,6 +85,7 @@ let state: NekoState = {
 	searchSettings: null,
 	contextSettings: null,
 	codemodeSettings: null,
+	permissions: null,
 	mcp: null,
 	networkProxy: null,
 	customProviders: null,
@@ -146,6 +149,10 @@ export const storeActions = {
 		if (codemodeSettings && state.codemodeSettings && codemodeSettings.revision < state.codemodeSettings.revision)
 			return;
 		emit({ ...state, codemodeSettings });
+	},
+	setPermissions(permissions: NekoPermissionSettingsState | null): void {
+		if (permissions && state.permissions && permissions.revision < state.permissions.revision) return;
+		emit({ ...state, permissions });
 	},
 	setMcp(mcp: NekoMcpState | null): void {
 		if (mcp && state.mcp && mcp.revision < state.mcp.revision) return;

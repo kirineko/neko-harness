@@ -51,6 +51,8 @@ export {
 	NekoNetworkProxy,
 	type NekoNetworkProxyInput,
 	type NekoNetworkProxyState,
+	type NekoPermissionSettingsState,
+	NekoPermissions,
 	NekoSearchSettings,
 	type NekoSearchSettingsState,
 	NekoSessionDirectory,
@@ -58,6 +60,8 @@ export {
 	type NekoSessionSummary,
 	NekoSkillMarket,
 	type NekoSubmitInput,
+	type WireApprovalDecisionResult,
+	type WireSessionPermissionView,
 	wrapClientRef,
 } from "./contract.ts";
 export {
