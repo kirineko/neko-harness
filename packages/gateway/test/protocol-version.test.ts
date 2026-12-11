@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { binaryCodec, createHost, memoryLinkPair } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createNekoRuntime } from "@neko-harness/core";
-import { ApplicationProtocolError } from "@neko-harness/core/application-version";
+import { APPLICATION_PROTOCOL, ApplicationProtocolError } from "@neko-harness/core/application-version";
 import { expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { createGatewayConnection } from "../src/client-session.ts";
@@ -66,6 +66,10 @@ async function serve() {
 	};
 }
 
+it("uses application protocol 18", () => {
+	expect(APPLICATION_PROTOCOL).toBe(18);
+});
+
 it("closes a client on another protocol version while healthy clients continue", async () => {
 	const gateway = await serve();
 	const [healthyLink, healthyPeer] = memoryLinkPair();
@@ -105,83 +109,52 @@ it("reports a gateway on another protocol version as incompatible instead of tim
 	}
 });
 
-it("closes a Pi 1.7 (protocol 2) client at handshake while healthy clients continue", async () => {
-	const gateway = await serve();
-	const [healthyLink, healthyPeer] = memoryLinkPair();
-	gateway.accept(healthyPeer);
-	const healthy = createGatewayConnection(healthyLink, "protocol-test");
-	const [staleLink, rawStalePeer] = memoryLinkPair();
-	const stalePeer = observableLink(rawStalePeer);
-	gateway.accept(stalePeer);
-	try {
-		await healthy.ready();
-		let closed = false;
-		staleLink.onClose(() => {
-			closed = true;
-		});
-		staleLink.send(binaryCodec.encode({ kind: "hello", protocol: 2, incarnation: randomUUID() } as never));
-		await sleep(20);
-		expect(gateway.protocolErrors).toEqual([expect.stringContaining("handshake: protocol 2")]);
-		expect(closed).toBe(true);
-		expect(stalePeer.closed).toBe(true);
-		expect((await healthy.models.list()).length).toBeGreaterThan(0);
-	} finally {
-		await healthy.close();
-		await gateway.close();
-	}
-});
+const previousVersions = [
+	{ release: "1.8", protocol: 4 },
+	{ release: "1.7", protocol: 2 },
+	{ release: "1.6", protocol: 1 },
+];
 
-it("reports a Pi 1.7 (protocol 2) gateway as incompatible instead of timing out or retrying", async () => {
-	const [rawClientLink, gatewayLink] = memoryLinkPair();
-	const clientLink = observableLink(rawClientLink);
-	const client = createGatewayConnection(clientLink, "protocol-test");
-	try {
-		gatewayLink.send(binaryCodec.encode({ kind: "hello", protocol: 2, incarnation: randomUUID() } as never));
-		await expect(client.ready()).rejects.toBeInstanceOf(ApplicationProtocolError);
-		expect(clientLink.closed).toBe(true);
-	} finally {
-		await client.close();
-	}
-});
+it.each(previousVersions)(
+	"closes a Pi $release client at handshake while healthy clients continue",
+	async ({ protocol }) => {
+		const gateway = await serve();
+		const [healthyLink, healthyPeer] = memoryLinkPair();
+		gateway.accept(healthyPeer);
+		const healthy = createGatewayConnection(healthyLink, "protocol-test");
+		const [staleLink, rawStalePeer] = memoryLinkPair();
+		const stalePeer = observableLink(rawStalePeer);
+		gateway.accept(stalePeer);
+		try {
+			await healthy.ready();
+			const closed = new Promise<void>((resolve) => staleLink.onClose(() => resolve()));
+			staleLink.send(binaryCodec.encode({ kind: "hello", protocol, incarnation: randomUUID() } as never));
+			await closed;
+			expect(gateway.protocolErrors).toEqual([expect.stringContaining(`handshake: protocol ${protocol}`)]);
+			expect(stalePeer.closed).toBe(true);
+			expect((await healthy.models.list()).length).toBeGreaterThan(0);
+		} finally {
+			await healthy.close();
+			await gateway.close();
+		}
+	},
+);
 
-it("closes a Pi 1.6 (protocol 1) client at handshake while healthy clients continue", async () => {
-	const gateway = await serve();
-	const [healthyLink, healthyPeer] = memoryLinkPair();
-	gateway.accept(healthyPeer);
-	const healthy = createGatewayConnection(healthyLink, "protocol-test");
-	const [staleLink, rawStalePeer] = memoryLinkPair();
-	const stalePeer = observableLink(rawStalePeer);
-	gateway.accept(stalePeer);
-	try {
-		await healthy.ready();
-		let closed = false;
-		staleLink.onClose(() => {
-			closed = true;
-		});
-		staleLink.send(binaryCodec.encode({ kind: "hello", protocol: 1, incarnation: randomUUID() } as never));
-		await sleep(20);
-		expect(gateway.protocolErrors).toEqual([expect.stringContaining("handshake: protocol 1")]);
-		expect(closed).toBe(true);
-		expect(stalePeer.closed).toBe(true);
-		expect((await healthy.models.list()).length).toBeGreaterThan(0);
-	} finally {
-		await healthy.close();
-		await gateway.close();
-	}
-});
-
-it("reports a Pi 1.6 (protocol 1) gateway as incompatible instead of timing out or retrying", async () => {
-	const [rawClientLink, gatewayLink] = memoryLinkPair();
-	const clientLink = observableLink(rawClientLink);
-	const client = createGatewayConnection(clientLink, "protocol-test");
-	try {
-		gatewayLink.send(binaryCodec.encode({ kind: "hello", protocol: 1, incarnation: randomUUID() } as never));
-		await expect(client.ready()).rejects.toBeInstanceOf(ApplicationProtocolError);
-		expect(clientLink.closed).toBe(true);
-	} finally {
-		await client.close();
-	}
-});
+it.each(previousVersions)(
+	"reports a Pi $release gateway as incompatible instead of timing out or retrying",
+	async ({ protocol }) => {
+		const [rawClientLink, gatewayLink] = memoryLinkPair();
+		const clientLink = observableLink(rawClientLink);
+		const client = createGatewayConnection(clientLink, "protocol-test");
+		try {
+			gatewayLink.send(binaryCodec.encode({ kind: "hello", protocol, incarnation: randomUUID() } as never));
+			await expect(client.ready()).rejects.toBeInstanceOf(ApplicationProtocolError);
+			expect(clientLink.closed).toBe(true);
+		} finally {
+			await client.close();
+		}
+	},
+);
 
 it("reports a Pi <= 1.5 JSON gateway, whose handshake this version cannot parse, as incompatible", async () => {
 	const [clientLink, gatewayLink] = memoryLinkPair();

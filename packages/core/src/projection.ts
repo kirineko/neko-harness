@@ -531,7 +531,7 @@ export type ChatCompactionStatus = {
 	reason: CompactionReason;
 	blocking: boolean;
 	attempt: number;
-	retry?: { at: number; error: string };
+	retry?: { from?: number; at: number; error: string };
 };
 export type ChatCompactionFailure = { taskId: number; reason: CompactionReason; error: string };
 /** Pi's `RunFailureReason` passed through as text, so a newer Pi reason never breaks an older client. */

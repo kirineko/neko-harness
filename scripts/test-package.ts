@@ -143,7 +143,9 @@ try {
 	const smoke = join(packageRoot, "smoke");
 	await mkdir(smoke);
 	await cp(join(root, "scripts/package-sdk-smoke.mjs"), join(smoke, "package-sdk-smoke.mjs"));
-	console.log((await run([node, "package-sdk-smoke.mjs"], smoke, env)).trim());
+	const piEnvVersion = manifest.dependencies["@earendil-works/pi-env"];
+	if (!piEnvVersion) throw new Error("Missing packaged pi-env dependency");
+	console.log((await run([node, "package-sdk-smoke.mjs", piEnvVersion], smoke, env)).trim());
 	const port = await new Promise<number>((resolvePort, reject) => {
 		const server = createServer();
 		server.once("error", reject);

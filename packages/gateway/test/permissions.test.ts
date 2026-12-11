@@ -2,7 +2,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { APPLICATION_PROTOCOL } from "@neko-harness/core/application-version";
 import { afterEach, describe, expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { connectNekoGateway, type NekoGateway, startGateway } from "../src/index.ts";
@@ -38,7 +37,6 @@ describe("gateway permissions and unified approvals", () => {
 	});
 
 	it("publishes NekoPermissions, ChatView.permissions/approvals, awaitingApproval, and cascade wake-up", async () => {
-		expect(APPLICATION_PROTOCOL).toBe(17);
 		tmpDir = await mkdtemp(join(tmpdir(), "neko-gw-perm-"));
 		const workDir = join(tmpDir, "work");
 		const { mkdir } = await import("node:fs/promises");

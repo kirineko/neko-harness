@@ -1,6 +1,7 @@
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	fauxAssistantMessage,
 	fauxToolCall,
@@ -38,8 +39,20 @@ const toolResults = async (runtime: NekoRuntime, id?: number) => {
 };
 const resultText = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
 
-function fakeTransportFactory(calls: Array<{ tool: string; args: Record<string, unknown> }>): McpTransportFactory {
-	return () => {
+function stopFixtureHelper(pidFile: string) {
+	try {
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		if (Number.isSafeInteger(pid) && pid > 0) process.kill(pid, "SIGKILL");
+	} catch (error) {
+		if (!["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+	}
+}
+
+function fakeTransportFactory(
+	calls: Array<{ tool: string; args: Record<string, unknown> }>,
+	toollessServers: ReadonlySet<string> = new Set(),
+): McpTransportFactory {
+	return (parsed) => {
 		const { client, server } = createInMemoryTransportPair();
 		void server.start();
 		server.onMessage((msg: JsonRpcMessage) => {
@@ -62,20 +75,22 @@ function fakeTransportFactory(calls: Array<{ tool: string; args: Record<string, 
 					jsonrpc: "2.0",
 					id: msg.id,
 					result: {
-						tools: [
-							{
-								name: "read_doc",
-								description: "Read documentation entry",
-								inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-								outputSchema: { type: "object", properties: { body: { type: "string" } } },
-								annotations: { readOnlyHint: true },
-							},
-							{
-								name: "delete_doc",
-								description: "Delete documentation entry",
-								inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-							},
-						],
+						tools: toollessServers.has(parsed.name)
+							? []
+							: [
+									{
+										name: "read_doc",
+										description: "Read documentation entry",
+										inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+										outputSchema: { type: "object", properties: { body: { type: "string" } } },
+										annotations: { readOnlyHint: true },
+									},
+									{
+										name: "delete_doc",
+										description: "Delete documentation entry",
+										inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+									},
+								],
 					},
 				});
 				return;
@@ -128,6 +143,41 @@ async function openRuntime(
 }
 
 describe("MCP Durable tools integration", () => {
+	it.skipIf(process.platform === "win32").each(["disable", "shutdown"] as const)(
+		"finishes MCP %s when a detached helper holds the launcher pipes",
+		async (operation) => {
+			const runtime = await openRuntime(fauxProvider().provider, "off");
+			const pidFile = join(directory(), "helper.pid");
+			const launcher = fileURLToPath(new URL("fixtures/mcp-stdio-launcher.mjs", import.meta.url));
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await runtime.upsertMcpServer("launcher", {
+					transport: "stdio",
+					command: process.execPath,
+					args: [launcher, pidFile],
+				});
+				await runtime.waitForMcpReady();
+				expect(runtime.mcpSnapshot().servers[0]?.status).toBe("connected");
+				const closed = operation === "disable" ? runtime.setMcpServerEnabled("launcher", false) : runtime.close();
+				await Promise.race([
+					closed,
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(() => reject(new Error("MCP stdio shutdown exceeded its deadline")), 5_000);
+					}),
+				]);
+				if (operation === "disable") expect(runtime.mcpSnapshot().servers[0]?.status).toBe("disabled");
+			} finally {
+				clearTimeout(timer);
+				try {
+					stopFixtureHelper(pidFile);
+				} finally {
+					await runtime.close();
+				}
+			}
+		},
+		15_000,
+	);
+
 	it("adds zero tool_search or mcp_servers overhead when no MCP servers are enabled", async () => {
 		const contexts: TranscriptContext[] = [];
 		const faux = fauxProvider();
@@ -195,51 +245,111 @@ describe("MCP Durable tools integration", () => {
 		}
 	}, 30_000);
 
-	it("exposes MCP namespaces in codemode: on and returns full untruncated CallToolResult to scripts", async () => {
-		const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
-		const contexts: TranscriptContext[] = [];
-		const faux = fauxProvider();
-		faux.setResponses([
-			(ctx) => {
-				contexts.push(ctx);
-				return call("codemode", {
-					code: `
+	it.each(["on", "only"] as const)(
+		"discovers separate MCP namespaces in codemode: %s and returns full results",
+		async (mode) => {
+			const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+			const contexts: TranscriptContext[] = [];
+			const faux = fauxProvider();
+			faux.setResponses([
+				(ctx) => {
+					contexts.push(ctx);
+					return call("codemode", {
+						code: `
 const found = await searchTools("read documentation");
 const ns = await describeNamespace("mcp__docs");
+const docs = await api("mcp__docs");
+const archive = await api("mcp__archive");
+const hidden = await api("ask_user");
 const res = await tools.mcp__docs__read_doc({ id: "huge" });
-return JSON.stringify({ found: found.map((t) => t.name), hasInstructions: JSON.stringify(ns).includes("Demo MCP server"), len: res.structuredContent.body.length });
+const other = await tools.mcp__archive.read_doc({ id: "archive" });
+return JSON.stringify({ found: found.map((t) => t.name), hasInstructions: JSON.stringify(ns).includes("Demo MCP server"), docs, archive, hidden, len: res.structuredContent.body.length, other: other.structuredContent.body });
 `,
-				});
-			},
-			fauxAssistantMessage("done"),
-		]);
-		const runtime = await openRuntime(faux.provider, "on", fakeTransportFactory(calls));
-		try {
-			await runtime.upsertMcpServer("docs", { transport: "stdio", command: "fake", description: "Product docs" });
-			await runtime.waitForMcpReady();
+					});
+				},
+				fauxAssistantMessage("done"),
+			]);
+			const runtime = await openRuntime(faux.provider, mode, fakeTransportFactory(calls));
+			try {
+				await runtime.upsertMcpServer("docs", { transport: "stdio", command: "fake", description: "Product docs" });
+				await runtime.upsertMcpServer("archive", { transport: "stdio", command: "fake", description: "Archive" });
+				await runtime.waitForMcpReady();
 
-			const agent = await runtime.conversation.agent(runtime.context);
-			expect(agent.tools.map((t) => t.name)).not.toContain("tool_search");
+				const agent = await runtime.conversation.agent(runtime.context);
+				expect(agent.tools.map((t) => t.name)).not.toContain("tool_search");
 
-			await runtime.waitAnswer(await runtime.submit("inspect docs"));
-			const sections = getCurrentSystemMessage(contexts[0]!.messages)?.sections ?? {};
-			expect(sections.codemode).toContain("## mcp__docs");
-			expect(sections.mcp_servers).toBeUndefined();
+				await runtime.waitAnswer(await runtime.submit("inspect docs"));
+				const sections = getCurrentSystemMessage(contexts[0]!.messages)?.sections ?? {};
+				expect(sections.codemode).toContain("mcp__docs");
+				expect(sections.codemode).toContain("mcp__archive");
+				expect(sections.mcp_servers).toBeUndefined();
 
-			const [res] = await toolResults(runtime);
-			expect(res?.isError).toBe(false);
-			const parsed = parseCodemodeJson<{
-				found: string[];
-				hasInstructions: boolean;
-				len: number;
-			}>(resultText(res as never));
-			expect(parsed.found).toContain("mcp__docs__read_doc");
-			expect(parsed.hasInstructions).toBe(true);
-			expect(parsed.len).toBe(MCP_OUTPUT_MAX_BYTES + 4096);
-		} finally {
-			await runtime.close();
-		}
-	}, 30_000);
+				const [res] = await toolResults(runtime);
+				expect(res?.isError).toBe(false);
+				const parsed = parseCodemodeJson<{
+					found: string[];
+					hasInstructions: boolean;
+					docs: string;
+					archive: string;
+					hidden: string;
+					len: number;
+					other: string;
+				}>(resultText(res as never));
+				expect(parsed.found).toContain("mcp__docs__read_doc");
+				expect(parsed.hasInstructions).toBe(true);
+				expect(parsed.docs).toContain("read_doc");
+				expect(parsed.docs).not.toContain("mcp__archive");
+				expect(parsed.archive).toContain("read_doc");
+				expect(parsed.archive).not.toContain("mcp__docs");
+				expect(parsed.hidden).not.toContain("function ask_user");
+				expect(parsed.len).toBe(MCP_OUTPUT_MAX_BYTES + 4096);
+				expect(parsed.other).toBe("doc:archive");
+			} finally {
+				await runtime.close();
+			}
+		},
+		30_000,
+	);
+
+	it.each(["on", "only"] as const)(
+		"keeps the namespace of a server without tools visible to scripts in codemode: %s",
+		async (mode) => {
+			const contexts: TranscriptContext[] = [];
+			const faux = fauxProvider();
+			faux.setResponses([
+				(ctx) => {
+					contexts.push(ctx);
+					return call("codemode", {
+						code: `
+const ns = await describeNamespace("mcp__pending");
+const listed = await api("mcp__pending");
+return JSON.stringify({ ns: ns ?? null, listed: String(listed) });
+`,
+					});
+				},
+				fauxAssistantMessage("done"),
+			]);
+			const runtime = await openRuntime(faux.provider, mode, fakeTransportFactory([], new Set(["pending"])));
+			try {
+				await runtime.upsertMcpServer("pending", { transport: "stdio", command: "fake", description: "Pending docs" });
+				await runtime.waitForMcpReady();
+
+				await runtime.waitAnswer(await runtime.submit("inspect pending"));
+				const sections = getCurrentSystemMessage(contexts[0]!.messages)?.sections ?? {};
+				expect(sections.codemode).toContain("mcp__pending");
+
+				const [res] = await toolResults(runtime);
+				expect(res?.isError).toBe(false);
+				const parsed = parseCodemodeJson<{ ns: unknown; listed: string }>(resultText(res as never));
+				expect(parsed.ns).not.toBeNull();
+				expect(JSON.stringify(parsed.ns)).toContain("Pending docs");
+				expect(parsed.listed).toContain("mcp__pending");
+			} finally {
+				await runtime.close();
+			}
+		},
+		30_000,
+	);
 
 	it("declares tools upfront for exposure: direct servers", async () => {
 		const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
@@ -260,6 +370,32 @@ return JSON.stringify({ found: found.map((t) => t.name), hasInstructions: JSON.s
 		}
 	}, 30_000);
 
+	it("checks permission approval for the registered tool when a script uses a namespace alias", async () => {
+		const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+		const faux = fauxProvider();
+		faux.setResponses([
+			call("codemode", { code: 'return await tools.mcp__docs.DeleteDoc({ id: "1" });' }),
+			fauxAssistantMessage("done"),
+		]);
+		const runtime = await openRuntime(faux.provider, "on", fakeTransportFactory(calls));
+		try {
+			await runtime.upsertMcpServer("docs", { transport: "stdio", command: "fake" });
+			await runtime.waitForMcpReady();
+			await runtime.root.setPermissionMode("ask");
+			const submit = await runtime.submit("Delete a doc");
+			await expect
+				.poll(() => runtime.root.approvals())
+				.toMatchObject([{ toolName: "mcp__docs__delete_doc", status: "pending", viaCodemode: true }]);
+			const [approval] = await runtime.root.approvals();
+			expect(calls).toEqual([]);
+			await runtime.root.decideApproval({ id: approval!.id, version: approval!.version, decision: "deny" });
+			await runtime.waitAnswer(submit);
+			expect(calls).toEqual([]);
+		} finally {
+			await runtime.close();
+		}
+	}, 30_000);
+
 	it("blocks non-readOnly MCP tools in plan mode (direct and in codemode) while allowing readOnlyHint: true", async () => {
 		const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
 		const faux = fauxProvider();
@@ -267,7 +403,7 @@ return JSON.stringify({ found: found.map((t) => t.name), hasInstructions: JSON.s
 			call("codemode", {
 				code: `
 let writeErr = "";
-try { await tools.mcp__docs__delete_doc({ id: "1" }); } catch (e) { writeErr = String(e.message ?? e); }
+try { await tools.mcp__docs.DeleteDoc({ id: "1" }); } catch (e) { writeErr = String(e.message ?? e); }
 const ok = await tools.mcp__docs__read_doc({ id: "2" });
 return JSON.stringify({ writeErr, ok: ok.structuredContent.body });
 `,

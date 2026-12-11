@@ -2,12 +2,59 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { expect, it } from "vitest";
+import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
 import { startGateway } from "../src/index.ts";
 import { connectTestClient, connectTestWsClient, testSocketPath, waitFor as wait } from "./helpers.ts";
 
 const waitFor = (predicate: () => boolean) => wait(predicate, "context settings synchronization");
+
+it("restores the scheduled compaction retry on reconnect", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-compaction-gateway-"));
+	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1_000_000 }] });
+	faux.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage([fauxText("ok")])));
+	const gateway = await startGateway({
+		storage: "memory",
+		storagePath: join(dir, "neko.sqlite"),
+		credentialsPath: join(dir, "credentials.json"),
+		socketPath: testSocketPath(dir),
+		port: 0,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "compact" },
+		timings: { retryBaseDelayMs: 30_000 },
+	});
+	try {
+		const runtime = gateway.runtime;
+		await runtime.waitAnswer(await runtime.submit("a".repeat(90000)));
+		await runtime.waitAnswer(await runtime.submit("b".repeat(90000)));
+		faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "503 service unavailable" })]);
+		const client = await connectTestWsClient(gateway);
+		const id = String(runtime.root.id);
+		const retry = await (async () => {
+			try {
+				const chat = await client.attach(id);
+				await chat.compact({});
+				await wait(() => chat.view.value?.compaction?.active[0]?.retry !== undefined, "compaction backoff");
+				return chat.view.value!.compaction!.active[0]!.retry!;
+			} finally {
+				await client.close();
+			}
+		})();
+		expect(retry.at).toBeGreaterThan(retry.from!);
+		const reconnected = await connectTestWsClient(gateway);
+		try {
+			const chat = await reconnected.attach(id);
+			expect(chat.view.value?.compaction?.active[0]?.retry).toEqual(retry);
+		} finally {
+			await reconnected.close();
+		}
+	} finally {
+		await gateway.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 15_000);
 
 async function start(dir: string) {
 	return startGateway({

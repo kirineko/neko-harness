@@ -1,0 +1,61 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: 模型目录与切换
+
+系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.9.1 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，不能根据外部目录扩展选项或覆盖上游映射。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
+
+#### Scenario: 会话级切换模型
+
+- **WHEN** 用户在某会话中切换模型
+- **THEN** 该会话的下一次请求使用新模型，其他会话不受影响
+
+#### Scenario: 已锁定 Pi 的能力
+
+- **WHEN** 使用 Pi 1.9.1 内置 DeepSeek 模型目录
+- **THEN** Flash 可选 off/low/high/max，Pro 可选 off/high/max；两端不提供 minimal/medium/xhigh
+
+#### Scenario: 切换到不支持当前强度的模型
+
+- **WHEN** Flash low 切换为 Pro
+- **THEN** 遵循 Pi 将强度调整为 high，两端显示相同实际生效值，不将 low 透传为 Pro 的有效选项
+
+#### Scenario: 切换模型后的历史
+
+- **WHEN** 会话中已有他模型产生思考内容的回答，用户切换到另一模型后继续提问
+- **THEN** 新请求不把旧思考内容当作回答文本发送，持久历史与两端展示的旧思考内容保持不变
+
+#### Scenario: 列表范围
+
+- **WHEN** 仅启用 DeepSeek、OpenRouter 与已启用的自定义 provider `ollama` 时读取模型列表
+- **THEN** 只含这三个 provider 的模型，且每项标明所属 provider 显示名及是否已有可用凭据；其他未启用内置或自定义 provider 的模型不出现
+
+#### Scenario: 切到未启用 provider
+
+- **WHEN** 客户端提交把会话模型切换到未启用内置或自定义 provider 模型的请求
+- **THEN** 请求被拒绝并说明需先启用该 provider，会话配置保持不变
+
+#### Scenario: 含斜杠的模型 id
+
+- **WHEN** 用户选择 `openrouter/anthropic/claude-haiku-4.5`
+- **THEN** provider 解析为 openrouter、模型 id 为 `anthropic/claude-haiku-4.5`，两端展示一致且不同厂商的同名短名可区分
+
+### Requirement: 内置 provider 目录
+
+系统 SHALL 内置一个封闭的模型 provider 目录，仅包含已安装 Pi 1.9.1 中使用纯 API Key 鉴权且无需额外配置的 provider；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，不引入外部模型目录；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
+
+#### Scenario: 目录成员
+
+- **WHEN** 用户在任一前端查看内置模型服务
+- **THEN** 可见 DeepSeek、OpenRouter、OpenCode Go、OpenCode Zen、OpenAI、Google、Groq、Mistral、xAI、Together、Fireworks、Cerebras、NVIDIA、Hugging Face、Vercel AI Gateway、Moonshot AI（含 CN）、MiniMax（含 CN）、ZAI（含 Coding CN）、Qwen Token Plan（四个）、Xiaomi MiMo（四个）、Baseten、Ant Ling、Kimi For Coding、Meta 共 33 个 provider，且每项展示名称、环境变量名与 Key 申请链接
+
+#### Scenario: 目录之外的 provider
+
+- **WHEN** 配置文件或 `--model` 指向既不在内置目录也未在自定义 provider 中注册的 provider（如未配置的 Azure、Bedrock 或 GitHub Copilot）
+- **THEN** 该 provider 不出现在模型服务页与模型列表中，其模型被视为未知模型，不能被启用或用于请求
+
+#### Scenario: 需要应用专用 OAuth 客户端的上游服务
+
+- **WHEN** 上游 Pi 提供需要应用专用 OAuth 客户端的 Google AI Ultra
+- **THEN** 它不进入内置 API Key 目录，也不出现在内置模型列表中

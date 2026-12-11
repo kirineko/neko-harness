@@ -105,7 +105,7 @@ type WorkspaceWatch = { users: Set<Cached>; controller: AbortController; work: P
 /** One local helper and bounded directory snapshots, shared across all frontend queries. */
 export class WorkspaceFiles {
 	#connection?: Connection;
-	#starting?: Promise<void>;
+	#starting?: Promise<Connection>;
 	#session?: number;
 	#cache = new Map<string, Cached>();
 	#disposing = new Set<Promise<void>>();
@@ -152,6 +152,20 @@ export class WorkspaceFiles {
 		this.#connection ??= new Connection({ command: [localDaemon()] });
 		return this.#connection;
 	}
+	#discardConnection(connection: Connection) {
+		if (this.#connection !== connection) return;
+		this.#connection = undefined;
+		this.#session = undefined;
+		this.#starting = undefined;
+		for (const item of this.#cache.values()) {
+			item.generation++;
+			item.loaded = 0;
+			this.#closeWatcher(item);
+		}
+		const closing = connection.close().catch(() => {});
+		this.#disposing.add(closing);
+		void closing.then(() => this.#disposing.delete(closing));
+	}
 	env(cwd: string) {
 		const options = {
 			connection: this.#open(),
@@ -178,24 +192,17 @@ export class WorkspaceFiles {
 				}),
 			])
 				.then((session) => {
+					if (this.#connection !== connection) throw new Error("File discovery connection closed. Retry.");
 					if (this.#session !== undefined && session !== this.#session)
 						for (const item of this.#cache.values()) {
 							item.generation++;
 							item.loaded = 0;
 						}
 					this.#session = session;
+					return connection;
 				})
 				.catch((error) => {
-					if (this.#connection === connection) {
-						connection.close();
-						this.#connection = undefined;
-						this.#session = undefined;
-						this.#starting = undefined;
-						for (const item of this.#cache.values()) {
-							item.generation++;
-							item.loaded = 0;
-						}
-					}
+					this.#discardConnection(connection);
 					throw error;
 				})
 				.finally(() => {
@@ -322,10 +329,12 @@ export class WorkspaceFiles {
 		}
 		this.#active++;
 		try {
-			await this.#ready();
+			const connection = await this.#ready();
 			controller.signal.throwIfAborted();
+			if (this.#connection !== connection) throw new Error("File discovery connection closed. Retry.");
 			const env = this.env(item.base);
 			if (!item.watch) await this.#watch(item, env);
+			if (this.#connection !== connection) throw new Error("File discovery connection closed. Retry.");
 			const generation = item.generation;
 			const result = await env.listFiles(
 				".",
@@ -338,16 +347,8 @@ export class WorkspaceFiles {
 				},
 				context,
 			);
-			if (!result.ok && (result.error.code === "unknown" || result.error.code === "not_supported")) {
-				this.#connection?.close();
-				this.#connection = undefined;
-				this.#session = undefined;
-				this.#starting = undefined;
-				for (const i of this.#cache.values()) {
-					i.loaded = 0;
-					i.generation++;
-				}
-			}
+			if (!result.ok && (result.error.code === "unknown" || result.error.code === "not_supported"))
+				this.#discardConnection(connection);
 			const listing = getOrThrow(result);
 			controller.signal.throwIfAborted();
 			if (this.#closed || item.generation !== generation)
@@ -528,7 +529,7 @@ export class WorkspaceFiles {
 			clearInterval(this.#timer);
 			const pending = [...this.#jobs];
 			for (const [key, item] of this.#cache) this.#drop(key, item);
-			this.#connection?.close();
+			if (this.#connection) this.#discardConnection(this.#connection);
 			await Promise.allSettled(pending);
 			await Promise.allSettled([...this.#disposing]);
 		})();

@@ -22,7 +22,7 @@
 
 ### Requirement: 模型目录与切换
 
-系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.8.0 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，不能根据外部目录扩展选项或覆盖上游映射。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
+系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.9.1 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，不能根据外部目录扩展选项或覆盖上游映射。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
 
 #### Scenario: 会话级切换模型
 
@@ -31,7 +31,7 @@
 
 #### Scenario: 已锁定 Pi 的能力
 
-- **WHEN** 使用 Pi 1.8.0 内置 DeepSeek 模型目录
+- **WHEN** 使用 Pi 1.9.1 内置 DeepSeek 模型目录
 - **THEN** Flash 可选 off/low/high/max，Pro 可选 off/high/max；两端不提供 minimal/medium/xhigh
 
 #### Scenario: 切换到不支持当前强度的模型
@@ -157,7 +157,7 @@
 
 ### Requirement: 内置 provider 目录
 
-系统 SHALL 内置一个封闭的模型 provider 目录，仅包含已安装 Pi 1.8.0 中使用纯 API Key 鉴权且无需额外配置的 provider；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，不引入外部模型目录；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
+系统 SHALL 内置一个封闭的模型 provider 目录，仅包含已安装 Pi 1.9.1 中使用纯 API Key 鉴权且无需额外配置的 provider；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，不引入外部模型目录；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
 
 #### Scenario: 目录成员
 
@@ -168,6 +168,11 @@
 
 - **WHEN** 配置文件或 `--model` 指向既不在内置目录也未在自定义 provider 中注册的 provider（如未配置的 Azure、Bedrock 或 GitHub Copilot）
 - **THEN** 该 provider 不出现在模型服务页与模型列表中，其模型被视为未知模型，不能被启用或用于请求
+
+#### Scenario: 需要应用专用 OAuth 客户端的上游服务
+
+- **WHEN** 上游 Pi 提供需要应用专用 OAuth 客户端的 Google AI Ultra
+- **THEN** 它不进入内置 API Key 目录，也不出现在内置模型列表中
 
 ### Requirement: provider 启用设置
 

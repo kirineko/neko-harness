@@ -148,18 +148,34 @@ it("bounds concurrent and queued scans and releases watchers on LRU, idle, remov
 	await files.close();
 	expect(closed()).toBe(3);
 });
-it("replaces a connection after startup timeout and retries, without affecting ordinary Node operations", async () => {
+it("replaces a timed-out connection and waits for its pending close when the workspace closes", async () => {
 	const { files, root, info } = await setup({ ...FILE_CACHE_LIMITS, startupMs: 20 });
 	info.mockImplementationOnce(() => new Promise(() => {}));
-	const closes = vi.spyOn(Connection.prototype, "close");
+	const firstClose = Promise.withResolvers<void>();
+	const closes = vi.spyOn(Connection.prototype, "close").mockImplementationOnce(() => firstClose.promise);
 	restores.push(() => closes.mockRestore());
-	await expect(files.search(root, "", new AbortController().signal)).rejects.toThrow("startup timed out");
-	expect(closes).toHaveBeenCalledTimes(1);
-	const list = vi.spyOn(LocalExecutionEnv.prototype, "listFiles").mockResolvedValue(ok(empty));
-	restores.push(() => list.mockRestore());
-	expect((await files.search(root, "", new AbortController().signal)).entries).toEqual([]);
-	expect(info).toHaveBeenCalledTimes(2);
-	expect((await files.env(root).exists(".", importContext)).ok).toBe(true);
+	try {
+		await expect(files.search(root, "", new AbortController().signal)).rejects.toThrow("startup timed out");
+		expect(closes).toHaveBeenCalledTimes(1);
+		const list = vi.spyOn(LocalExecutionEnv.prototype, "listFiles").mockResolvedValue(ok(empty));
+		restores.push(() => list.mockRestore());
+		expect((await files.search(root, "", new AbortController().signal)).entries).toEqual([]);
+		expect(info).toHaveBeenCalledTimes(2);
+		expect(info.mock.instances[1]).not.toBe(info.mock.instances[0]);
+		expect((await files.env(root).exists(".", importContext)).ok).toBe(true);
+		let closed = false;
+		const closing = files.close().then(() => {
+			closed = true;
+		});
+		await sleep(0);
+		expect(closes.mock.instances).toEqual(info.mock.instances);
+		expect(closed).toBe(false);
+		firstClose.resolve();
+		await closing;
+		expect(closed).toBe(true);
+	} finally {
+		firstClose.resolve();
+	}
 });
 
 import { BACKGROUND_CONTEXT as importContext } from "@earendil-works/chord/context";

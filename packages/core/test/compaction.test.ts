@@ -114,7 +114,7 @@ for (const mode of ["failure", "cancel", "retry", "overflow"] as const) {
 			providers: [faux.provider],
 			timings: { retryBaseDelayMs: 20 },
 		});
-		const statuses: { trigger: string; retry?: unknown }[] = [];
+		const statuses: { trigger: string; retry?: { from: number; at: number } }[] = [];
 		const stop = onCommits(runtime.harness, ({ changes }) => {
 			for (const c of changes)
 				if (c.type === "document" && c.kind === "change" && c.record.kind === "pi.live")
@@ -150,7 +150,9 @@ for (const mode of ["failure", "cancel", "retry", "overflow"] as const) {
 				]);
 				await runtime.compact();
 				await untilPhase(runtime, "applied");
-				expect(statuses.some((s) => s.retry)).toBe(true);
+				const retry = statuses.find((s) => s.retry)?.retry;
+				expect(retry?.from).toEqual(expect.any(Number));
+				expect(retry!.at).toBeGreaterThan(retry!.from);
 			} else {
 				faux.setResponses([
 					fauxAssistantMessage([], { stopReason: "error", errorMessage: "maximum context length exceeded" }),

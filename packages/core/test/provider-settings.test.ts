@@ -71,6 +71,8 @@ it("keeps the catalog in sync with Pi's api-key providers and environment variab
 	expect(CREDENTIAL_PROVIDERS.map((item) => item.id)).toContain("tavily");
 	expect(isModelProvider("tavily")).toBe(false);
 	expect(isModelProvider("anthropic")).toBe(false);
+	expect(pi.has("google-ai-ultra")).toBe(false);
+	expect(isModelProvider("google-ai-ultra")).toBe(false);
 });
 
 it("recognizes upstream fallback environment variables in credentialStatus and model availability", async () => {
@@ -116,6 +118,7 @@ it("defaults to DeepSeek, persists enablement, locks DeepSeek and keeps saved ke
 	try {
 		expect(runtime.enabledProviders()).toEqual(["deepseek"]);
 		expect(new Set((await runtime.listSelectableModels()).map((m) => m.provider))).toEqual(new Set(["deepseek"]));
+		expect(runtime.listModels().some((model) => model.provider === "google-ai-ultra")).toBe(false);
 		await expect(runtime.setProviderEnabled("deepseek", false)).rejects.toThrow("always enabled");
 		await expect(runtime.setProviderEnabled("anthropic" as never, true)).rejects.toThrow("Unknown model provider");
 		await expect(runtime.setProviderEnabled("openrouter", "yes" as never)).rejects.toThrow("boolean");

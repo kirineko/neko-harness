@@ -8,7 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, type ToolExecutionResult, ToolResultEntry } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { afterAll, describe, expect, it } from "vitest";
@@ -83,6 +83,7 @@ describe("crash recovery (2.2)", () => {
 		});
 		const options: NekoRuntimeOptions = {
 			storagePath,
+			credentials: new InMemoryCredentialStore(),
 			model: { provider: "faux", modelId: "faux-1" },
 			providers: [faux.provider],
 			extensions: [extension],

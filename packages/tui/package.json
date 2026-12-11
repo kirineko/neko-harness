@@ -18,11 +18,11 @@
 		"build": "tsc -p tsconfig.build.json"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.8.0",
-		"@earendil-works/pi-ai": "1.8.0",
-		"@earendil-works/pi-durable": "1.8.0",
-		"@earendil-works/pi-schema": "1.8.0",
-		"@earendil-works/pi-tui": "1.8.0",
+		"@earendil-works/chord": "1.9.1",
+		"@earendil-works/pi-ai": "1.9.1",
+		"@earendil-works/pi-durable": "1.9.1",
+		"@earendil-works/pi-schema": "1.9.1",
+		"@earendil-works/pi-tui": "1.9.1",
 		"@neko-harness/core": "workspace:*",
 		"@neko-harness/gateway": "workspace:*",
 		"highlight.js": "11.12.0"

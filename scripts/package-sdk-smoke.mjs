@@ -10,6 +10,8 @@ import {CodemodeSandbox} from "@earendil-works/pi-codemode";
 import sharp from "sharp";
 const require=createRequire(import.meta.url);
 const root=process.cwd();
+const expectedVersion=process.argv[2];
+if(!expectedVersion)throw new Error("Expected packaged pi-env dependency version");
 const daemon=localDaemon();await access(daemon);
 const platform=process.platform==="win32"?"windows":process.platform;
 if(!daemon.includes(`${platform}-${process.arch}`))throw new Error(`Unexpected daemon platform: ${daemon}`);
@@ -19,7 +21,7 @@ const connection=new Connection({command:[daemon]});
 const env=new LocalExecutionEnv({connection,cwd:root});
 let pid;
 try{
- const info=await connection.info();pid=info.pid;if(info.version!=="1.8.0"||!info.features.includes("listFiles")||!info.features.includes("fsyncdir"))throw new Error("Invalid packaged daemon");
+ const info=await connection.info();pid=info.pid;if(info.version!==expectedVersion||!info.features.includes("listFiles")||!info.features.includes("fsyncdir"))throw new Error(`Invalid packaged daemon version or capabilities (expected ${expectedVersion}, found ${info.version})`);
  await writeFile("cache-first.txt","file body");
  let changed=false;const watch=await env.watch([{path:root}],()=>{changed=true;},context);if(!watch.ok)throw watch.error;
  const first=await env.listFiles(".",{maxEntries:100,exclude:["node_modules"]},context);if(!first.ok||!first.value.entries.some(entry=>entry.path==="cache-first.txt"))throw new Error("Initial discovery failed");
@@ -35,6 +37,6 @@ try{
  await unlink("resize.png");await unlink("convert.bmp");
  const sandbox=new CodemodeSandbox({memoryLimitBytes:256*1024*1024});
  try{const ran=await sandbox.execute("return 6*7;");if(!ran.ok||ran.value!==42)throw new Error("Packaged codemode script failed: "+JSON.stringify(ran));}finally{sandbox.close();}
- console.log(`Pi 1.8 production SDK smoke passed (${process.platform}/${process.arch}, daemon pid ${pid})`);
-}finally{connection.close();}
+ console.log(`Pi ${expectedVersion} production SDK smoke passed (${process.platform}/${process.arch}, daemon pid ${pid})`);
+}finally{await connection.close();}
 if(pid){let stopped=false;for(let i=0;i<100;i++){try{process.kill(pid,0);}catch{stopped=true;break;}await new Promise(resolve=>setTimeout(resolve,10));}if(!stopped)throw new Error("Packaged helper did not exit");}

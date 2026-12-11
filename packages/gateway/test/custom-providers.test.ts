@@ -44,7 +44,6 @@ describe("gateway custom model providers", () => {
 		const clientB = await connectTestClient(gateway);
 		try {
 			expect(clientA.application.info.value.protocolVersion).toBe(APPLICATION_PROTOCOL);
-			expect(APPLICATION_PROTOCOL).toBe(17);
 
 			// Discover models with transient key (must not persist key)
 			const discovered = await clientA.customProviders.discoverModels({

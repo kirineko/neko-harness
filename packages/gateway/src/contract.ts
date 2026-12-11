@@ -590,7 +590,7 @@ export const ChatViewSchema = obj(
 								reason: oneOf(["manual", "threshold", "overflow"]),
 								blocking: boolean,
 								attempt: integer,
-								retry: opt(obj({ at: number, error: text }, { open: true })),
+								retry: opt(obj({ from: opt(number), at: number, error: text }, { open: true })),
 							},
 							{ open: true },
 						),

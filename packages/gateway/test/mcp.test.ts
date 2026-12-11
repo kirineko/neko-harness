@@ -4,9 +4,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fauxAssistantMessage, fauxToolCall, getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { McpTransportFactory } from "@neko-harness/core";
 import { APPLICATION_PROTOCOL } from "@neko-harness/core/application-version";
 import { afterEach, expect, it } from "vitest";
+import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
 import { startGateway } from "../src/index.ts";
 import { connectTestClient, connectTestWsClient, testSocketPath, waitFor as wait } from "./helpers.ts";
@@ -285,7 +287,6 @@ it("synchronizes MCP servers across clients and rejects invalid writes without m
 	try {
 		await waitFor(() => !!web.mcp.snapshot.value && !!unix.mcp.snapshot.value);
 		expect(web.application.info.value?.protocolVersion).toBe(APPLICATION_PROTOCOL);
-		expect(APPLICATION_PROTOCOL).toBe(17);
 		expect(web.mcp.snapshot.value!.servers).toEqual([]);
 
 		await unix.mcp.upsertServer({
@@ -335,17 +336,47 @@ it("synchronizes MCP servers across clients and rejects invalid writes without m
 it("completes OAuth sign-in via gateway without leaking tokens in snapshots or results", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-mcp-gateway-oauth-"));
 	const remote = await startMockOAuthMcpServer();
+	const faux = fauxProvider();
+	await writeFile(join(dir, "neko.config.json"), JSON.stringify({ codemode: { mode: "only" } }));
 	await writeFile(
 		join(dir, "mcp.json"),
 		JSON.stringify({ mcpServers: { cloud: { transport: "http", url: remote.mcpUrl } } }, null, 2),
 	);
-	const gateway = await start(dir);
+	const gateway = await start(dir, { providers: [faux.provider], model: { provider: "faux", modelId: "faux-1" } });
 	const client = await connectTestClient(gateway);
+	const discover = async () => {
+		let prompt: string | undefined;
+		let output: string | undefined;
+		faux.setResponses([
+			(ctx) => {
+				prompt = getCurrentSystemMessage(ctx.messages)?.sections?.codemode ?? undefined;
+				return fauxAssistantMessage([fauxToolCall("codemode", { code: 'return await api("mcp__cloud");' })], {
+					stopReason: "toolUse",
+				});
+			},
+			(ctx) => {
+				const result = ctx.messages.findLast((message) => message.role === "toolResult");
+				output = JSON.stringify(result?.content);
+				return fauxAssistantMessage("done");
+			},
+		]);
+		const runtime = gateway.runtime;
+		expect(await runtime.waitAnswer(await runtime.submit("Look up cloud tools"))).toEqual({
+			status: "done",
+			text: "done",
+		});
+		return { prompt, output };
+	};
 	try {
 		await waitFor(
 			() => client.mcp.snapshot.value?.servers.some((s) => s.name === "cloud" && s.status === "auth_required") ?? false,
 			"cloud auth_required",
 		);
+		const waiting = await discover();
+		expect(waiting.prompt).toContain("mcp__cloud");
+		expect(waiting.prompt).toContain("/settings/mcp");
+		expect(waiting.output).toBeDefined();
+		expect(waiting.output).not.toContain("whoami");
 
 		const begun = await client.mcp.beginSignIn({ server: "cloud" });
 		expect(begun.status).toBe("redirect");
@@ -367,6 +398,9 @@ it("completes OAuth sign-in via gateway without leaking tokens in snapshots or r
 		expect(snapshotJson).not.toContain("secret-refresh-token");
 		expect(client.mcp.snapshot.value!.servers[0]?.oauth).toEqual({ supported: true, signedIn: true });
 		expect(client.mcp.snapshot.value!.servers[0]?.tools.map((t) => t.name)).toEqual(["whoami"]);
+		const connected = await discover();
+		expect(connected.prompt).toContain("mcp__cloud");
+		expect(connected.output).toContain("whoami");
 
 		await client.mcp.signOut({ server: "cloud" });
 		await waitFor(

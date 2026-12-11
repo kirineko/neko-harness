@@ -50,37 +50,30 @@ function outputSaver(api: ToolExecutionApi, context: Context): McpOutputSaver | 
 }
 
 function namespaceOf(server: OfferedMcpServer): ToolNamespace {
-	const toolsHint = `Tools of the MCP server "${server.name}" (find them with searchTools()).`;
-	const signInHint = server.oauthSupported
-		? " It uses OAuth: if it has no tools, ask the user to sign in from Web /settings/mcp or TUI /mcp."
-		: "";
+	const name = mcpNamespace(server.name);
+	const summary = server.summary?.split(/\r?\n/, 1)[0] || `Tools of the MCP server "${server.name}".`;
+	const signInHint =
+		server.status === "auth_required" || (server.oauthSupported && server.tools.length === 0)
+			? " Ask the user to sign in from Web /settings/mcp or TUI /mcp."
+			: "";
 	return {
-		name: mcpNamespace(server.name),
-		description: server.summary ? `${server.summary}\n${toolsHint}${signInHint}` : `${toolsHint}${signInHint}`,
+		name,
+		description: `${summary}${signInHint}`,
 		...(server.instructions !== undefined ? { instructions: server.instructions } : {}),
 	};
+}
+
+/**
+ * Durable derives namespaces from the tools an extension brings, so a server without callable tools has to be added to
+ * the agent by hand wherever `codemode` reads it: the prompt section and the script's own `api.agent()` lookups.
+ */
+function withEmptyServers(agent: Agent, emptyServers: readonly Extension[]): Agent {
+	return { ...agent, extensions: [...agent.extensions, ...emptyServers] };
 }
 
 function withAgent(api: ToolExecutionApi, agent: ToolExecutionApi["agent"]): ToolExecutionApi {
 	const descriptors = { ...Object.getOwnPropertyDescriptors(api), agent: { value: agent, enumerable: true } };
 	return Object.defineProperties({}, descriptors) as ToolExecutionApi;
-}
-
-function expandMcpNamespaces(agent: Agent, offered: readonly OfferedMcpServer[]): Agent {
-	return {
-		...agent,
-		extensions: agent.extensions.flatMap((extension) => {
-			if (extension.name !== MCP_EXTENSION_NAME) return [extension];
-			return offered.map((server) => {
-				const toolNames = new Set(server.tools.map((t) => t.registeredName));
-				return {
-					name: `mcp:${server.name}`,
-					namespace: namespaceOf(server),
-					tools: agent.callable.filter((tool) => toolNames.has(tool.name)),
-				};
-			});
-		}),
-	};
 }
 
 type McpAuthGuard = (
@@ -94,11 +87,13 @@ function createToolRegistration(
 	manager: McpManager,
 	server: OfferedMcpServer,
 	item: OfferedMcpTool,
+	namespace: ToolNamespace,
 	assertAuthorized?: McpAuthGuard,
 ): ToolRegistration {
 	const title = item.tool.title ?? item.tool.annotations?.title;
 	return {
 		name: item.registeredName,
+		namespace,
 		description: item.tool.description?.trim() || title || `MCP tool ${item.tool.name} from server ${server.name}`,
 		parameters: normalizeMcpInputSchema(item.tool.inputSchema),
 		...(server.exposure === "direct" ? {} : { deferred: true as const }),
@@ -132,17 +127,24 @@ function createToolRegistration(
 /**
  * Single hot-swappable Durable extension (`neko-mcp`) exposing all enabled global MCP servers:
  * - Tools named `mcp__<server>__<tool>` (deferred by default, or direct when `exposure: "direct"`).
- * - Virtual per-server namespaces injected into `codemode` via `wrapSection` and `wrapTool`.
+ * - Native per-tool namespaces; servers with no tools yet get a virtual namespace in `codemode` (prompt and script).
  * - `mcp_servers` prompt section rendered only when `codemode` is off and deferred servers exist.
  */
 export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAuthGuard): Extension {
 	const offered = manager.offeredServers();
 	if (offered.length === 0) return defineExtension({ name: MCP_EXTENSION_NAME });
 
-	const tools: ToolRegistration[] = offered.flatMap((server) =>
-		server.tools.map((item) => createToolRegistration(manager, server, item, assertAuthorized)),
-	);
+	const tools: ToolRegistration[] = [];
+	const emptyServers: Extension[] = [];
+	for (const server of offered) {
+		const namespace = namespaceOf(server);
+		for (const item of server.tools) {
+			tools.push(createToolRegistration(manager, server, item, namespace, assertAuthorized));
+		}
+		if (server.tools.length === 0) emptyServers.push({ name: `mcp:${server.name}`, namespace });
+	}
 
+	const codemodeToolRef = { name: CODEMODE_TOOL_NAME } as ToolRegistration;
 	const deferredServers = offered.filter((server) => server.exposure !== "direct");
 	const serversSection = section("mcp_servers", (input) => {
 		if (deferredServers.length === 0) return undefined;
@@ -158,27 +160,27 @@ export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAu
 		].join("\n");
 	});
 
-	const codemodeToolRef = { name: CODEMODE_TOOL_NAME } as ToolRegistration;
-
 	return defineExtension({
 		name: MCP_EXTENSION_NAME,
 		tools,
 		sections: [serversSection],
-		wraps: [
-			wrapSection("codemode", (base) => ({
-				...base,
-				render: (input, context) =>
-					base.render({ ...input, agent: expandMcpNamespaces(input.agent, offered) }, context),
-			})),
-			wrapTool(codemodeToolRef, (base) => ({
-				...base,
-				execute: (args, api, context) =>
-					base.execute(
-						args,
-						withAgent(api, async (inner) => expandMcpNamespaces(await api.agent(inner), offered)),
-						context,
-					),
-			})),
-		],
+		...(emptyServers.length > 0 && {
+			wraps: [
+				wrapSection("codemode", (base) => ({
+					...base,
+					render: (input, context) =>
+						base.render({ ...input, agent: withEmptyServers(input.agent, emptyServers) }, context),
+				})),
+				wrapTool(codemodeToolRef, (base) => ({
+					...base,
+					execute: (args, api, context) =>
+						base.execute(
+							args,
+							withAgent(api, async (inner) => withEmptyServers(await api.agent(inner), emptyServers)),
+							context,
+						),
+				})),
+			],
+		}),
 	});
 }
