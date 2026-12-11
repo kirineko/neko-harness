@@ -58,6 +58,7 @@ it.skipIf(IS_WINDOWS)(
 			text("saw the crash"),
 		]);
 		let sessionId = "";
+		let serviceId = "";
 		try {
 			const session = await first.client.management.create({});
 			sessionId = session.id;
@@ -65,6 +66,9 @@ it.skipIf(IS_WINDOWS)(
 			await chat.submit({ content: "start the stack" });
 			await waitFor(() => items(chat).some((item) => item.text === "started both"), "services started");
 			expect(chat.view.value?.jobs?.map((job) => job.status)).toEqual(["running", "running"]);
+			const jobs = chat.view.value!.jobs!;
+			serviceId = jobs.find((job) => job.title === "service")!.jobId;
+			const crasherId = jobs.find((job) => job.title === "crasher")!.jobId;
 			expect(alive("3101")).toBe(true);
 
 			// The conversation continues while the services run.
@@ -73,13 +77,13 @@ it.skipIf(IS_WINDOWS)(
 
 			// The crash is reported and triggers a new turn.
 			await waitFor(() => items(chat).some((item) => item.text === "saw the crash"), "crash report turn", 30_000);
-			const report = chat.view.value!.items.find((item) => item.type === "system" && "jobId" in item);
-			expect(report).toMatchObject({ jobId: "job-2" });
+			const report = chat.view.value!.items.find(
+				(item) => item.type === "system" && "jobId" in item && item.jobId === crasherId,
+			);
+			expect(report).toMatchObject({ jobId: crasherId });
 			expect(JSON.stringify(report)).toContain("boom");
-			expect(chat.view.value?.jobs?.map((job) => [job.jobId, job.status])).toEqual([
-				["job-1", "running"],
-				["job-2", "failed"],
-			]);
+			expect(chat.view.value?.jobs?.find((job) => job.jobId === serviceId)?.status).toBe("running");
+			expect(chat.view.value?.jobs?.find((job) => job.jobId === crasherId)?.status).toBe("failed");
 			await first.client.detach();
 		} finally {
 			await first.client.close();
@@ -96,9 +100,9 @@ it.skipIf(IS_WINDOWS)(
 		try {
 			const chat = await second.client.attach(sessionId);
 			await waitFor(() => items(chat).some((item) => item.text === "saw lost"), "lost report turn", 30_000);
-			expect(chat.view.value?.jobs?.find((job) => job.jobId === "job-1")?.status).toBe("lost");
+			expect(chat.view.value?.jobs?.find((job) => job.jobId === serviceId)?.status).toBe("lost");
 			const reports = chat.view.value!.items.filter((item) => item.type === "system" && "jobId" in item);
-			expect(reports.filter((item) => (item as { jobId?: string }).jobId === "job-1")).toHaveLength(1);
+			expect(reports.filter((item) => (item as { jobId?: string }).jobId === serviceId)).toHaveLength(1);
 			expect((await readFile(counter, "utf8")).trim().split("\n")).toHaveLength(1);
 			expect(alive("3101")).toBe(false);
 
