@@ -67,8 +67,8 @@
 - [ ] 补充 Anthropic 直连 API Key 及企业云厂商（AWS Bedrock、Google Vertex AI、Azure OpenAI）配置支持。
 
 ### 5. 升级内置代码搜索为正则 + Glob
-- [ ] 升级 [`packages/core/src/agent-file-search.ts`](../packages/core/src/agent-file-search.ts) 的 `search_text`（支持正则、大小写、文件 glob 过滤、上下文行）与 `find_files`（支持 glob 模式）。
-- [ ] 减少模型为简单检索回退调用 `bash`（`rg`/`fd`）的次数，从根源改善 `explore` 子 Agent 频繁触发 bash 审批的体验。
+- [x] 升级 [`packages/core/src/agent-file-search.ts`](../packages/core/src/agent-file-search.ts) 的 `search_text`（支持正则、大小写、文件 glob 过滤、上下文行）与 `find_files`（支持 glob 模式）。
+- [x] 减少模型为简单检索回退调用 `bash`（`rg`/`fd`）的次数，从根源改善 `explore` 子 Agent 频繁触发 bash 审批的体验。
 
 ### 6. 补齐 Push / PR 级基础 CI
 - [ ] 在 `.github/workflows/` 增加面向 `push` / `pull_request` 的基础校验流水线（运行 `pnpm check` 与 `pnpm test`），不再仅依赖 tag 触发的 `release.yml`。

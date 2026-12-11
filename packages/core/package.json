@@ -147,6 +147,8 @@
 		"@earendil-works/pi-mcp": "1.9.1",
 		"@earendil-works/pi-schema": "1.9.1",
 		"marked": "18.1.0",
+		"minimatch": "11.0.12",
+		"re2js": "2.10.0",
 		"sharp": "0.35.5",
 		"undici": "8.12.4",
 		"yaml": "2.9.1"

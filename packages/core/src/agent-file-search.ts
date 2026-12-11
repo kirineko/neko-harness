@@ -2,6 +2,8 @@ import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-wor
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { braceExpand, Minimatch } from "minimatch";
+import { RE2JS } from "re2js";
 
 export const SEARCH_LIMITS = {
 	entries: 10_000,
@@ -9,6 +11,9 @@ export const SEARCH_LIMITS = {
 	scanBytes: 32 * 1024 * 1024,
 	outputBytes: 32 * 1024,
 	timeoutMs: 10_000,
+	globChars: 1024,
+	globExpansions: 1024,
+	globstarSegments: 32,
 };
 const path = opt(str({ description: "Directory relative to this conversation's cwd, or absolute path." }));
 const limit = opt(int({ minimum: 1, maximum: 500, description: "Maximum results (default 100)." }));
@@ -51,6 +56,34 @@ async function listing(env: ExecutionEnv, path: string, ctx: Context) {
 	);
 	return { base, ...files };
 }
+
+export function createGlobMatcher(pattern: string, platform: NodeJS.Platform = process.platform) {
+	if (pattern.length === 0 || pattern.length > SEARCH_LIMITS.globChars)
+		throw new Error(`Glob pattern must contain 1 to ${SEARCH_LIMITS.globChars} characters.`);
+	const normalized = (platform === "win32" ? pattern.replaceAll("\\", "/") : pattern).replace(/^(?:\.\/)+/, "");
+	if (normalized.length === 0) throw new Error("Glob pattern must not be empty.");
+	if (normalized.split("/").filter((part) => part === "**").length > SEARCH_LIMITS.globstarSegments)
+		throw new Error(`Glob pattern has too many globstar segments (maximum ${SEARCH_LIMITS.globstarSegments}).`);
+	const options = {
+		dot: true,
+		matchBase: !normalized.includes("/"),
+		noext: true,
+		nonegate: true,
+		nocomment: true,
+		braceExpandMax: SEARCH_LIMITS.globExpansions + 1,
+		maxGlobstarRecursion: SEARCH_LIMITS.globstarSegments,
+		platform,
+	} as const;
+	if (braceExpand(normalized, options).length > SEARCH_LIMITS.globExpansions)
+		throw new Error(`Glob pattern expands too many paths (maximum ${SEARCH_LIMITS.globExpansions}).`);
+	const matcher = new Minimatch(normalized, options);
+	if (matcher.set.length > SEARCH_LIMITS.globExpansions)
+		throw new Error(`Glob pattern expands too many paths (maximum ${SEARCH_LIMITS.globExpansions}).`);
+	if (matcher.globParts.some((parts) => parts.filter((part) => part === "**").length > SEARCH_LIMITS.globstarSegments))
+		throw new Error(`Glob pattern has too many globstar segments (maximum ${SEARCH_LIMITS.globstarSegments}).`);
+	return (path: string) => matcher.match(path);
+}
+
 function output(lines: string[], complete: boolean, skipped = 0) {
 	const status = complete
 		? "Search complete within Pi listing; unreadable entries may be omitted."
@@ -64,11 +97,17 @@ function output(lines: string[], complete: boolean, skipped = 0) {
 export const FindFiles = defineTool({
 	name: "find_files",
 	description:
-		"Discover files and directories without a shell. query is a literal path/name substring (not a glob). Respects gitignore; returns absolute paths usable by read. A partial result is not a complete absence of matches.",
-	parameters: obj({ path, query: opt(str()), limit }, { open: true }),
+		"Discover files and directories without a shell. query is a literal path/name substring. glob is an optional include glob: without '/' it matches basenames at any depth; with '/' it is anchored to the search directory. query and glob are mutually exclusive. Respects gitignore; returns absolute paths usable by read. A partial result is not a complete absence of matches.",
+	parameters: obj(
+		{ path, query: opt(str()), glob: opt(str({ minLength: 1, maxLength: SEARCH_LIMITS.globChars })), limit },
+		{ open: true },
+	),
 	replay: "safe",
 	execute: (args, api, context) =>
 		search(api, context, async (env, ctx) => {
+			if (args.query !== undefined && args.glob !== undefined)
+				throw new Error("query and glob are mutually exclusive.");
+			const matchesGlob = args.glob === undefined ? undefined : createGlobMatcher(args.glob);
 			const files = await listing(env, args.path ?? ".", ctx);
 			const lines: string[] = [];
 			let bytes = 0;
@@ -76,6 +115,7 @@ export const FindFiles = defineTool({
 			for (const file of files.entries) {
 				ctx.abortSignal?.throwIfAborted();
 				if (args.query && !file.path.includes(args.query)) continue;
+				if (matchesGlob && !matchesGlob(file.path)) continue;
 				const absolute = getOrThrow(await env.joinPath([files.base, file.path], ctx)).replace(/\\/g, "/");
 				const line = `${file.kind}\t${absolute}`;
 				bytes += Buffer.byteLength(line) + 1;
@@ -92,12 +132,14 @@ export const FindFiles = defineTool({
 export const SearchText = defineTool({
 	name: "search_text",
 	description:
-		"Search UTF-8 file contents without a shell. pattern and filePattern are literal substrings, not regex/globs. Returns absolute paths, 1-based line numbers and context for read. Binary/large/unreadable files and exhausted budgets are explicitly reported as partial results.",
+		"Search UTF-8 file contents without a shell. pattern is literal by default; set regex=true for RE2 line-by-line matching. filePattern is a literal path substring. glob is an optional include glob with the same semantics as find_files and is mutually exclusive with filePattern. Returns absolute paths, 1-based line numbers and context for read. Binary/large/unreadable files and exhausted budgets are explicitly reported as partial results.",
 	parameters: obj(
 		{
 			pattern: str({ minLength: 1, maxLength: 4096 }),
+			regex: opt(bool()),
 			path,
 			filePattern: opt(str()),
+			glob: opt(str({ minLength: 1, maxLength: SEARCH_LIMITS.globChars })),
 			caseSensitive: opt(bool()),
 			contextLines: opt(int({ minimum: 0, maximum: 5 })),
 			limit,
@@ -107,6 +149,12 @@ export const SearchText = defineTool({
 	replay: "safe",
 	execute: (args, api, context) =>
 		search(api, context, async (env, ctx) => {
+			if (args.filePattern !== undefined && args.glob !== undefined)
+				throw new Error("filePattern and glob are mutually exclusive.");
+			const matchesGlob = args.glob === undefined ? undefined : createGlobMatcher(args.glob);
+			const regex = args.regex
+				? RE2JS.compile(args.pattern, args.caseSensitive === false ? RE2JS.CASE_INSENSITIVE : 0)
+				: undefined;
 			const files = await listing(env, args.path ?? ".", ctx);
 			const results: string[] = [];
 			let complete = !files.truncated;
@@ -116,7 +164,9 @@ export const SearchText = defineTool({
 			const needle = args.caseSensitive === false ? args.pattern.toLowerCase() : args.pattern;
 			outer: for (const file of files.entries) {
 				ctx.abortSignal?.throwIfAborted();
-				if (file.kind !== "file" || (args.filePattern && !file.path.includes(args.filePattern))) continue;
+				if (file.kind !== "file") continue;
+				if (args.filePattern && !file.path.includes(args.filePattern)) continue;
+				if (matchesGlob && !matchesGlob(file.path)) continue;
 				const absolute = getOrThrow(await env.joinPath([files.base, file.path], ctx));
 				const opened = await env.openBinaryReader(absolute, { noFollow: true }, ctx);
 				if (!opened.ok) {
@@ -150,7 +200,10 @@ export const SearchText = defineTool({
 					for (let i = 0; i < lines.length; i++) {
 						ctx.abortSignal?.throwIfAborted();
 						const value = lines[i]!;
-						if (!(args.caseSensitive === false ? value.toLowerCase() : value).includes(needle)) continue;
+						const matched = regex
+							? regex.test(value)
+							: (args.caseSensitive === false ? value.toLowerCase() : value).includes(needle);
+						if (!matched) continue;
 						const n = args.contextLines ?? 0;
 						const block = lines
 							.slice(Math.max(0, i - n), i + n + 1)

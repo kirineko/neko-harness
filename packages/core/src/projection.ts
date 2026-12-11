@@ -403,7 +403,7 @@ export function summarizeToolCall(name: string, args: unknown): ToolSummary {
 		case "find_files":
 		case "search_text":
 			return {
-				args: truncateMiddle(`${record.path ?? "."} ${record.pattern ?? record.query ?? ""}`, 100),
+				args: truncateMiddle(`${record.path ?? "."} ${record.pattern ?? record.query ?? record.glob ?? ""}`, 100),
 				detail: JSON.stringify(args, null, 2),
 			};
 		case "bash": {

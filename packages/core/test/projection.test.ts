@@ -400,3 +400,8 @@ it("summarizes tool_search and mcp__* tool calls cleanly", () => {
 	const mcpEmpty = summarizeToolCall("mcp__docs__ping", {});
 	expect(mcpEmpty.args).toBe("docs / ping");
 });
+
+it("shows glob in find_files summaries", () => {
+	const summary = summarizeToolCall("find_files", { glob: "src/**/*.ts" });
+	expect(summary.args).toBe(". src/**/*.ts");
+});

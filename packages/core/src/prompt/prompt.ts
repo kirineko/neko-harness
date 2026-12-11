@@ -20,10 +20,10 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Delegate only independent, sufficiently scoped work when isolation or parallelism helps. Handle simple tasks directly. Pass necessary context and user constraints; research-only requests must not become coding tasks. For related follow-up work, list and continue a suitable idle subagent using its stable agentId; busy means no task was accepted. Do not change its role. Verify and integrate reports. Do not modify files concurrently with a coder assigned those files.",
 	],
 	find_files: [
-		"Use find_files to discover files; query is a literal substring. Narrow the directory when results are partial.",
+		"Use find_files with a literal query or an include glob to discover files. Glob without '/' matches basenames at any depth; with '/' it is anchored to the search directory. Narrow the directory when results are partial.",
 	],
 	search_text: [
-		"Use search_text for literal text search and read for surrounding evidence. Partial results do not prove absence.",
+		"Use search_text for literal text search by default or RE2 line-by-line search with regex=true, plus optional glob filtering, and read for surrounding evidence. Partial results do not prove absence.",
 	],
 	read: ["Use read to examine files instead of cat or sed."],
 	write: ["Use write only for new files or complete rewrites."],
