@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import { defineExtension, defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
-import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
+import { type ExecutionEnv, type FileError, getOrThrow } from "@earendil-works/pi-durable/env";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { braceExpand, Minimatch } from "minimatch";
 import { RE2JS } from "re2js";
@@ -15,7 +15,15 @@ export const SEARCH_LIMITS = {
 	globExpansions: 1024,
 	globstarSegments: 32,
 };
-const path = opt(str({ description: "Directory relative to this conversation's cwd, or absolute path." }));
+const path = opt(str({ description: "Directory (default: cwd) or a single file, relative to the cwd or absolute." }));
+const globArg = opt(
+	str({
+		minLength: 1,
+		maxLength: SEARCH_LIMITS.globChars,
+		description:
+			"Include glob on paths relative to path. Without '/' it matches basenames at any depth; with '/' it is anchored to path.",
+	}),
+);
 const limit = opt(int({ minimum: 1, maximum: 500, description: "Maximum results (default 100)." }));
 const text = (value: string) => ({ type: "text" as const, text: value });
 
@@ -38,25 +46,44 @@ async function search<T>(
 		clearTimeout(timeout);
 	}
 }
+/** A directory is enumerated (gitignore-aware); a regular file is a one-entry listing, so path may name either. */
 async function listing(env: ExecutionEnv, path: string, ctx: Context) {
 	if (!env.listFiles) throw new Error("File discovery unavailable. Retry.");
 	const base = getOrThrow(await env.absolutePath(path, ctx));
-	const files = getOrThrow(
-		await env.listFiles(
-			base,
-			{
-				hidden: true,
-				gitignore: true,
-				maxEntries: SEARCH_LIMITS.entries,
-				maxBytes: 1024 * 1024,
-				timeoutMs: SEARCH_LIMITS.timeoutMs,
-			},
-			ctx,
-		),
+	const info = await env.fileInfo(base, ctx);
+	if (info.ok && info.value.kind === "file")
+		return { base, single: true, entries: [{ path: info.value.name, kind: "file" as const }], truncated: false };
+	const listed = await env.listFiles(
+		base,
+		{
+			hidden: true,
+			gitignore: true,
+			maxEntries: SEARCH_LIMITS.entries,
+			maxBytes: 1024 * 1024,
+			timeoutMs: SEARCH_LIMITS.timeoutMs,
+		},
+		ctx,
 	);
-	return { base, ...files };
+	if (!listed.ok) throw pathError(listed.error, path);
+	return { base, single: false, ...listed.value };
 }
 
+function pathError(error: FileError, path: string) {
+	if (error.code === "not_found")
+		return new Error(`Path not found: ${path}. Pass an existing directory or file; find_files can locate it.`);
+	if (error.code === "not_directory")
+		return new Error(`Path is neither a directory nor a regular file: ${path}. Pass a directory or a regular file.`);
+	return error;
+}
+
+async function absolutePathOf(
+	env: ExecutionEnv,
+	files: Awaited<ReturnType<typeof listing>>,
+	file: { path: string },
+	ctx: Context,
+) {
+	return files.single ? files.base : getOrThrow(await env.joinPath([files.base, file.path], ctx));
+}
 export function createGlobMatcher(pattern: string, platform: NodeJS.Platform = process.platform) {
 	if (pattern.length === 0 || pattern.length > SEARCH_LIMITS.globChars)
 		throw new Error(`Glob pattern must contain 1 to ${SEARCH_LIMITS.globChars} characters.`);
@@ -96,10 +123,14 @@ function output(lines: string[], complete: boolean, skipped = 0) {
 
 export const FindFiles = defineTool({
 	name: "find_files",
-	description:
-		"Discover files and directories without a shell. query is a literal path/name substring. glob is an optional include glob: without '/' it matches basenames at any depth; with '/' it is anchored to the search directory. query and glob are mutually exclusive. Respects gitignore; returns absolute paths usable by read. A partial result is not a complete absence of matches.",
+	description: "Discover files and directories without a shell, respecting gitignore. Returns absolute paths for read.",
 	parameters: obj(
-		{ path, query: opt(str()), glob: opt(str({ minLength: 1, maxLength: SEARCH_LIMITS.globChars })), limit },
+		{
+			path,
+			query: opt(str({ description: "Literal substring of the relative path. Not with glob." })),
+			glob: globArg,
+			limit,
+		},
 		{ open: true },
 	),
 	replay: "safe",
@@ -116,7 +147,7 @@ export const FindFiles = defineTool({
 				ctx.abortSignal?.throwIfAborted();
 				if (args.query && !file.path.includes(args.query)) continue;
 				if (matchesGlob && !matchesGlob(file.path)) continue;
-				const absolute = getOrThrow(await env.joinPath([files.base, file.path], ctx)).replace(/\\/g, "/");
+				const absolute = (await absolutePathOf(env, files, file, ctx)).replace(/\\/g, "/");
 				const line = `${file.kind}\t${absolute}`;
 				bytes += Buffer.byteLength(line) + 1;
 				if (lines.length >= (args.limit ?? 100) || bytes > SEARCH_LIMITS.outputBytes - 256) {
@@ -132,16 +163,16 @@ export const FindFiles = defineTool({
 export const SearchText = defineTool({
 	name: "search_text",
 	description:
-		"Search UTF-8 file contents without a shell. pattern is literal by default; set regex=true for RE2 line-by-line matching. filePattern is a literal path substring. glob is an optional include glob with the same semantics as find_files and is mutually exclusive with filePattern. Returns absolute paths, 1-based line numbers and context for read. Binary/large/unreadable files and exhausted budgets are explicitly reported as partial results.",
+		"Search UTF-8 file contents without a shell, respecting gitignore (a file given as path is always searched). Returns absolute paths, 1-based line numbers and context for read. Binary, large or unreadable files and exhausted budgets are reported as partial results.",
 	parameters: obj(
 		{
 			pattern: str({ minLength: 1, maxLength: 4096 }),
-			regex: opt(bool()),
+			regex: opt(bool({ description: "Match pattern as RE2 against each line. Default: literal." })),
 			path,
-			filePattern: opt(str()),
-			glob: opt(str({ minLength: 1, maxLength: SEARCH_LIMITS.globChars })),
-			caseSensitive: opt(bool()),
-			contextLines: opt(int({ minimum: 0, maximum: 5 })),
+			filePattern: opt(str({ description: "Only files whose relative path contains this literal. Not with glob." })),
+			glob: globArg,
+			caseSensitive: opt(bool({ description: "Default: true." })),
+			contextLines: opt(int({ minimum: 0, maximum: 5, description: "Lines around each match (default 0)." })),
 			limit,
 		},
 		{ open: true },
@@ -167,7 +198,7 @@ export const SearchText = defineTool({
 				if (file.kind !== "file") continue;
 				if (args.filePattern && !file.path.includes(args.filePattern)) continue;
 				if (matchesGlob && !matchesGlob(file.path)) continue;
-				const absolute = getOrThrow(await env.joinPath([files.base, file.path], ctx));
+				const absolute = await absolutePathOf(env, files, file, ctx);
 				const opened = await env.openBinaryReader(absolute, { noFollow: true }, ctx);
 				if (!opened.ok) {
 					ctx.abortSignal?.throwIfAborted();

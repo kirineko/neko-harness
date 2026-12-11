@@ -146,6 +146,60 @@ it("searches RE2 patterns line by line with case control and explicit syntax fai
 	}
 }, 30_000);
 
+it("accepts a single file as path in find_files and search_text and explains unusable paths", async () => {
+	const root = await mkdtemp(join(tmpdir(), "neko-file-path-"));
+	const files = new WorkspaceFiles();
+	try {
+		await mkdir(join(root, ".git"));
+		await writeFile(join(root, ".gitignore"), "ignored/\n");
+		await mkdir(join(root, "src"));
+		await mkdir(join(root, "ignored"));
+		await writeFile(join(root, "src/a.ts"), "needle one\nplain\n");
+		await writeFile(join(root, "src/b.ts"), "needle two\n");
+		await writeFile(join(root, "ignored/c.ts"), "needle three\n");
+		await writeFile(join(root, "src/bin"), new Uint8Array([0, 1, 2]));
+		const api = { env: files.env(root) } as unknown as ToolExecutionApi;
+		const absolute = join(root, "src/a.ts");
+
+		for (const path of ["src/a.ts", absolute]) {
+			const found = await FindFiles.execute({ path }, api, context);
+			expect(JSON.stringify(found)).toContain(`file\\t${absolute}`);
+			expect(JSON.stringify(found)).not.toContain("b.ts");
+			expect(found.details).toEqual({ complete: true, skipped: 0 });
+			const searched = await SearchText.execute({ pattern: "needle", path, contextLines: 1 }, api, context);
+			expect(JSON.stringify(searched)).toContain(`${absolute}:1:needle one`);
+			expect(JSON.stringify(searched)).toContain(`${absolute}:2:plain`);
+			expect(JSON.stringify(searched)).not.toContain("b.ts");
+			expect(searched.details).toEqual({ complete: true, skipped: 0 });
+		}
+
+		const ignored = await SearchText.execute({ pattern: "needle", path: "ignored/c.ts" }, api, context);
+		expect(JSON.stringify(ignored)).toContain("ignored/c.ts:1:needle three");
+		const regex = await SearchText.execute({ pattern: "ne+dle \\w+", regex: true, path: "src/b.ts" }, api, context);
+		expect(JSON.stringify(regex)).toContain("src/b.ts:1:needle two");
+
+		const mismatch = await SearchText.execute({ pattern: "needle", path: "src/a.ts", glob: "*.py" }, api, context);
+		expect(JSON.stringify(mismatch)).not.toContain("needle one");
+		expect(mismatch.details).toEqual({ complete: true, skipped: 0 });
+		const noQuery = await FindFiles.execute({ path: "src/a.ts", query: "zzz" }, api, context);
+		expect(JSON.stringify(noQuery)).not.toContain("a.ts");
+
+		const binary = await SearchText.execute({ pattern: "needle", path: "src/bin" }, api, context);
+		expect(binary.details).toEqual({ complete: false, skipped: 1 });
+
+		const directory = JSON.stringify(await SearchText.execute({ pattern: "needle", path: "src" }, api, context));
+		expect(directory).toContain("src/a.ts:1:needle one");
+		expect(directory).toContain("src/b.ts:1:needle two");
+
+		await expect(SearchText.execute({ pattern: "x", path: "missing.ts" }, api, context)).rejects.toThrow(
+			"Path not found: missing.ts",
+		);
+		await expect(FindFiles.execute({ path: "missing" }, api, context)).rejects.toThrow("Path not found: missing");
+	} finally {
+		await files.close();
+		await rm(root, { recursive: true, force: true });
+	}
+}, 30_000);
 it("discovers ignored-aware paths and searches literal UTF-8/CRLF without modifying files", async () => {
 	const root = await mkdtemp(join(tmpdir(), "neko-agent-search-"));
 	const files = new WorkspaceFiles();
