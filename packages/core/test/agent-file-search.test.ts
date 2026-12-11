@@ -160,15 +160,17 @@ it("accepts a single file as path in find_files and search_text and explains unu
 		await writeFile(join(root, "src/bin"), new Uint8Array([0, 1, 2]));
 		const api = { env: files.env(root) } as unknown as ToolExecutionApi;
 		const absolute = join(root, "src/a.ts");
+		// Tool output always uses forward slashes, also on Windows.
+		const shown = absolute.replaceAll("\\", "/");
 
 		for (const path of ["src/a.ts", absolute]) {
 			const found = await FindFiles.execute({ path }, api, context);
-			expect(JSON.stringify(found)).toContain(`file\\t${absolute}`);
+			expect(JSON.stringify(found)).toContain(`file\\t${shown}`);
 			expect(JSON.stringify(found)).not.toContain("b.ts");
 			expect(found.details).toEqual({ complete: true, skipped: 0 });
 			const searched = await SearchText.execute({ pattern: "needle", path, contextLines: 1 }, api, context);
-			expect(JSON.stringify(searched)).toContain(`${absolute}:1:needle one`);
-			expect(JSON.stringify(searched)).toContain(`${absolute}:2:plain`);
+			expect(JSON.stringify(searched)).toContain(`${shown}:1:needle one`);
+			expect(JSON.stringify(searched)).toContain(`${shown}:2:plain`);
 			expect(JSON.stringify(searched)).not.toContain("b.ts");
 			expect(searched.details).toEqual({ complete: true, skipped: 0 });
 		}
