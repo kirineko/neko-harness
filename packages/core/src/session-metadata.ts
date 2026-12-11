@@ -18,6 +18,7 @@ import {
 import { onCommits } from "./commits.ts";
 import { type InputData, NekoInput } from "./input.ts";
 import { PlanDoc } from "./plan-doc.ts";
+import { MANUAL_TITLE_MAX_CHARS } from "./session-display.ts";
 import { ApprovalsDoc } from "./tool-approvals.ts";
 import { QuestionsDoc } from "./user-questions.ts";
 
@@ -42,6 +43,8 @@ export type SessionMetadata = {
 	attempts: number;
 	namingTask: number | null;
 	namingUsage: UsageState;
+	/** The user set the title by hand; automatic naming never overwrites it. Absent on older documents (= not locked). */
+	titleLocked?: boolean;
 };
 export const SessionMetadataDoc = defineDoc<SessionMetadata>({
 	kind: "app.neko.session-metadata",
@@ -89,6 +92,13 @@ export function cleanTitle(value: string): string {
 			.replace(/^[\s#*`"'“”‘’]+|[\s*`"'“”‘’]+$/g, "")
 			.replace(/[*`]/g, ""),
 	);
+}
+/** Rejection of a manual title; `CODE: text` like the other core errors, mapped to the UI language by the frontends. */
+export const RENAME_INVALID = `RENAME_INVALID: The title must be 1 to ${MANUAL_TITLE_MAX_CHARS} characters.`;
+export { MANUAL_TITLE_MAX_CHARS };
+/** A manual title without control characters and with collapsed whitespace; unlike `cleanTitle` it never truncates, so a too-long title is rejected, not cut. */
+export function normalizeManualTitle(value: string): string {
+	return shortText(value, Number.MAX_SAFE_INTEGER);
 }
 export function boundedText(value: string, limit: number): string {
 	const chars = [...value];
@@ -156,6 +166,16 @@ function namingTask(
 				active++;
 				try {
 					const saved = await runtime.snapshot(SessionMetadataDoc, runtime.conversationId, context);
+					if (saved?.titleLocked) {
+						await runtime.commit(async (tx) => {
+							const d = await tx.doc(SessionMetadataDoc, runtime.conversationId);
+							d.naming = "ready";
+							d.prompt = "";
+							d.answer = "";
+							return { status: "terminal", outcome: { status: "completed", result: null } };
+						}, context);
+						return;
+					}
 					const model = saved?.model && runtime.models.getModel(saved.model.provider, saved.model.modelId);
 					if (
 						!saved ||
@@ -218,6 +238,13 @@ function namingTask(
 								models: { [`${model.provider}/${model.id}`]: usage },
 								tools: {},
 							});
+						// Read in this same transaction, so a rename can never be overwritten by a request that was in flight.
+						if (d.titleLocked) {
+							d.naming = "ready";
+							d.prompt = "";
+							d.answer = "";
+							return { status: "terminal", outcome: { status: "completed", result: null } };
+						}
 						if (title) {
 							d.title = title;
 							d.naming = "ready";
@@ -418,7 +445,12 @@ export class SessionMetadataManager {
 						d.answer = boundedText(text, 8000);
 						d.answerId = record.answer!;
 						d.model = { provider: answer.provider, modelId: answer.model };
-						d.naming = "pending";
+						// A title the user set first stays; skipping the pending state means no naming task is created.
+						if (d.titleLocked) {
+							d.naming = "ready";
+							d.prompt = "";
+							d.answer = "";
+						} else d.naming = "pending";
 					} else d.naming = "fallback";
 				}
 			}
@@ -430,6 +462,19 @@ export class SessionMetadataManager {
 					{},
 					{ conversationId: id, ownership: { kind: "conversation" }, background: true },
 				);
+		}, this.context);
+	}
+	/**
+	 * Set a manual title and lock it against automatic naming. Touches neither `lastMessageAt` nor the activity
+	 * document, so the list order does not change; the document change reaches the directory through `onCommits`.
+	 */
+	async rename(id: ConversationId, title: string): Promise<void> {
+		const clean = normalizeManualTitle(title);
+		if (!clean || [...clean].length > MANUAL_TITLE_MAX_CHARS) throw new Error(RENAME_INVALID);
+		await this.harness.commit(async (tx) => {
+			const d = await tx.doc(SessionMetadataDoc, id);
+			d.title = clean;
+			d.titleLocked = true;
 		}, this.context);
 	}
 	async archive(id: ConversationId) {

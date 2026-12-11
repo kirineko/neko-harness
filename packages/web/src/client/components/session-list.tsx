@@ -1,4 +1,4 @@
-import { matchesSession, messageTime, sessionName } from "@neko-harness/core/session-display";
+import { forkSource, matchesSession, messageTime, sessionName } from "@neko-harness/core/session-display";
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, useState } from "react";
 import { appActions, reportError } from "../lib/bootstrap";
@@ -13,6 +13,7 @@ import { groupSessionsByRecency, type SessionGroupKey } from "../lib/session-gro
 import { useSessionTime } from "../lib/session-time";
 import { useNekoState } from "../lib/store";
 import { folderName, Icon, Modal, Popover, useMobile } from "./primitives";
+import { RenameDialog } from "./rename-dialog";
 import { ResizeHandle } from "./resize-handle";
 import { WorkspacePicker } from "./workspace-picker";
 
@@ -35,6 +36,7 @@ export function SessionList({
 	const [menu, setMenu] = useState<{ anchor: HTMLElement; id?: string } | null>(null);
 	const menuSession = state.sessions.find((session) => session.id === menu?.id);
 	const [picker, setPicker] = useState(false);
+	const [rename, setRename] = useState<string | null>(null);
 	const [archive, setArchive] = useState<string | null>(null);
 	const [archiveError, setArchiveError] = useState("");
 	const [removal, setRemoval] = useState<string | null>(null);
@@ -148,6 +150,12 @@ export function SessionList({
 								const waiting =
 									session.awaitingAnswer === true || session.awaitingApproval === true || session.awaitingPlan === true;
 								const running = !waiting && session.status === "running";
+								const source = forkSource(session, state.sessions, newName);
+								const forkLabel = session.forkedFrom
+									? source !== undefined
+										? t("sessions.forkedFrom", { name: source })
+										: t("sessions.forked")
+									: null;
 								return (
 									<li
 										key={session.id}
@@ -157,7 +165,7 @@ export function SessionList({
 											type="button"
 											className="chrome-row session-select"
 											disabled={disabled}
-											title={`${name}\n${exactTime}`}
+											title={forkLabel ? `${name}\n${exactTime}\n${forkLabel}` : `${name}\n${exactTime}`}
 											aria-current={session.id === state.currentSessionId ? "page" : undefined}
 											aria-describedby={`session-tip-${session.id}`}
 											onClick={() => action(appActions.selectSession(session.id))}
@@ -172,9 +180,15 @@ export function SessionList({
 														{formatRelative(messageTime(session), now)}
 													</time>
 													{sessionStatusText(session)}
+													{forkLabel && (
+														<span className="session-fork" data-session-fork title={forkLabel}>
+															<Icon name="fork" size={12} />
+														</span>
+													)}
 												</span>
 												<span className="sr-only" id={`session-tip-${session.id}`}>
 													{name} · {exactTime}
+													{forkLabel ? ` · ${forkLabel}` : ""}
 												</span>
 											</span>
 										</button>
@@ -268,6 +282,17 @@ export function SessionList({
 									<small>{formatDateTime(messageTime(menuSession))}</small>
 								</div>
 							)}
+							<button
+								type="button"
+								className="chrome-row"
+								onClick={() => {
+									setRename(menu.id!);
+									setMenu(null);
+								}}
+							>
+								<Icon name="pencil" />
+								{t("sessions.rename")}
+							</button>
 							<button
 								type="button"
 								className="chrome-row"
@@ -405,6 +430,16 @@ export function SessionList({
 						</div>
 					</div>
 				</Modal>
+			)}
+			{rename !== null && (
+				<RenameDialog
+					initial={sessionName(
+						state.sessions.find((s) => s.id === rename) ?? { title: "", firstPromptPreview: "" },
+						"",
+					)}
+					onSubmit={(title) => appActions.renameSession(rename, title)}
+					onClose={() => setRename(null)}
+				/>
 			)}
 			{archive && (
 				<Modal title={t("sessions.archive")} locked={state.operating} onClose={() => setArchive(null)}>

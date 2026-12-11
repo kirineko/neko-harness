@@ -6,9 +6,41 @@ export type SessionDisplay = {
 	lastMessageAt: number | null;
 	lastUsedAt: number;
 	workspaceRoot: string;
+	/** Set on a session made by forking another one; absent on others and on a gateway that cannot tell. */
+	forkedFrom?: { sessionId: string; entryId: number };
 };
+/** Longest manual title in characters (code points); the server rejects longer ones, UIs show the limit. */
+export const MANUAL_TITLE_MAX_CHARS = 80;
+/**
+ * A manual title as the server stores it (`normalizeManualTitle`: escape sequences dropped, control characters and
+ * whitespace runs collapsed to one space), without Node-only code so a form can count the same characters before it
+ * sends the title. `rename.test.ts` holds it to the server's result.
+ */
+export function normalizeTitleInput(value: string): string {
+	return value
+		.replace(
+			// biome-ignore lint/suspicious/noControlCharactersInRegex: matches terminal escape sequences on purpose
+			/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g,
+			"",
+		)
+		.replace(/\p{Cc}/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
 export const sessionName = (session: Pick<SessionDisplay, "title" | "firstPromptPreview">, empty = "New session") =>
 	session.title || session.firstPromptPreview || empty;
+/**
+ * The name of the session a fork came from, looked up in the visible sessions; `undefined` when the session is not a
+ * fork or its source is not listed (archived), so callers show a bare fork marker instead.
+ */
+export const forkSource = (
+	session: Pick<SessionDisplay, "forkedFrom">,
+	all: readonly Pick<SessionDisplay, "id" | "title" | "firstPromptPreview">[],
+	empty = "New session",
+): string | undefined => {
+	const source = session.forkedFrom && all.find((item) => item.id === session.forkedFrom!.sessionId);
+	return source ? sessionName(source, empty) : undefined;
+};
 export const messageTime = (session: Pick<SessionDisplay, "lastMessageAt" | "createdAt">) =>
 	session.lastMessageAt ?? session.createdAt;
 export const byMessage = (a: SessionDisplay, b: SessionDisplay) =>

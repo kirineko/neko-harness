@@ -148,6 +148,7 @@ export async function createNekoServerServices<
 			awaitingAnswer: item.awaitingAnswer,
 			awaitingPlan: item.awaitingPlan,
 			awaitingApproval: item.awaitingApproval,
+			...(item.forkedFrom ? { forkedFrom: item.forkedFrom } : {}),
 		}));
 
 	const parseJsonObject = (raw: string | undefined, label: string): Record<string, unknown> | undefined => {
@@ -715,9 +716,34 @@ export async function createNekoServerServices<
 				if (!found) throw new ChordError({ code: "gone", message: "Session unavailable" });
 				return found;
 			};
+			// Unknown, archived and sub-agent sessions are the same "gone" for the caller, as in `attach`.
+			const available = async (sessionId: string) => {
+				const id = toConversationId(sessionId);
+				if (!(await runtime.getConversation(id)))
+					throw new ChordError({ code: "gone", message: `Unknown session: ${sessionId}` });
+				return id;
+			};
 			return {
 				create: (input) => serialize(async () => summary((await runtime.createConversation(input)).id)),
 				fork: (id) => serialize(async () => summary((await runtime.forkConversation(toConversationId(id))).id)),
+				forkAt: (input) =>
+					serialize(async () => {
+						const { session, restored } = await runtime.forkConversationAt(await available(input.sessionId), {
+							kind: input.anchor,
+							entryId: input.entryId,
+						});
+						return {
+							session: await summary(session.id),
+							...(restored ? { draft: restored.text } : {}),
+							imagesDropped: restored?.images ?? 0,
+						};
+					}),
+				rename: (input) =>
+					serialize(async () => {
+						const id = await available(input.sessionId);
+						await runtime.renameConversation(id, input.title);
+						return summary(id);
+					}),
 				archive: async (id) => {
 					await runtime.archiveConversation(toConversationId(id));
 					return null;

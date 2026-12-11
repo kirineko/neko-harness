@@ -710,6 +710,8 @@ export const SessionSummarySchema = obj(
 		awaitingPlan: opt(boolean),
 		/** One or more tool calls of this session wait for approval. */
 		awaitingApproval: opt(boolean),
+		/** Where a forked session branched from; absent for sessions that are not forks and on an older gateway. */
+		forkedFrom: opt(obj({ sessionId: text, entryId: integer }, { open: true })),
 		id: text,
 	},
 	{ open: true },
@@ -754,6 +756,13 @@ export const NekoSessionManagement = remote("neko.session-management", {
 		attach: method(text, AttachmentSchema),
 		detach: method(),
 		fork: method(text, SessionSummarySchema),
+		/** Fork at a user message (`before`: the new session ends before it and `draft` is its text) or a final answer (`after`). */
+		forkAt: method(
+			obj({ sessionId: text, anchor: oneOf(["before", "after"]), entryId: integer }),
+			obj({ session: SessionSummarySchema, draft: opt(text), imagesDropped: integer }, { open: true }),
+		),
+		/** Set a manual title; the summary carries the stored title. */
+		rename: method(obj({ sessionId: text, title: text }), SessionSummarySchema),
 	},
 });
 

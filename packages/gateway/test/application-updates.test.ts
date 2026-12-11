@@ -59,6 +59,25 @@ it("publishes install changes consistently without attaching or waiting for regi
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+it("rejects a gateway still on the previous application protocol before any management call", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-version-previous-")),
+		faux = fauxProvider();
+	const gateway = await startGateway({
+		storage: "memory",
+		storagePath: join(dir, "data.sqlite"),
+		port: 0,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		updates: { protocolVersion: 18 },
+	});
+	try {
+		await expect(connectTestWsClient(gateway)).rejects.toBeInstanceOf(ApplicationProtocolError);
+		expect(APPLICATION_PROTOCOL).toBe(19);
+	} finally {
+		await gateway.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
 it("rejects incompatible live gateway without spawning a competing instance", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-version-protocol-")),
 		faux = fauxProvider();

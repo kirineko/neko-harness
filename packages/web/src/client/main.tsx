@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { seedComposerDraft } from "./components/composer";
 import { UpdateProgressOverlay } from "./components/update-progress-overlay";
 import { appearanceStore } from "./lib/appearance";
 import { startNekoApp } from "./lib/bootstrap";
@@ -105,7 +106,7 @@ declare module "@tanstack/react-router" {
 appearanceStore().start();
 startDesktopChrome();
 languageStore().start();
-startNekoApp();
+startNekoApp({ seedDraft: seedComposerDraft });
 
 const container = document.getElementById("root");
 if (container !== null) {

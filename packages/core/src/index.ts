@@ -117,6 +117,8 @@ export {
 	MAIN_AGENT,
 	normalizeChangePath,
 } from "./file-changes.ts";
+export { type ForkAnchor, forkAnchorOf } from "./fork-anchor.ts";
+export { FORK_POINT_INVALID, type ForkPoint, resolveForkPoint } from "./fork-point.ts";
 export type { DefaultImagePrompt } from "./image-prompt.ts";
 export { decodeImage, IMAGE_LIMITS, type ImageInfo, prepareImage, terminalImage } from "./images.ts";
 export {
@@ -309,7 +311,7 @@ export {
 	type SearchProviderId,
 	type SearchSettings,
 } from "./search-providers.ts";
-export { mergeUsage } from "./session-metadata.ts";
+export { MANUAL_TITLE_MAX_CHARS, mergeUsage, RENAME_INVALID } from "./session-metadata.ts";
 export type { SkillInvocation } from "./skill-invocation.ts";
 export { subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 export {

@@ -52,6 +52,14 @@ const ERRORS: readonly { pattern: RegExp; show: (match: RegExpMatchArray) => str
 		pattern: /^PROVIDER_NOT_FOUND: (.+) is no longer configured\. Switch model in \/model or Web settings\.$/,
 		show: (m) => t("core.error.providerNotFound", { name: m[1] ?? "" }),
 	},
+	{
+		pattern: /^FORK_POINT_INVALID: This point cannot be used to fork the conversation\.$/,
+		show: () => t("core.error.forkPointInvalid"),
+	},
+	{
+		pattern: /^RENAME_INVALID: The title must be 1 to (\d+) characters\.$/,
+		show: (m) => t("core.error.renameInvalid", { max: m[1] ?? "" }),
+	},
 ];
 
 /** Run status (`view.status`) in the current language. */

@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rm } from "../../../test/temp-dir.ts";
 import { subscribeState } from "../src/client-session.ts";
 import type { NekoGatewayClient } from "../src/index.ts";
-import { cleanup, connectTestClient, makeGateway, type TestGateway, waitFor } from "./helpers.ts";
+import { cleanup, connectTestClient, connectTestWsClient, makeGateway, type TestGateway, waitFor } from "./helpers.ts";
 
 let target: TestGateway;
 
@@ -160,4 +160,170 @@ describe("fork", () => {
 			await client.close();
 		}
 	}, 30_000);
+});
+
+describe.each([
+	["unix socket (memory link on Windows)", connectTestClient],
+	["websocket", connectTestWsClient],
+])("fork at an anchor and rename over %s", (_transport, connect) => {
+	type Chat = Awaited<ReturnType<NekoGatewayClient["attach"]>>;
+	const itemsOf = (chat: Chat) => chat.view.value?.items ?? [];
+	const textsOf = (chat: Chat, type: "user" | "assistant") =>
+		itemsOf(chat).flatMap((item) => (item.type === type ? [item.text] : []));
+
+	/** Two answered turns on session 1; returns the user and assistant items so tests can pick anchors. */
+	async function converse(client: NekoGatewayClient) {
+		target.faux.setResponses([
+			fauxAssistantMessage([fauxText("answer one")]),
+			fauxAssistantMessage([fauxText("answer two")]),
+		]);
+		const chat = await client.attach("1");
+		const seen = collect(chat.view);
+		for (const [index, content] of ["question one", "question two"].entries()) {
+			await chat.submit({ content });
+			await waitFor(
+				() => {
+					const last = seen[seen.length - 1];
+					return (
+						last?.busy === false &&
+						last.items.filter((item) => item.type === "assistant" && item.stopReason === "stop").length === index + 1
+					);
+				},
+				`第 ${index + 1} 轮回答完成`,
+			);
+		}
+		const items = seen[seen.length - 1]!.items;
+		const pick = (match: (item: ChatItem) => boolean) => items.find(match) as Extract<ChatItem, { id: number }>;
+		return {
+			chat,
+			q1: pick((item) => item.type === "user" && item.text === "question one"),
+			a1: pick((item) => item.type === "assistant" && item.text === "answer one"),
+			q2: pick((item) => item.type === "user" && item.text === "question two"),
+			a2: pick((item) => item.type === "assistant" && item.text === "answer two"),
+		};
+	}
+
+	it("forks before a user message with its text, after an answer without, and leaves the source intact", async () => {
+		const client = await connect(target);
+		try {
+			const { chat, q2, a1, a2 } = await converse(client);
+
+			const before = await client.management.forkAt({ sessionId: "1", anchor: "before", entryId: q2.id });
+			expect(before.draft).toBe("question two");
+			expect(before.imagesDropped).toBe(0);
+			expect(before.session.id).not.toBe("1");
+			expect(before.session.forkedFrom).toMatchObject({ sessionId: "1" });
+			const beforeChat = await client.attach(before.session.id);
+			expect(textsOf(beforeChat, "user")).toEqual(["question one"]);
+			expect(textsOf(beforeChat, "assistant")).toEqual(["answer one"]);
+
+			const after = await client.management.forkAt({ sessionId: "1", anchor: "after", entryId: a1.id });
+			expect(after.draft).toBeUndefined();
+			expect(after.imagesDropped).toBe(0);
+			expect(after.session.forkedFrom).toMatchObject({ sessionId: "1", entryId: a1.id });
+			const afterChat = await client.attach(after.session.id);
+			expect(textsOf(afterChat, "user")).toEqual(["question one"]);
+			expect(textsOf(afterChat, "assistant")).toEqual(["answer one"]);
+
+			// The source session keeps every turn, and a fork at the very end sees the whole history.
+			expect(textsOf(chat, "user")).toEqual(["question one", "question two"]);
+			const last = await client.management.forkAt({ sessionId: "1", anchor: "after", entryId: a2.id });
+			expect(textsOf(await client.attach(last.session.id), "assistant")).toEqual(["answer one", "answer two"]);
+
+			// The directory announces the new sessions with their source.
+			await waitFor(
+				() => client.directory.snapshot.value?.sessions.some((s) => s.id === last.session.id) === true,
+				"目录出现新分叉",
+			);
+			const directory = client.directory.snapshot.value?.sessions ?? [];
+			expect(directory.find((s) => s.id === before.session.id)?.forkedFrom?.sessionId).toBe("1");
+			expect(directory.find((s) => s.id === "1")?.forkedFrom).toBeUndefined();
+		} finally {
+			await client.close();
+		}
+	}, 60_000);
+
+	it("rejects anchors that are not a clean boundary and sessions that are gone, without creating anything", async () => {
+		const client = await connect(target);
+		try {
+			const { q1, a1 } = await converse(client);
+			const count = () => client.directory.snapshot.value?.sessions.length ?? 0;
+			await waitFor(() => count() >= 1, "目录已加载");
+			const known = count();
+
+			await expect(client.management.forkAt({ sessionId: "1", anchor: "before", entryId: a1.id })).rejects.toThrow(
+				"FORK_POINT_INVALID:",
+			);
+			await expect(client.management.forkAt({ sessionId: "1", anchor: "after", entryId: q1.id })).rejects.toThrow(
+				"FORK_POINT_INVALID:",
+			);
+			await expect(client.management.forkAt({ sessionId: "1", anchor: "after", entryId: 987654 })).rejects.toThrow(
+				"FORK_POINT_INVALID:",
+			);
+			await expect(
+				client.management.forkAt({ sessionId: "999", anchor: "after", entryId: a1.id }),
+			).rejects.toMatchObject({ code: "gone" });
+			await expect(client.management.rename({ sessionId: "999", title: "x" })).rejects.toMatchObject({ code: "gone" });
+			await expect(
+				client.management.forkAt({ sessionId: "abc", anchor: "after", entryId: a1.id }),
+			).rejects.toMatchObject({ code: "invalid" });
+
+			const archived = await client.management.create({});
+			await client.management.archive(archived.id);
+			await expect(client.management.rename({ sessionId: archived.id, title: "x" })).rejects.toMatchObject({
+				code: "gone",
+			});
+			await expect(
+				client.management.forkAt({ sessionId: archived.id, anchor: "after", entryId: a1.id }),
+			).rejects.toMatchObject({ code: "gone" });
+			await waitFor(() => count() === known, "拒绝的请求没有新增会话");
+		} finally {
+			await client.close();
+		}
+	}, 60_000);
+
+	it("forks concurrently at different anchors into independent sessions", async () => {
+		const client = await connect(target);
+		try {
+			const { q1, q2, a1 } = await converse(client);
+			const [one, two, three] = await Promise.all([
+				client.management.forkAt({ sessionId: "1", anchor: "before", entryId: q1.id }),
+				client.management.forkAt({ sessionId: "1", anchor: "after", entryId: a1.id }),
+				client.management.forkAt({ sessionId: "1", anchor: "before", entryId: q2.id }),
+			]);
+			expect(new Set([one.session.id, two.session.id, three.session.id]).size).toBe(3);
+			expect(one.draft).toBe("question one");
+			expect(two.draft).toBeUndefined();
+			expect(three.draft).toBe("question two");
+			expect(textsOf(await client.attach(one.session.id), "user")).toEqual([]);
+			expect(textsOf(await client.attach(two.session.id), "user")).toEqual(["question one"]);
+			expect(textsOf(await client.attach(three.session.id), "assistant")).toEqual(["answer one"]);
+		} finally {
+			await client.close();
+		}
+	}, 60_000);
+
+	it("renames a session, returns the stored title, publishes it and refuses an invalid title", async () => {
+		const client = await connect(target);
+		try {
+			const { chat } = await converse(client);
+			const view = collect(chat.view);
+			const renamed = await client.management.rename({ sessionId: "1", title: "  My \n title  " });
+			expect(renamed.id).toBe("1");
+			expect(renamed.title).toBe("My title");
+			await waitFor(
+				() => client.directory.snapshot.value?.sessions.find((s) => s.id === "1")?.title === "My title",
+				"目录出现新标题",
+			);
+			// A rename neither adds to the conversation nor disturbs it.
+			expect(view[view.length - 1]?.items.length ?? itemsOf(chat).length).toBe(itemsOf(chat).length);
+			expect(textsOf(chat, "user")).toEqual(["question one", "question two"]);
+
+			for (const title of ["", "   ", "x".repeat(81)])
+				await expect(client.management.rename({ sessionId: "1", title })).rejects.toThrow("RENAME_INVALID:");
+			expect(client.directory.snapshot.value?.sessions.find((s) => s.id === "1")?.title).toBe("My title");
+		} finally {
+			await client.close();
+		}
+	}, 60_000);
 });

@@ -9,6 +9,7 @@ type Fixture = {
 	toolNotes: { id: string; text: string }[];
 	errors: { code: string; text: string }[];
 	webErrors: { code: string; text: string }[];
+	webTuiErrors: { code: string; text: string }[];
 	runFailureReasons: string[];
 };
 
@@ -50,7 +51,7 @@ it("keeps tool names with unusual characters intact", () => {
 });
 
 it("maps every error code of the core fixture and keeps the code prefix", () => {
-	for (const { code, text } of [...fixture.errors, ...fixture.webErrors]) {
+	for (const { code, text } of [...fixture.errors, ...fixture.webErrors, ...fixture.webTuiErrors]) {
 		for (const t of [zh, en]) {
 			const mapped = localizeCoreError(text, t);
 			expect(mapped.startsWith(`${code}: `)).toBe(true);

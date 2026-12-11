@@ -1,4 +1,5 @@
-import { byMessage, byVisited, messageTime, sessionName } from "@neko-harness/core/session-display";
+import { truncateToWidth } from "@earendil-works/pi-tui";
+import { byMessage, byVisited, forkSource, messageTime, sessionName } from "@neko-harness/core/session-display";
 import type { NekoSessionSummary } from "@neko-harness/gateway";
 import { formatDateTime, relativeTime } from "./i18n/format.ts";
 import { t } from "./i18n/index.ts";
@@ -25,6 +26,19 @@ export function sessionStatusText(
 	return s.status === "running" ? t("session.running") : s.status === "error" ? t("session.error") : t("session.idle");
 }
 
+/** Row marker of a forked session; it trails the title, so a long title shortens it away before anything else. */
+export const FORK_MARK = "↳";
+/** Keeps "Forked from <name>" on the one detail line a 60-column panel has room for beside the date. */
+const FORK_SOURCE_COLUMNS = 20;
+
+/** "Forked from <source>", or only "Forked session" when the source is not listed (archived). */
+export function forkDetail(session: NekoSessionSummary, all: readonly NekoSessionSummary[]): string {
+	const source = forkSource(session, all);
+	return source === undefined
+		? t("session.forked")
+		: t("session.forkedFrom", { name: truncateToWidth(source, FORK_SOURCE_COLUMNS, "...") });
+}
+
 export function sessionPickerItems(
 	sessions: readonly NekoSessionSummary[],
 	cwd: string,
@@ -42,10 +56,10 @@ export function sessionPickerItems(
 						: undefined;
 		return {
 			value: s.id,
-			label: `${s.id === current ? "* " : ""}${sessionName(s)}`,
+			label: `${s.id === current ? "* " : ""}${sessionName(s)}${s.forkedFrom ? ` ${FORK_MARK}` : ""}`,
 			rightLabel: waitLabel ? `${waitLabel} · ${relativeTime(messageTime(s), now)}` : relativeTime(messageTime(s), now),
 			searchText: `${s.firstPromptPreview} ${s.id}`,
-			description: `${s.model ? `${s.model.provider}/${s.model.modelId}` : t("session.noModel")} | ${sessionStatusText(s)}${s.id === current ? ` | ${t("common.current")}` : ""}\n${formatDateTime(messageTime(s))}`,
+			description: `${s.model ? `${s.model.provider}/${s.model.modelId}` : t("session.noModel")} | ${sessionStatusText(s)}${s.id === current ? ` | ${t("common.current")}` : ""}\n${formatDateTime(messageTime(s))}${s.forkedFrom ? ` | ${forkDetail(s, sessions)}` : ""}`,
 		};
 	});
 }

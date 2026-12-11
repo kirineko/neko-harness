@@ -7,6 +7,7 @@ import type {
 	NekoSkillInfo,
 } from "@neko-harness/core";
 import { ApplicationProtocolError, type UpdateState } from "@neko-harness/core/application-version";
+import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import { downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
 import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
@@ -99,6 +100,8 @@ export type GatewayEvents = {
 	onModels(models: readonly NekoSelectableModel[]): void;
 	onSessionChange(sessionId: string | null): void;
 	onView(view: ChatView | null): void;
+	/** Text a fork gives back for editing; called before the fork is attached so its composer starts with it. */
+	onDraft?(sessionId: string, text: string): void;
 };
 export type GatewayConnectionOptions = {
 	readonly url: string;
@@ -398,6 +401,35 @@ export class GatewayConnection {
 			const created = await this.#management!.create({ cwd: this.#workspace });
 			this.#assert(epoch);
 			await this.#attach(created.id, epoch);
+		});
+	}
+	/**
+	 * Fork the open session at an anchor and move to the fork. Nothing changes unless the server accepted; the original
+	 * session stays as it was and is the one left open when attaching the fork fails.
+	 */
+	async forkSessionAt(sessionId: string, anchor: ForkAnchor): Promise<{ imagesDropped: number }> {
+		let imagesDropped = 0;
+		await this.#operate(async (epoch) => {
+			if (sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChanged"));
+			const forked = await this.#management!.forkAt({ sessionId, anchor: anchor.kind, entryId: anchor.entryId });
+			this.#assert(epoch);
+			// An empty draft (an image-only message) still asks the composer to take focus.
+			if (forked.draft !== undefined) this.#options.events.onDraft?.(forked.session.id, forked.draft);
+			imagesDropped = forked.imagesDropped;
+			try {
+				await this.#attach(forked.session.id, epoch);
+			} catch (error) {
+				await this.#attach(sessionId, epoch).catch(() => {});
+				throw error;
+			}
+		});
+		return { imagesDropped };
+	}
+	/** Rename leaves the open session, the draft and the order alone; the directory update carries the new title. */
+	async renameSession(id: string, title: string): Promise<void> {
+		await this.#operate(async (epoch) => {
+			await this.#management!.rename({ sessionId: id, title });
+			this.#assert(epoch);
 		});
 	}
 	async archiveSession(id: string): Promise<void> {

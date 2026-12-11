@@ -80,6 +80,25 @@ it("encodes and decodes flat NekoSubagent target params round-trip", () => {
 	expect(compile(DirectoryStateSchema).check({ revision: 1, sessions: [{ id: 42 }] })).toBe(false);
 });
 
+it("round-trips the fork source of a directory entry and keeps it optional", () => {
+	const base = {
+		id: "2",
+		workspaceRoot: "/w",
+		lastUsedAt: 1,
+		title: "t",
+		firstPromptPreview: "p",
+		createdAt: 1,
+		lastMessageAt: null,
+		model: null,
+		status: "idle",
+	};
+	const check = compile(DirectoryStateSchema).check;
+	expect(check({ revision: 1, sessions: [base] })).toBe(true);
+	expect(check({ revision: 1, sessions: [{ ...base, forkedFrom: { sessionId: "1", entryId: 7 } }] })).toBe(true);
+	expect(check({ revision: 1, sessions: [{ ...base, forkedFrom: { sessionId: 1, entryId: 7 } }] })).toBe(false);
+	expect(check({ revision: 1, sessions: [{ ...base, forkedFrom: { sessionId: "1", entryId: "7" } }] })).toBe(false);
+});
+
 it("accepts only known default-model sources in states", () => {
 	const state = { effective: { provider: "deepseek", modelId: "deepseek-flash" }, source: "default" };
 	expect(compile(DefaultModelStateSchema).check(state)).toBe(true);

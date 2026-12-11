@@ -52,6 +52,19 @@ type Draft = { text: string; files: Attachment[]; requestId: string };
 const drafts = new Map<string, Draft>();
 const draftListeners = new Set<() => void>();
 const submitting = new Set<string>();
+/** The session whose input takes focus once it is enabled, set by a fork that handed text back. */
+let focusRequest: string | null = null;
+/**
+ * Text a fork gives back goes into that session's draft, unless something is already written there, and the
+ * input takes focus once the session opens. It is never sent.
+ */
+export function seedComposerDraft(sessionId: string, text: string): void {
+	const draft = drafts.get(sessionId);
+	if (draft && (draft.text.trim() !== "" || draft.files.length > 0)) return;
+	drafts.set(sessionId, { text, files: draft?.files ?? [], requestId: crypto.randomUUID() });
+	focusRequest = sessionId;
+	for (const listener of draftListeners) listener();
+}
 /** Whether the user is composing here (a non-empty draft or the input has focus); a question card then stays folded. */
 export function composerEngaged(sessionId: string): boolean {
 	const draft = drafts.get(sessionId);
@@ -219,6 +232,14 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const current = useRef(draft);
 	current.current = draft;
+	// The input is disabled while the fork is still being opened, so focus waits until it is enabled.
+	useEffect(() => {
+		const el = textarea.current;
+		if (props.disabled || focusRequest !== props.sessionId || !el) return;
+		focusRequest = null;
+		el.focus();
+		el.setSelectionRange(el.value.length, el.value.length);
+	}, [props.disabled, props.sessionId]);
 	const locked = useRef(false);
 	const history = useMemo(() => promptHistory(view?.items ?? []), [view?.items]);
 	const browse = useRef<HistoryBrowse | null>(null);

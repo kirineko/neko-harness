@@ -53,8 +53,8 @@
 - [ ] 为非 `127.0.0.1` 绑定的网关 WebSocket（[`packages/gateway/src/ws-listener.ts`](../packages/gateway/src/ws-listener.ts)）补充认证 Token 保护。
 
 ### 2. 历史点分叉（Fork at Entry）、对话回溯（Rewind）与文件级 Checkpoint
-- [ ] 扩展 [`packages/core/src/runtime.ts`](../packages/core/src/runtime.ts) 的 `forkConversation(id, atEntryId?)`，支持从任意历史轮次分叉（不再局限于最新条目），并在 Web / Desktop 侧补齐分叉与会话手动重命名入口。
-- [ ] 利用 `pi-durable` 已有 `rewindable` 文档与 `snapshotAsOf()` 能力，建立对话级 Rewind 流程。
+- [x] 扩展 [`packages/core/src/runtime.ts`](../packages/core/src/runtime.ts)，支持从任意历史条目分叉（用户消息 `before`、助手最终回答 `after`，不再局限于最新条目），并在 Web / Desktop 与 TUI（`/rewind`）补齐分叉入口，以及会话手动重命名（Web 会话菜单、TUI `/rename`；手动标题锁定自动命名）。变更 `fork-at-entry`，网关应用协议 19。
+- [x] 对话级 Rewind 以「按锚点分叉」实现：新会话停在所选消息之前并回填原文（图片不恢复），原会话保持完整，只回退对话、不还原磁盘文件。不做原地 `snapshotAsOf()` 回退。
 - [ ] 引入不污染用户提交历史的文件级 Checkpoint（例如基于 Git shadow tree / `git write-tree`），在每轮写操作前记录快照，支持一键回溯对话与磁盘文件（同时覆盖 `edit`、`write` 与 `bash` 改动）。
 
 ### 3. Headless / 非交互 CLI 模式（`neko run` / `-p` / `--json`）
@@ -154,7 +154,7 @@
 
 | 能力 | Core / Gateway | TUI | Web / Desktop | Mobile |
 | --- | --- | --- | --- | --- |
-| 会话分叉（Fork） | 仅末尾分叉 | 已支持（`/fork`） | 缺失 | 不提供（按设计） |
+| 会话分叉（Fork）与重命名 | 已支持按锚点分叉与手动重命名 | 已支持（`/fork`、`/rewind`、`/rename`） | 已支持（分叉按钮、会话菜单重命名） | 不提供（按设计） |
 | 工作区浏览与改动 Diff | 已支持（仅 `edit`/`write`） | 缺失 | 已支持 | 缺失 |
 | 自定义模型 / MCP 完整增删改 | 已支持 | 仅启停/密钥/重连 | 已支持 | 不提供 |
 | 全局 Token / 费用统计 | 已实现（`globalUsage`） | 仅单会话页脚 | 仅单会话栏 | 仅单会话快照 |

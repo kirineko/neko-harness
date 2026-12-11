@@ -1,4 +1,5 @@
 import type { SubagentSummary } from "@neko-harness/core";
+import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApprovalInbox } from "../components/approval-inbox";
 import { Composer } from "../components/composer";
@@ -15,6 +16,7 @@ import { TopBar } from "../components/top-bar";
 import { WorkspacePanel } from "../components/workspace-panel";
 import { useAwaitingTitle } from "../lib/awaiting-title";
 import { appActions, reportError } from "../lib/bootstrap";
+import { localizeCoreError } from "../lib/i18n/core-text.ts";
 import { useT } from "../lib/i18n/index.ts";
 import { questionState, todoState } from "../lib/interactions";
 import { MOBILE_QUERY } from "../lib/layout";
@@ -153,6 +155,26 @@ export function ChatPage() {
 	const approvalInPanel = narrow && subagentOpen;
 	const busy = view?.busy ?? false;
 	const status = view?.status ?? null;
+	// Held in a ref as well as in `operating`: two quick clicks arrive before the store has re-rendered the buttons.
+	const forking = useRef(false);
+	const forkAt = (anchor: ForkAnchor) => {
+		if (!currentSessionId || forking.current) return;
+		forking.current = true;
+		void appActions
+			.forkSessionAt(currentSessionId, anchor)
+			.then(({ imagesDropped }) => {
+				if (imagesDropped > 0) storeActions.notice({ level: "info", text: t("message.fork.imagesNotRestored") });
+			})
+			.catch((error: unknown) =>
+				storeActions.notice({
+					level: "error",
+					text: localizeCoreError(error instanceof Error ? error.message : String(error)),
+				}),
+			)
+			.finally(() => {
+				forking.current = false;
+			});
+	};
 
 	return (
 		<div className="flex h-dvh">
@@ -225,7 +247,12 @@ export function ChatPage() {
 							</button>
 						</div>
 					) : (
-						<MessageList view={view} busy={busy} onSubagent={selectAgent} />
+						<MessageList
+							view={view}
+							busy={busy}
+							onSubagent={selectAgent}
+							fork={currentSessionId ? { onFork: forkAt, disabled: phase !== "ready" || operating } : undefined}
+						/>
 					)}
 					{/* Gives way last: the todo panel and the message list shrink first, then this stack scrolls. */}
 					<div

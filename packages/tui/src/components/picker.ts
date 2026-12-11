@@ -55,6 +55,8 @@ export class PickerPanel implements Component {
 	listKey: ((data: string, value: string | undefined) => boolean) | undefined;
 	/** Ready-state footer replacing the default select hints (e.g. extra `D` key). Reset when the panel closes. */
 	help: string | undefined;
+	/** Set while a step that cannot be recalled runs: every key, Esc included, is ignored. Reset when the panel closes. */
+	locked = false;
 	search = newFilterInput();
 	#items: readonly PickerItem[] = [];
 	#index = 0;
@@ -136,6 +138,7 @@ export class PickerPanel implements Component {
 		this.emptyText = undefined;
 		this.groupedFilter = false;
 		this.help = undefined;
+		this.locked = false;
 		this.#hint = "";
 		this.listKey = undefined;
 		++this.#generation;
@@ -196,7 +199,7 @@ export class PickerPanel implements Component {
 		if (items[this.#index]?.header) this.#index = this.#firstSelectable(items);
 	}
 	handleInput(data: string): void {
-		if (isKeyRelease(data)) return;
+		if (isKeyRelease(data) || this.locked) return;
 		if (this.agentNavigation && matchesKey(data, "left")) {
 			this.close();
 			return;

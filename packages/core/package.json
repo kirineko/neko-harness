@@ -24,6 +24,11 @@
 			"types": "./dist/session-display.d.ts",
 			"import": "./dist/session-display.js"
 		},
+		"./fork-anchor": {
+			"neko-source": "./src/fork-anchor.ts",
+			"types": "./dist/fork-anchor.d.ts",
+			"import": "./dist/fork-anchor.js"
+		},
 		"./image-transfer": {
 			"neko-source": "./src/image-transfer.ts",
 			"types": "./dist/image-transfer.d.ts",

@@ -1624,6 +1624,12 @@ body.is-resizing-panel * {
 	.session-dot.is-waiting {
 		background: var(--color-tianyi-600);
 	}
+	.session-fork {
+		display: inline-flex;
+		vertical-align: -0.1em;
+		margin-left: 6px;
+		color: var(--color-ink-500);
+	}
 	.session-scroll {
 		flex: 1;
 		min-height: 0;
@@ -1941,6 +1947,11 @@ body.is-resizing-panel * {
 		background: var(--color-surface);
 		font-weight: 500;
 		color: var(--color-ink-700);
+	}
+	/* .btn-primary 只定颜色；对话框按钮行里与 .btn-outline 同一内边距，否则保存按钮会缩成一小块 */
+	.actions .btn-primary {
+		padding: 6px 12px;
+		font-weight: 500;
 	}
 	.btn-outline:hover:not(:disabled) {
 		background: var(--color-sakura-50);

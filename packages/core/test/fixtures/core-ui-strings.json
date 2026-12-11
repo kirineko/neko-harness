@@ -1,5 +1,5 @@
 {
-	"$comment": "Exact English strings core sends to the frontends (webErrors: only the Web client shows and maps them). Pinned by packages/core/test/core-ui-strings.test.ts; Web, TUI and Mobile map them to the UI language.",
+	"$comment": "Exact English strings core sends to the frontends (webErrors: only the Web client shows and maps them; webTuiErrors: the Web client and the TUI do, Mobile does not). Pinned by packages/core/test/core-ui-strings.test.ts; Web, TUI and Mobile map them to the UI language.",
 	"status": [
 		{
 			"id": "thinking",
@@ -74,6 +74,16 @@
 		{
 			"code": "WORKSPACE_BUSY",
 			"text": "WORKSPACE_BUSY: Stop or finish the running sessions of this workspace first."
+		}
+	],
+	"webTuiErrors": [
+		{
+			"code": "FORK_POINT_INVALID",
+			"text": "FORK_POINT_INVALID: This point cannot be used to fork the conversation."
+		},
+		{
+			"code": "RENAME_INVALID",
+			"text": "RENAME_INVALID: The title must be 1 to 80 characters."
 		}
 	],
 	"runFailureReasons": [

@@ -26,6 +26,27 @@ const clip = (text: string) => {
 	return chars.length > QUEUED_PREVIEW_CHARS ? `${chars.slice(0, QUEUED_PREVIEW_CHARS - 1).join("")}…` : chars.join("");
 };
 
+/**
+ * What the user originally typed for one input, from its message content and saved `InputData`: a skill call is
+ * restored as `/skill:<name> <args>`, the default image prompt the system added is not part of the text, and
+ * images are only counted. Shared by queued-input withdrawal and fork-at-entry so both give the same text.
+ */
+export function userInputDraft(
+	content: unknown,
+	data: InputData,
+): { text: string; images: number; skill?: { name: string; args: string } } {
+	const defaultPrompt = Array.isArray(content)
+		? savedDefaultImagePrompt(content as never, data.defaultImagePrompt)
+		: undefined;
+	const body = defaultPrompt && Array.isArray(content) ? content.slice(1) : content;
+	const skill = data.skill ? { name: data.skill.name, args: data.skill.args } : undefined;
+	return {
+		text: skill ? `/skill:${skill.name}${skill.args ? ` ${skill.args}` : ""}` : textOf(body),
+		images: data.images?.length ?? 0,
+		...(skill ? { skill } : {}),
+	};
+}
+
 /** A queued user input with its full text; system inputs (job reports, subagent rounds) and writes are `undefined`. */
 export function queuedUserInput(raw: unknown): (Omit<QueuedInput, "preview"> & { text: string }) | undefined {
 	const item = raw as { id: number; mode: string; content?: unknown; entry?: { kind?: string; data?: unknown } };
@@ -33,18 +54,7 @@ export function queuedUserInput(raw: unknown): (Omit<QueuedInput, "preview"> & {
 	if (item.entry?.kind !== NekoInput.kind) return undefined;
 	const data = item.entry.data as InputData | undefined;
 	if (!data || data.jobReport || data.planDecision || data.subagentRoundId) return undefined;
-	const defaultPrompt = Array.isArray(item.content)
-		? savedDefaultImagePrompt(item.content as never, data.defaultImagePrompt)
-		: undefined;
-	const content = defaultPrompt && Array.isArray(item.content) ? item.content.slice(1) : item.content;
-	const skill = data.skill ? { name: data.skill.name, args: data.skill.args } : undefined;
-	return {
-		id: item.id,
-		mode: item.mode,
-		text: skill ? `/skill:${skill.name}${skill.args ? ` ${skill.args}` : ""}` : textOf(content),
-		images: data.images?.length ?? 0,
-		...(skill ? { skill } : {}),
-	};
+	return { id: item.id, mode: item.mode, ...userInputDraft(item.content, data) };
 }
 
 /** User inputs of `pi.inbox` in acceptance order, with a bounded preview. */

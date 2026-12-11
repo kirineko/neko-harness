@@ -32,6 +32,8 @@ export const commands = (): SlashCommand[] => [
 	{ name: "language", description: t("command.language") },
 	{ name: "think", description: t("command.think") },
 	{ name: "fork", description: t("command.fork") },
+	{ name: "rewind", description: t("command.rewind") },
+	{ name: "rename", description: t("command.rename") },
 	{ name: "archive", description: t("command.archive") },
 	{ name: "skills", description: t("command.skills") },
 ];

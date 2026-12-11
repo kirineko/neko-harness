@@ -25,6 +25,8 @@ import {
 	configure,
 	createRegistry,
 	defineDoc,
+	type EntryId,
+	type EntryRecord,
 	type Extension,
 	Harness,
 	InboxDoc,
@@ -89,6 +91,8 @@ import {
 } from "./custom-provider-manager.ts";
 import type { CustomProvidersSnapshot, DiscoverModelsResult } from "./custom-providers.ts";
 import { type ChangeDetail, type ChangeList, type ChangeSummary, ChangeTracker } from "./file-changes.ts";
+import type { ForkAnchor } from "./fork-anchor.ts";
+import { type ForkPoint, resolveForkPoint } from "./fork-point.ts";
 import { ImageDetails } from "./image-metadata.ts";
 import { addDefaultImagePrompt } from "./image-prompt.ts";
 import { imagePrompt, prepareInput } from "./images.ts";
@@ -425,6 +429,8 @@ export type NekoConversationInfo = {
 	readonly awaitingPlan: boolean;
 	/** One or more tool calls of this session wait for approval. */
 	readonly awaitingApproval: boolean;
+	/** The conversation this one was forked from, and the last entry it inherited; absent on conversations that are not forks. */
+	readonly forkedFrom?: { readonly sessionId: string; readonly entryId: number };
 };
 
 /** A chat model offered by the runtime's Models registry, for frontend selectors. */
@@ -617,6 +623,22 @@ export type NekoRuntime = {
 	removeWorkspace(path: string): Promise<void>;
 	touchConversation(id: ConversationId): Promise<void>;
 	forkConversation(id: ConversationId): Promise<NekoSession>;
+	/**
+	 * Fork at a history point: `before` a user message (its text comes back in `restored` for the input box) or
+	 * `after` a finished assistant answer. Rejects with `FORK_POINT_INVALID` unless the point is a complete turn
+	 * boundary; before the first user message the result is an empty copy. Only the conversation is rewound, never
+	 * files on disk.
+	 */
+	forkConversationAt(
+		id: ConversationId,
+		anchor: ForkAnchor,
+	): Promise<{ session: NekoSession; restored?: ForkPoint["restored"] }>;
+	/**
+	 * Set a manual title and lock it against automatic naming; allowed while the conversation runs and without
+	 * changing its order. Rejects with `RENAME_INVALID` for an empty or over-long title, and for a conversation that
+	 * is unknown, archived or a sub-agent's.
+	 */
+	renameConversation(id: ConversationId, title: string): Promise<void>;
 	/** Create a new ownerless conversation; starts as a copy of the runtime's model/thinking/cwd choices. */
 	createConversation(options?: NekoCreateConversationOptions): Promise<NekoSession>;
 	/** Acquire a session by id; `undefined` for unknown or archived conversations. */
@@ -1682,6 +1704,158 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		}
 	}
 
+	/**
+	 * Fork `id` into a new ownerless conversation. Without an anchor it copies through the newest entry; with one,
+	 * `resolveForkPoint` decides the cut from the same transaction snapshot that is copied, so the point cannot
+	 * go stale between validation and creation.
+	 */
+	const forkAtPoint = async (
+		id: ConversationId,
+		anchor?: ForkAnchor,
+	): Promise<{ session: NekoSession; restored?: ForkPoint["restored"] }> => {
+		const source = await sessionFor(id);
+		const agent = await source.conversation.agent(context);
+		await registerWorkspace(savedWorkspace(agent.cwd), false);
+		const newest = anchor === undefined ? await source.conversation.entries({}, 1, undefined, context) : undefined;
+		let restored: ForkPoint["restored"];
+		let atPoint = false;
+		const childId = await harness.commit(async (tx) => {
+			let at: EntryId | undefined = newest?.items[0]?.id;
+			restored = undefined;
+			if (anchor) {
+				// Newest first through the anchor; ids are global, so the scan (not arithmetic) finds the previous entry.
+				const entries: EntryRecord[] = [];
+				let entryCursor: Cursor | undefined;
+				do {
+					const page = await tx.scanEntries(
+						{ conversationId: id, maxEntryId: anchor.entryId as EntryId },
+						100,
+						entryCursor,
+					);
+					entries.push(...page.items);
+					entryCursor = page.next;
+				} while (entryCursor);
+				const point = resolveForkPoint(anchor, entries);
+				at = point.at as EntryId | undefined;
+				restored = point.restored;
+			}
+			atPoint = anchor !== undefined && at !== undefined;
+			const inherited: import("./subagents.ts").Delegation[] = [];
+			if (at !== undefined) {
+				const references = await refreshDelegations(tx, id);
+				const calls = new Set<string>();
+				let cursor: import("@earendil-works/pi-durable").Cursor | undefined;
+				do {
+					const page = await tx.scanEntries({ conversationId: id, maxEntryId: at }, 100, cursor);
+					for (const entry of page.items)
+						for (const message of entry.model ?? []) {
+							if (message.role === "assistant")
+								for (const block of message.content) {
+									if (block.type === "toolCall") calls.add(block.id);
+								}
+						}
+					cursor = page.next;
+				} while (cursor);
+				// A sub-agent keeps one conversation across its rounds, so the fork freezes its history at the end of the
+				// last round the retained transcript called; the first later round's start marks that end. A round whose
+				// input was never written (cancelled while queued) adds nothing to the child and marks no start, so it is
+				// skipped. Without a later round the child's newest entry and current usage are the end.
+				const frozen = new Map<number, { through: number; state: UsageState; bounded: boolean }>();
+				for (const reference of references) {
+					if (!calls.has(reference.callId)) continue;
+					let snapshot = frozen.get(reference.childId);
+					if (!snapshot) {
+						const childId = reference.childId as ConversationId;
+						const later = references
+							.filter((r) => r.childId === reference.childId && !calls.has(r.callId) && r.inputEntryId !== undefined)
+							.sort((a, b) => a.taskId - b.taskId)[0];
+						const bounded = later?.inputEntryId !== undefined && later.usageStart !== undefined;
+						let through: number;
+						if (bounded) {
+							const before = await tx.scanEntries(
+								{ conversationId: childId, maxEntryId: later.inputEntryId as EntryId },
+								2,
+							);
+							through = before.items.find((entry) => entry.id < later.inputEntryId!)?.id ?? 0;
+						} else {
+							through = (await tx.scanEntries({ conversationId: childId }, 1)).items[0]?.id ?? 0;
+						}
+						snapshot = {
+							through,
+							state: bounded
+								? JSON.parse(JSON.stringify(later.usageStart))
+								: JSON.parse(JSON.stringify(await tx.doc(UsageDoc, childId))),
+							bounded,
+						};
+						frozen.set(reference.childId, snapshot);
+					}
+					const usage = totalUsage(snapshot.state);
+					const totals = {
+						input: usage.input,
+						output: usage.output,
+						cacheRead: usage.cacheRead,
+						cacheWrite: usage.cacheWrite,
+						cost: usage.cost.total,
+					};
+					inherited.push({
+						...reference,
+						historyThrough: Math.min(reference.historyThrough ?? snapshot.through, snapshot.through),
+						roundUsage:
+							reference.roundUsage ??
+							(reference.usageStart
+								? subagentUsageTotals(subtractSubagentUsage(snapshot.state, reference.usageStart))
+								: null),
+						historyUsage: snapshot.bounded ? totals : (reference.historyUsage ?? totals),
+					});
+				}
+			}
+			// A fork with history keeps the source's name; read before the first table write of this transaction.
+			const sourceMetadata = at === undefined ? undefined : await tx.doc(SessionMetadataDoc, id);
+			const inheritedName =
+				sourceMetadata === undefined
+					? undefined
+					: {
+							title: sourceMetadata.title || sourceMetadata.firstPromptPreview,
+							firstPromptPreview: sourceMetadata.firstPromptPreview,
+							titleLocked: sourceMetadata.titleLocked === true,
+						};
+			// Pi transactions require table reads before the first table write.
+			const child =
+				at === undefined
+					? await tx.createConversation({ ownership: { kind: "ownerless" } })
+					: await tx.forkConversation(id, at, { ownership: { kind: "ownerless" } });
+			(await tx.doc(DelegationsDoc, child.id)).items = inherited;
+			// A fork with history gets the mode as of its fork point (the document is rewindable); an empty copy
+			// has no history to carry it, so it takes the source's current mode.
+			if (at === undefined) {
+				(await tx.doc(CodemodeDoc, child.id)).mode = (await tx.doc(CodemodeDoc, id)).mode;
+				const srcPerm = await tx.doc(SessionPermissionsDoc, id);
+				const dstPerm = await tx.doc(SessionPermissionsDoc, child.id);
+				dstPerm.mode = srcPerm.mode;
+				dstPerm.allow = [...srcPerm.allow];
+			}
+			if (inheritedName) {
+				const doc = await tx.doc(SessionMetadataDoc, child.id);
+				doc.title = inheritedName.title;
+				doc.firstPromptPreview = inheritedName.firstPromptPreview;
+				if (inheritedName.titleLocked) doc.titleLocked = true;
+				doc.naming = "ready";
+			}
+			return child.id;
+		}, context);
+		const child = (await harness.conversation(childId, context))!;
+		// A fork at a history point already carries the model and thinking level of that point; the source's current
+		// ones (it may have switched since) apply only to a tail fork and to an empty copy, which have no point to carry.
+		await child.configure(
+			atPoint
+				? { cwd: savedWorkspace(agent.cwd) }
+				: { model: agent.model, thinkingLevel: agent.thinkingLevel, cwd: savedWorkspace(agent.cwd) },
+			context,
+		);
+		await metadata.initialize(child.id);
+		await touchConversation(child.id);
+		return { session: makeSession(child), ...(restored ? { restored } : {}) };
+	};
 	return {
 		context,
 		async compact(instructions, id) {
@@ -1709,91 +1883,13 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			return [...((await harness.snapshot(WorkspacesDoc, conversation.id, context))?.items ?? [])];
 		},
 		async forkConversation(id) {
-			const source = await sessionFor(id);
-			const agent = await source.conversation.agent(context);
-			await registerWorkspace(savedWorkspace(agent.cwd), false);
-			const newest = await source.conversation.entries({}, 1, undefined, context);
-			const at = newest.items[0]?.id;
-			const sourceMetadata = at === undefined ? undefined : await harness.snapshot(SessionMetadataDoc, id, context);
-			const childId = await harness.commit(async (tx) => {
-				const inherited: import("./subagents.ts").Delegation[] = [];
-				if (at !== undefined) {
-					const references = await refreshDelegations(tx, id);
-					const calls = new Set<string>();
-					let cursor: import("@earendil-works/pi-durable").Cursor | undefined;
-					do {
-						const page = await tx.scanEntries({ conversationId: id, maxEntryId: at }, 100, cursor);
-						for (const entry of page.items)
-							for (const message of entry.model ?? []) {
-								if (message.role === "assistant")
-									for (const block of message.content) {
-										if (block.type === "toolCall") calls.add(block.id);
-									}
-							}
-						cursor = page.next;
-					} while (cursor);
-					const frozen = new Map<number, { through: number; state: UsageState }>();
-					for (const reference of references) {
-						if (!calls.has(reference.callId)) continue;
-						let snapshot = frozen.get(reference.childId);
-						if (!snapshot) {
-							const latest = await tx.scanEntries({ conversationId: reference.childId as ConversationId }, 1);
-							snapshot = {
-								through: latest.items[0]?.id ?? 0,
-								state: JSON.parse(JSON.stringify(await tx.doc(UsageDoc, reference.childId as ConversationId))),
-							};
-							frozen.set(reference.childId, snapshot);
-						}
-						const usage = totalUsage(snapshot.state);
-						inherited.push({
-							...reference,
-							historyThrough: reference.historyThrough ?? snapshot.through,
-							roundUsage:
-								reference.roundUsage ??
-								(reference.usageStart
-									? subagentUsageTotals(subtractSubagentUsage(snapshot.state, reference.usageStart))
-									: null),
-							historyUsage: reference.historyUsage ?? {
-								input: usage.input,
-								output: usage.output,
-								cacheRead: usage.cacheRead,
-								cacheWrite: usage.cacheWrite,
-								cost: usage.cost.total,
-							},
-						});
-					}
-				}
-				// Pi transactions require table reads before the first table write.
-				const child =
-					at === undefined
-						? await tx.createConversation({ ownership: { kind: "ownerless" } })
-						: await tx.forkConversation(id, at, { ownership: { kind: "ownerless" } });
-				(await tx.doc(DelegationsDoc, child.id)).items = inherited;
-				// A fork with history gets the mode as of its fork point (the document is rewindable); an empty copy
-				// has no history to carry it, so it takes the source's current mode.
-				if (at === undefined) {
-					(await tx.doc(CodemodeDoc, child.id)).mode = (await tx.doc(CodemodeDoc, id)).mode;
-					const srcPerm = await tx.doc(SessionPermissionsDoc, id);
-					const dstPerm = await tx.doc(SessionPermissionsDoc, child.id);
-					dstPerm.mode = srcPerm.mode;
-					dstPerm.allow = [...srcPerm.allow];
-				}
-				if (sourceMetadata) {
-					const doc = await tx.doc(SessionMetadataDoc, child.id);
-					doc.title = sourceMetadata.title || sourceMetadata.firstPromptPreview;
-					doc.firstPromptPreview = sourceMetadata.firstPromptPreview;
-					doc.naming = "ready";
-				}
-				return child.id;
-			}, context);
-			const child = (await harness.conversation(childId, context))!;
-			await child.configure(
-				{ model: agent.model, thinkingLevel: agent.thinkingLevel, cwd: savedWorkspace(agent.cwd) },
-				context,
-			);
-			await metadata.initialize(child.id);
-			await touchConversation(child.id);
-			return makeSession(child);
+			return (await forkAtPoint(id)).session;
+		},
+		forkConversationAt: (id, anchor) => forkAtPoint(id, anchor),
+		async renameConversation(id, title) {
+			if (!(await getConversation(id)))
+				throw new Error(`Conversation ${id} is not available (unknown, archived or a sub-agent).`);
+			await metadata.rename(id, title);
 		},
 		harness,
 		approvals,
@@ -1848,6 +1944,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 						archived: false,
 						workspaceRoot,
 						lastUsedAt: (await harness.snapshot(ActivityDoc, record.id, context))?.lastUsedAt ?? 0,
+						...(record.parent
+							? { forkedFrom: { sessionId: String(record.parent.conversationId), entryId: Number(record.parent.at) } }
+							: {}),
 					});
 				}
 			}

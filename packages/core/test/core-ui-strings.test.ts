@@ -4,10 +4,12 @@ import type { ConversationView } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
+import { FORK_POINT_INVALID } from "../src/fork-point.ts";
 import { createNekoRuntime } from "../src/index.ts";
 import { PLAN_BUSY } from "../src/plan.ts";
 import { projectChatView } from "../src/projection.ts";
 import { CONTINUE_BUSY, CONTINUE_UNAVAILABLE, RUN_FAILURE_REASONS } from "../src/run-failure.ts";
+import { RENAME_INVALID } from "../src/session-metadata.ts";
 import { WORKSPACE_BUSY, WORKSPACE_LAST, WORKSPACE_UNKNOWN } from "../src/workspace.ts";
 
 interface Sample {
@@ -21,6 +23,7 @@ const fixture = JSON.parse(readFileSync(new URL("./fixtures/core-ui-strings.json
 	toolNotes: Sample[];
 	errors: { code: string; text: string }[];
 	webErrors: { code: string; text: string }[];
+	webTuiErrors: { code: string; text: string }[];
 	runFailureReasons: string[];
 };
 
@@ -132,7 +135,9 @@ describe("core UI strings contract", () => {
 		messages.set("WORKSPACE_UNKNOWN", WORKSPACE_UNKNOWN);
 		messages.set("WORKSPACE_LAST", WORKSPACE_LAST);
 		messages.set("WORKSPACE_BUSY", WORKSPACE_BUSY);
-		for (const { code, text } of [...fixture.errors, ...fixture.webErrors]) {
+		messages.set("FORK_POINT_INVALID", FORK_POINT_INVALID);
+		messages.set("RENAME_INVALID", RENAME_INVALID);
+		for (const { code, text } of [...fixture.errors, ...fixture.webErrors, ...fixture.webTuiErrors]) {
 			expect(messages.get(code)).toBe(text);
 			expect(text.startsWith(`${code}:`)).toBe(true);
 		}

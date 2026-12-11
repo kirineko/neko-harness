@@ -69,6 +69,8 @@ Keys can come from environment variables instead (`DEEPSEEK_API_KEY`, `OPENROUTE
 - Removing a project only hides it and its sessions from the list: no files are deleted, and adding the same directory again brings them back. The directory the web server started in, the last remaining project and any project with a running session (or one waiting for an answer or plan decision) cannot be removed.
 - Type `@` to reference a file or directory. Images: `Ctrl+V` in the TUI (`Alt+V` on Windows and WSL, where the terminal handles paste itself); paste, drop or pick files in the web UI. Whether a model accepts images depends on the model.
 - Sessions: `/new` and `/sessions` in the TUI, the sidebar in the web UI; `/fork` and `/archive` in the TUI, archive from the web sidebar.
+- Fork and rewind: fork a session at any of your messages or finished answers — use the fork button on a message or answer in the web UI, or `/rewind` in the TUI. Forking at one of your messages starts the fork just before it and puts its text back in the composer, unsent (images are not restored); forking at an answer keeps that answer. The original session is untouched, and forked sessions carry a fork marker in the list. This rewinds the conversation only: files on disk are not restored. The gateway protocol changed with this feature, so restart a running gateway (`neko serve`) after upgrading.
+- Rename: `/rename <title>` in the TUI, **Rename** in the web session menu. A manual title is kept — automatic naming never replaces it — and the list order does not change.
 
 ### Conversation and queue
 
@@ -106,6 +108,8 @@ The web UI is available in Chinese (default) and English: switch it in **Setting
 | --- | --- |
 | `/login`, `/model`, `/think` | providers and keys, model, thinking level |
 | `/new`, `/sessions`, `/fork`, `/archive` | sessions |
+| `/rewind` | fork at one of your messages or answers (conversation only, files on disk are not restored) |
+| `/rename <title>` | set a manual session title |
 | `/compact`, `/context` | compaction, pruning and their settings |
 | `/continue` | run again on the same context after a run that ended without an answer (the web UI shows a **Continue** button) |
 | `/codemode` | codemode mode (off, on, only) for new sessions |

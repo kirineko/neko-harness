@@ -1,3 +1,4 @@
+import { MANUAL_TITLE_MAX_CHARS } from "@neko-harness/core/session-display";
 import { getT, type Translate } from "./index.ts";
 
 /**
@@ -48,6 +49,8 @@ const ERROR_RULES: Record<string, Rule> = {
 	WORKSPACE_UNKNOWN: { pattern: /^/, render: (t) => t("core.error.workspaceUnknown") },
 	WORKSPACE_LAST: { pattern: /^/, render: (t) => t("core.error.workspaceLast") },
 	WORKSPACE_BUSY: { pattern: /^/, render: (t) => t("core.error.workspaceBusy") },
+	FORK_POINT_INVALID: { pattern: /^/, render: (t) => t("core.error.forkPointInvalid") },
+	RENAME_INVALID: { pattern: /^/, render: (t) => t("core.error.renameInvalid", { max: MANUAL_TITLE_MAX_CHARS }) },
 };
 
 const CODE_PREFIX = /^([A-Z][A-Z_]+): ([\s\S]*)$/;

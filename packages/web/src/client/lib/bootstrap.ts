@@ -1,5 +1,6 @@
 import type { NekoConversationChange, NekoModelRef, NekoSkillInfo } from "@neko-harness/core";
 import { ApplicationProtocolError } from "@neko-harness/core/application-version";
+import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import type { ImageFile } from "@neko-harness/core/image-transfer";
 import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
@@ -93,8 +94,13 @@ export async function fetchGatewayInfo(): Promise<GatewayInfo> {
 
 let connection: GatewayConnection | undefined;
 
+export type StartOptions = {
+	/** 把分叉回填的文本写入该会话的输入草稿；草稿属于组件层，由 main.tsx 注入。 */
+	seedDraft?: (sessionId: string, text: string) => void;
+};
+
 /** 启动连接；供 main.tsx 模块级调用一次。 */
-export function startNekoApp(): void {
+export function startNekoApp(options: StartOptions = {}): void {
 	const desktop = getDesktopBridge();
 	if (desktop !== null) {
 		const unsubscribe = desktop.subscribeUpdateState((snapshot) => {
@@ -154,6 +160,7 @@ export function startNekoApp(): void {
 				onModels: storeActions.setModels,
 				onSessionChange: storeActions.setSession,
 				onView: storeActions.setView,
+				...(options.seedDraft ? { onDraft: options.seedDraft } : {}),
 			},
 		});
 		await connection.start();
@@ -406,6 +413,12 @@ export const appActions = {
 	},
 	archiveSession(sessionId: string): Promise<void> {
 		return requireConnection().archiveSession(sessionId);
+	},
+	forkSessionAt(sessionId: string, anchor: ForkAnchor) {
+		return requireConnection().forkSessionAt(sessionId, anchor);
+	},
+	renameSession(sessionId: string, title: string): Promise<void> {
+		return requireConnection().renameSession(sessionId, title);
 	},
 };
 function requireConnection(): GatewayConnection {

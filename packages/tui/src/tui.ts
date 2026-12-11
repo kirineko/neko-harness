@@ -19,6 +19,7 @@ import type {
 } from "@neko-harness/core";
 import { normalizeWorkspace } from "@neko-harness/core";
 import { installedVersion } from "@neko-harness/core/application-updates";
+import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import { compactInstructions, downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
 import { promptHistory } from "@neko-harness/core/input-history";
 import { sessionName } from "@neko-harness/core/session-display";
@@ -75,6 +76,8 @@ import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
 import { canAutoOpen, QuestionDock } from "./question-dock.ts";
 import { QueueRow, queueKeyAction, restoreText, steerNotice, withdrawNotice } from "./queue-ui.ts";
+import { renameSession } from "./rename-ui.ts";
+import { applyRewind, openRewindPanel, type RewindPanelState } from "./rewind-ui.ts";
 import { continueCommand, RunFailureRow } from "./run-failure-ui.ts";
 import { openSearchPanel } from "./search-ui.ts";
 import { createShellNotifier } from "./shell-notice.ts";
@@ -180,6 +183,7 @@ class NekoTuiApp {
 	#mcpStop: (() => void) | undefined;
 	#networkStop: (() => void) | undefined;
 	#modelStop: (() => void) | undefined;
+	#rewindStop: (() => void) | undefined;
 	#agentDetails = new Map<string, SubagentDetail>();
 	#sessionId = "";
 	#viewUnsubscribe: (() => void) | undefined;
@@ -267,6 +271,8 @@ class NekoTuiApp {
 				this.#networkStop = undefined;
 				this.#modelStop?.();
 				this.#modelStop = undefined;
+				this.#rewindStop?.();
+				this.#rewindStop = undefined;
 				clearInterval(this.#sessionPanelTimer);
 				this.#sessionPanelTimer = undefined;
 				this.#ui.setFocus(this.#question.open ? this.#question : this.#plan.open ? this.#plan : this.#editor);
@@ -508,7 +514,7 @@ class NekoTuiApp {
 
 	/**
 	 * Enter 提交。空闲：正常提交；忙碌：steer（插入当前工具轮之后）。
-	 * 斜杠命令：/exit、/quit、/sessions、/model、/think <level>、/fork、/archive。
+	 * 斜杠命令：/exit、/quit、/sessions、/model、/think <level>、/fork、/rewind、/rename <title>、/archive。
 	 */
 	submit(text: string): void {
 		const trimmed = text.trim();
@@ -647,6 +653,14 @@ class NekoTuiApp {
 		}
 		if (trimmed === "/fork") {
 			void this.#manage(() => this.forkSession());
+			return;
+		}
+		if (trimmed === "/rewind" || trimmed.startsWith("/rewind ")) {
+			this.#showRewind();
+			return;
+		}
+		if (trimmed === "/rename" || trimmed.startsWith("/rename ")) {
+			void this.#renameSession(trimmed.slice("/rename".length).trim());
 			return;
 		}
 		if (trimmed === "/archive") {
@@ -928,6 +942,49 @@ class NekoTuiApp {
 	async forkSession(): Promise<void> {
 		const forked = await this.#gateway.client.management.fork(this.#sessionId);
 		await this.switchSession(forked.id);
+	}
+
+	/** `/rewind`: pick a message or answer of this session to fork at; the fork opens as the current session. */
+	#showRewind(): void {
+		const chat = this.#chat;
+		if (chat === undefined || this.#exitStarted || this.#panel.open || this.#login.open) return;
+		this.#rewindStop = openRewindPanel(this.#panel, chat, async (anchor, state) => {
+			try {
+				await this.#rewindTo(anchor, state);
+			} catch (error) {
+				throw new Error(messageOf(error));
+			}
+		});
+		this.#ui.setFocus(this.#panel);
+	}
+
+	/** Forks at `anchor`, switches to the fork and hands the original message text back to the editor, unsent. */
+	async #rewindTo(anchor: ForkAnchor, panel: RewindPanelState): Promise<void> {
+		if (this.#sessionOperation) throw new Error(t("rewind.busy"));
+		this.#sessionOperation = true;
+		try {
+			const sessionId = this.#sessionId;
+			await applyRewind(
+				{
+					sessionId,
+					forkAt: (point) =>
+						this.#gateway.client.management.forkAt({ sessionId, anchor: point.kind, entryId: point.entryId }),
+					switchSession: (id) => this.switchSession(id),
+					setDraft: (text) => this.#editor.setText(text),
+					notice: (text) => this.addNotice(text, "warning"),
+				},
+				anchor,
+				panel,
+			);
+		} finally {
+			this.#sessionOperation = false;
+		}
+	}
+
+	/** `/rename <title>`: a manual title for this session; without one, the usage and the current title. */
+	async #renameSession(title: string): Promise<void> {
+		const notice = await renameSession(this.#gateway.client, this.#sessionId, title);
+		this.addNotice(notice.text, notice.level, notice.wrap ? { wrap: true } : {});
 	}
 
 	async archiveSession(): Promise<void> {

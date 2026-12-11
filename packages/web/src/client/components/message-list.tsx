@@ -1,9 +1,10 @@
 import type { ChatItem, ChatView, DefaultImagePrompt, StreamingView } from "@neko-harness/core";
 import { copyText } from "@neko-harness/core/conversation-export";
+import { type ForkAnchor, forkAnchorOf } from "@neko-harness/core/fork-anchor";
 import type { PlanRecord, QuestionSummary } from "@neko-harness/core/interactions";
 import type { SkillInvocation } from "@neko-harness/core/skill-invocation";
 import { WHALE_GRID } from "@neko-harness/core/whale-art";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { localizeCoreText } from "../lib/i18n/core-text.ts";
 import { type Translate, useT } from "../lib/i18n/index.ts";
 import { questionUi } from "../lib/question-ui";
@@ -11,6 +12,7 @@ import { getState } from "../lib/store";
 import { AskUserRow } from "./ask-user-row";
 import { ToolOrCodemodeCard } from "./codemode-card";
 import { CopyButton } from "./copy-button";
+import { ForkButton } from "./fork-button";
 import { ImageGallery } from "./image-gallery";
 import { JobReportCard } from "./job-report-card";
 import { Markdown } from "./markdown";
@@ -167,9 +169,11 @@ function UserRow({
 	skill: invocation,
 	defaultImagePrompt,
 	copy,
+	fork,
 }: {
 	text: string;
 	copy: string;
+	fork?: ReactNode;
 	images?: import("@neko-harness/core").ChatImage[];
 	skill?: SkillInvocation;
 	defaultImagePrompt?: DefaultImagePrompt;
@@ -185,7 +189,7 @@ function UserRow({
 						<div className="bubble-user px-3.5 py-2 whitespace-pre-wrap break-words">{invocation.args}</div>
 					)}
 				</div>
-				<CopyButton text={copy} />
+				<CopyButton text={copy} extra={fork} />
 			</div>
 		);
 	}
@@ -203,7 +207,7 @@ function UserRow({
 				)}
 				{images && images.length > 0 && <ImageGallery images={images} className={text ? "mt-2" : ""} />}
 			</div>
-			<CopyButton text={copy} />
+			<CopyButton text={copy} extra={fork} />
 		</div>
 	);
 }
@@ -217,20 +221,24 @@ function AssistantBody({ thinking, text, streaming }: { thinking: string; text: 
 	);
 }
 
-function AssistantRow({ item }: { item: Extract<ChatItem, { type: "assistant" }> }) {
+function AssistantRow({ item, fork }: { item: Extract<ChatItem, { type: "assistant" }>; fork?: ReactNode }) {
 	const t = useT();
 	// 只有工具调用、没有文本/thinking/提示时不渲染气泡（工具卡片独立成行）；
 	// 流式期间文本从无到有，出现时再渲染，不会闪烁。
-	if (item.text.trim() === "" && item.thinking.trim() === "" && item.note === null) return null;
+	const bare = item.text.trim() === "" && item.thinking.trim() === "" && item.note === null;
+	// 没有正文的最终回答仍是合法的分叉点（锚点不要求有文字），所以分叉入口单独成行。
+	if (bare && !fork) return null;
 	return (
 		<div className="chat-row anim-other flex flex-col items-start">
-			<div className="bubble-assistant min-w-0 max-w-full space-y-1.5 px-4 py-2.5">
-				<AssistantBody thinking={item.thinking} text={item.text} />
-				{item.note !== null && (
-					<div className="break-words text-xs text-sakura-800 italic">⚠ {localizeCoreText(item.note, t)}</div>
-				)}
-			</div>
-			<CopyButton text={copyText(item)} label={t("message.copyAnswer")} />
+			{!bare && (
+				<div className="bubble-assistant min-w-0 max-w-full space-y-1.5 px-4 py-2.5">
+					<AssistantBody thinking={item.thinking} text={item.text} />
+					{item.note !== null && (
+						<div className="break-words text-xs text-sakura-800 italic">⚠ {localizeCoreText(item.note, t)}</div>
+					)}
+				</div>
+			)}
+			<CopyButton text={copyText(item)} label={t("message.copyAnswer")} extra={fork} />
 		</div>
 	);
 }
@@ -342,6 +350,7 @@ export function MessageList({
 	emptyLabel,
 	onLoadEarlier,
 	focusEntry,
+	fork,
 }: {
 	view: ChatView | null;
 	busy: boolean;
@@ -349,6 +358,8 @@ export function MessageList({
 	focusEntry?: { id: number; nonce: number };
 	emptyLabel?: string;
 	onLoadEarlier?: () => Promise<void>;
+	/** 只有主会话传入；子 agent 的只读历史不能分叉。 */
+	fork?: { onFork: (anchor: ForkAnchor) => void; disabled: boolean };
 }) {
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -359,6 +370,17 @@ export function MessageList({
 
 	const items = view?.items ?? [];
 	const streaming = view?.streaming ?? null;
+	const forkButton = (item: ChatItem): ReactNode => {
+		const anchor = fork ? forkAnchorOf(item) : undefined;
+		if (!fork || !anchor) return undefined;
+		return (
+			<ForkButton
+				kind={item.type === "user" ? "user" : "assistant"}
+				disabled={fork.disabled}
+				onFork={() => fork.onFork(anchor)}
+			/>
+		);
+	};
 
 	const scrollToBottom = (smooth: boolean): void => {
 		const el = containerRef.current;
@@ -459,12 +481,13 @@ export function MessageList({
 											images={item.images}
 											skill={item.skill}
 											defaultImagePrompt={item.defaultImagePrompt}
+											fork={forkButton(item)}
 										/>
 									</div>
 								);
 							}
 							case "assistant":
-								return <AssistantRow key={item.key} item={item} />;
+								return <AssistantRow key={item.key} item={item} fork={forkButton(item)} />;
 							case "tool": {
 								const child = view?.subagents?.find((d) => d.callId === item.callId);
 								return child && onSubagent ? (

@@ -20,6 +20,7 @@ const fixture = JSON.parse(
 	systemRows: Sample[];
 	toolNotes: Sample[];
 	errors: { code: string; text: string }[];
+	webTuiErrors: { code: string; text: string }[];
 	runFailureReasons: string[];
 };
 
@@ -75,7 +76,7 @@ it("maps system rows, tool notes and gateway notices in both languages", () => {
 it("maps every error code of the core fixture, keeping the code prefix and the provider name", () => {
 	for (const language of ["en", "zh"] as const) {
 		setLanguage(language);
-		for (const { code, text } of fixture.errors) {
+		for (const { code, text } of [...fixture.errors, ...fixture.webTuiErrors]) {
 			const mapped = localizeError(text);
 			expect(mapped.startsWith(`${code}: `)).toBe(true);
 			if (language === "zh") expect(mapped).not.toBe(text);
@@ -92,6 +93,9 @@ it("maps every error code of the core fixture, keeping the code prefix and the p
 	expect(localizeError(disabled)).toBe(t("core.error.providerDisabled", { name: "OpenRouter" }));
 	expect(localizeError(keyRequired)).toBe(t("core.error.providerKeyRequired", { name: "DeepSeek" }));
 	expect(localizeError(busy)).toBe(t("core.error.planBusy"));
+	const renameInvalid = fixture.webTuiErrors.find((e) => e.code === "RENAME_INVALID")?.text ?? "";
+	expect(localizeError(renameInvalid)).toBe(t("core.error.renameInvalid", { max: 80 }));
+	expect(localizeError(renameInvalid.replace("80", "40"))).toBe(t("core.error.renameInvalid", { max: 40 }));
 	expect(localizeError("PROVIDER_KEY_REQUIRED: Configure an OpenAI API key in /login or Web settings.")).toBe(
 		t("core.error.providerKeyRequiredAn", { name: "OpenAI" }),
 	);

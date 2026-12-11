@@ -44,7 +44,9 @@ export function Icon({
 		| "minus"
 		| "reset"
 		| "alert"
-		| "shield";
+		| "shield"
+		| "fork"
+		| "pencil";
 	size?: number;
 	className?: string;
 }) {
@@ -91,6 +93,8 @@ export function Icon({
 		reset: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
 		alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z",
 		shield: "M12 3 5 6v6c0 5 3.4 8.3 7 9 3.6-.7 7-4 7-9V6l-7-3Z",
+		pencil: "M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4",
+		fork: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
 	};
 	return (
 		<svg
