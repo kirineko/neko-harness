@@ -121,6 +121,7 @@ it("adds the Git Bash rule on win32 only when bash or job is enabled, determinis
 	expect(await render("win32", ["read", "job"])).toContain(rule);
 	expect(await render("darwin", ["read", "bash", "job"])).not.toContain(rule);
 	expect(await render("linux", ["read", "bash", "job"])).not.toContain(rule);
+	expect(await render("win32", ["read", "bash", "search_text"])).toContain(rule);
 	expect(await render("win32", ["read", "edit"])).not.toContain(rule);
 	expect(await render("win32", ["read", "bash"])).toBe(await render("win32", ["read", "bash"]));
 });
@@ -142,6 +143,21 @@ it("adds the codemode rule once, and keeps the rules of tools that only scripts 
 	expect(only.out.rules).toContain("Use read to examine files");
 	const on = await renderAll(home, workspace, ["read", "bash", "codemode"]);
 	expect(on.out.rules?.split(CODEMODE_RULE)).toHaveLength(2);
+});
+
+it("recommends bash for file operations only while no search tool is enabled", async () => {
+	const home = directory();
+	const workspace = directory();
+	const rule = "Use bash for file operations like ls, rg, find";
+	expect((await renderAll(home, workspace, ["read", "bash"])).out.rules).toContain(rule);
+	expect((await renderAll(home, workspace, ["read", "edit"])).out.rules).not.toContain(rule);
+	for (const search of [["find_files", "search_text"], ["search_text"], ["find_files"]]) {
+		const { out } = await renderAll(home, workspace, ["read", "bash", ...search]);
+		expect(out.rules).not.toContain("Use bash for file operations");
+		expect(out.rules).toContain("Use read to examine files");
+	}
+	const scripted = await renderAll(home, workspace, ["codemode"], ["read", "bash", "find_files", "search_text"]);
+	expect(scripted.out.rules).not.toContain("Use bash for file operations");
 });
 
 it("leaves the rules byte-for-byte unchanged when codemode is off", async () => {

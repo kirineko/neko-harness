@@ -20,10 +20,10 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Delegate only independent, sufficiently scoped work when isolation or parallelism helps. Handle simple tasks directly. Pass necessary context and user constraints; research-only requests must not become coding tasks. For related follow-up work, list and continue a suitable idle subagent using its stable agentId; busy means no task was accepted. Do not change its role. Verify and integrate reports. Do not modify files concurrently with a coder assigned those files.",
 	],
 	find_files: [
-		"Use find_files with a literal query or an include glob to discover files. Glob without '/' matches basenames at any depth; with '/' it is anchored to the search directory. Narrow the directory when results are partial.",
+		"Use find_files to discover files by literal query or glob. When results are partial, narrow the directory; partial results do not prove absence.",
 	],
 	search_text: [
-		"Use search_text for literal text search by default or RE2 line-by-line search with regex=true, plus optional glob filtering, and read for surrounding evidence. Partial results do not prove absence.",
+		"Use search_text to find text (literal, or RE2 with regex=true), then read for surrounding evidence. Partial results do not prove absence.",
 	],
 	read: ["Use read to examine files instead of cat or sed."],
 	write: ["Use write only for new files or complete rewrites."],
@@ -33,7 +33,6 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Each edits[].oldText is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits. Merge nearby changes into one edit.",
 		"Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
 	],
-	bash: ["Use bash for file operations like ls, rg, find"],
 	job: [
 		'Use job {action:"start", command, title?, timeout?} for long-running commands (dev servers, watchers, long builds or tests) instead of bash, which would block. Jobs have no stdin. start returns within 2 seconds, with the early result if the command already ended; a job that ends later reports back to you automatically, so do not poll. Read new output with {action:"output", jobId, since?} using the offset from the previous call, list jobs with {action:"list"}, end one with {action:"stop", jobId}. Run short commands with bash.',
 	],
@@ -53,15 +52,21 @@ const GENERIC_RULES = ["Be concise in your responses", "Show file paths clearly 
 const WINDOWS_SHELL_RULE =
 	"On Windows, commands run in Git Bash (not PowerShell, cmd or WSL); write paths with forward slashes, e.g. D:/code or /d/code.";
 
-const toolRules = (name: string, platform: NodeJS.Platform): readonly string[] => {
-	const rules = TOOL_GUIDELINES[name] ?? [];
+const SEARCH_TOOLS: ReadonlySet<string> = new Set(["find_files", "search_text"]);
+
+/** As in pi: bash is the file-exploration tool only while no dedicated search tool exists. */
+const bashRules = (toolNames: readonly string[]): readonly string[] =>
+	toolNames.some((name) => SEARCH_TOOLS.has(name)) ? [] : ["Use bash for file operations like ls, rg, find"];
+
+const toolRules = (name: string, platform: NodeJS.Platform, toolNames: readonly string[]): readonly string[] => {
+	const rules = name === "bash" ? bashRules(toolNames) : (TOOL_GUIDELINES[name] ?? []);
 	return platform === "win32" && (name === "bash" || name === "job") ? [...rules, WINDOWS_SHELL_RULE] : rules;
 };
 
 const buildRules = (toolNames: readonly string[], platform: NodeJS.Platform): string => {
 	const rules: string[] = [];
 	const seen = new Set<string>();
-	for (const rule of [...toolNames.flatMap((name) => toolRules(name, platform)), ...GENERIC_RULES]) {
+	for (const rule of [...toolNames.flatMap((name) => toolRules(name, platform, toolNames)), ...GENERIC_RULES]) {
 		if (seen.has(rule)) continue;
 		seen.add(rule);
 		rules.push(`- ${rule}`);
