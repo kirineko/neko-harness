@@ -28,7 +28,8 @@ export function WorkspaceSection({
 	disabled,
 	now,
 	menuAnchor,
-	onToggle,
+	onHeader,
+	onFold,
 	onNewSession,
 	onOpenSession,
 	onSessionMenu,
@@ -50,7 +51,10 @@ export function WorkspaceSection({
 	now: number;
 	/** The element a popover is currently anchored to, so its trigger stays visible while it is open. */
 	menuAnchor: HTMLElement | null;
-	onToggle: () => void;
+	/** The name area: switches to this workspace, or folds it when it already is the current one. */
+	onHeader: () => void;
+	/** The arrow: only folds or unfolds, so a workspace can be looked at without becoming the current one. */
+	onFold: () => void;
 	onNewSession: () => void;
 	onOpenSession: (sessionId: string) => void;
 	onSessionMenu: (anchor: HTMLElement, sessionId: string) => void;
@@ -75,13 +79,16 @@ export function WorkspaceSection({
 			<div className="ws-header">
 				<button
 					type="button"
-					className="chrome-row ws-toggle"
+					className="icon-btn ws-disclose"
 					aria-expanded={open}
 					aria-controls={bodyId}
-					title={path}
-					onClick={onToggle}
+					aria-label={t("sessions.toggleWorkspace", { name })}
+					title={t("sessions.toggleWorkspace", { name })}
+					onClick={onFold}
 				>
 					<Icon name="chevron" size={14} className="ws-chevron" />
+				</button>
+				<button type="button" className="chrome-row ws-toggle" title={path} onClick={onHeader}>
 					<span className="ws-mark">
 						<Icon name="folder" size={15} />
 					</span>
@@ -131,6 +138,19 @@ export function WorkspaceSection({
 			</div>
 			{open && (
 				<div className="ws-body" id={bodyId}>
+					{current && !searching && (
+						<button
+							type="button"
+							className="chrome-row ws-new-row"
+							disabled={disabled}
+							aria-label={t("sessions.newInWorkspace", { name })}
+							title={t("sessions.newInWorkspace", { name })}
+							onClick={onNewSession}
+						>
+							<Icon name="plus" size={14} />
+							{t("sessions.new")}
+						</button>
+					)}
 					{groups.map((group) => (
 						<div key={group.key} className="session-group" data-session-group={group.key}>
 							<div className="session-group-label">{t(GROUP_KEYS[group.key])}</div>
@@ -156,15 +176,7 @@ export function WorkspaceSection({
 							{showAll ? t("sessions.showLess") : t("sessions.showMore", { count: sessions.length - shown.length })}
 						</button>
 					)}
-					{sessions.length === 0 && (
-						<div className="ws-empty">
-							<span>{t("sessions.empty")}</span>
-							<button type="button" className="chrome-row ws-empty-new" disabled={disabled} onClick={onNewSession}>
-								<Icon name="plus" size={14} />
-								{t("sessions.new")}
-							</button>
-						</div>
-					)}
+					{sessions.length === 0 && <div className="ws-empty">{t("sessions.empty")}</div>}
 				</div>
 			)}
 		</section>

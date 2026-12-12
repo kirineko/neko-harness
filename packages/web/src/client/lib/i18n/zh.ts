@@ -1174,6 +1174,7 @@ export const zh = {
 	"sessions.newInWorkspace": "在 {name} 中新建会话",
 	"sessions.workspaceActions": "{name}的操作",
 	"sessions.workspaceMenu": "工作区操作",
+	"sessions.toggleWorkspace": "展开或折叠 {name}",
 	"sessions.count": "{count} 个会话",
 	"sessions.showMore": "显示更多（还有 {count} 个）",
 	"sessions.showLess": "收起",

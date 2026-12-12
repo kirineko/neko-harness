@@ -10,6 +10,7 @@ export function Icon({
 }: {
 	name:
 		| "folder"
+		| "folder-plus"
 		| "plus"
 		| "chevron"
 		| "panel"
@@ -53,6 +54,7 @@ export function Icon({
 }) {
 	const paths = {
 		folder: "M3 6h6l2 2h10v11H3z",
+		"folder-plus": "M3 6h6l2 2h10v11H3zM12 11v6M9 14h6",
 		plus: "M12 5v14M5 12h14",
 		chevron: "m8 10 4 4 4-4",
 		panel: "M3 4h18v16H3zM9 4v16",

@@ -262,6 +262,11 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		expect(chromeBar).not.toBeNull();
 		expect(chromeBar?.querySelector('button[aria-label="收起侧栏"]')).not.toBeNull();
 		expect(macSidebar.host.querySelectorAll('button[aria-label="收起侧栏"]')).toHaveLength(1);
+		// The heading below the chrome bar holds only the search box: no gradient button, no second collapse button.
+		const macHeading = macSidebar.host.querySelector(".sidebar-heading");
+		expect(macHeading?.querySelector("input")).not.toBeNull();
+		expect(macHeading?.querySelector('button[aria-label="收起侧栏"]')).toBeNull();
+		expect(macSidebar.host.querySelector(".sidebar-new-btn")).toBeNull();
 		await macSidebar.unmount();
 
 		// 5. Windows SessionList keeps single collapse button inline in sidebar-heading without mac chrome bar
@@ -272,6 +277,13 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		expect(heading).not.toBeNull();
 		expect(heading?.querySelector('button[aria-label="收起侧栏"]')).not.toBeNull();
 		expect(winSidebar.host.querySelectorAll('button[aria-label="收起侧栏"]')).toHaveLength(1);
+		// The search box shares the drag bar with the collapse button, so it must opt out of dragging as a whole.
+		expect(heading?.querySelector(".search-box input")).not.toBeNull();
+		expect(winSidebar.host.querySelector(".sidebar-new-btn")).toBeNull();
+		const css = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
+		expect(css).toMatch(
+			/\[data-desktop-platform="win32"\] \.sidebar \.sidebar-heading :is\([^)]*\.search-box[^)]*\)\s*\{[^}]*no-drag/,
+		);
 		await winSidebar.unmount();
 	});
 

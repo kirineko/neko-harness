@@ -1232,6 +1232,7 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"sessions.newInWorkspace": "New session in {name}",
 	"sessions.workspaceActions": "Actions for {name}",
 	"sessions.workspaceMenu": "Workspace actions",
+	"sessions.toggleWorkspace": "Expand or collapse {name}",
 	"sessions.count": "{count} sessions",
 	"sessions.showMore": "Show more ({count} more)",
 	"sessions.showLess": "Show less",

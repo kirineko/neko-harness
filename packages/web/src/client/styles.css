@@ -1538,17 +1538,6 @@ body.is-resizing-panel * {
 		text-align: left;
 		text-decoration: none;
 	}
-	.sidebar-new-btn {
-		flex: 1;
-		min-width: 0;
-		min-height: 34px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		padding: 6px 12px;
-		font-weight: 600;
-	}
 	.search-box {
 		display: flex;
 		align-items: center;
@@ -1558,6 +1547,10 @@ body.is-resizing-panel * {
 		border-radius: var(--radius-control);
 		background: var(--color-surface);
 		color: var(--color-ink-500);
+	}
+	.sidebar-heading .search-box {
+		flex: 1;
+		min-width: 0;
 	}
 	.search-box:focus-within {
 		border-color: var(--color-sakura-400);
@@ -1680,12 +1673,23 @@ body.is-resizing-panel * {
 		min-width: 0;
 		min-height: 38px;
 		gap: 6px;
-		padding: 6px 10px 6px 8px;
+		padding: 6px 10px 6px 2px;
 		font-weight: 600;
 		border-radius: 0;
 	}
 	.chrome .ws-toggle {
 		border-radius: 0;
+	}
+	.ws-disclose {
+		width: 24px;
+		margin-left: 6px;
+	}
+	/* 箭头与名称悬停时整条面板头一起变色，不各自高亮出一道接缝；这两个按钮自己的悬停底色让位给它 */
+	.ws-header:has(.ws-disclose:hover, .ws-toggle:hover) {
+		background: var(--color-sakura-50);
+	}
+	.chrome .ws-header :is(.ws-disclose, .ws-toggle):hover:not(:disabled) {
+		background: transparent;
 	}
 	.ws-chevron {
 		color: var(--color-ink-500);
@@ -1740,7 +1744,7 @@ body.is-resizing-panel * {
 		padding-left: 14px;
 		background: linear-gradient(90deg, transparent 0, var(--ws-action-bg, var(--color-surface)) 14px);
 	}
-	.ws-toggle:hover + .ws-actions {
+	.ws-header:has(.ws-disclose:hover, .ws-toggle:hover) .ws-actions {
 		--ws-action-bg: var(--color-sakura-50);
 	}
 	.ws-body {
@@ -1753,20 +1757,18 @@ body.is-resizing-panel * {
 		font-size: var(--text-xs);
 		color: var(--color-sakura-700);
 	}
+	/* 与会话行同高同圆角的扁平行，不用主按钮渐变；`.chrome button` 的圆角特异性更高，这里要写在 `.chrome` 下才生效 */
+	.chrome .ws-new-row {
+		min-height: 30px;
+		padding: 4px 8px;
+		border-radius: 8px;
+		font-weight: 500;
+		color: var(--color-sakura-700);
+	}
 	.ws-empty {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 2px;
 		padding: 6px 8px 2px;
 		font-size: var(--text-xs);
 		color: var(--color-ink-500);
-	}
-	.ws-empty-new {
-		width: auto;
-		min-height: 28px;
-		padding: 3px 6px;
-		color: var(--color-sakura-700);
 	}
 	.session-group + .session-group {
 		margin-top: 6px;
@@ -2221,6 +2223,9 @@ body.is-resizing-panel * {
 		.ws-toggle {
 			padding-right: 4px;
 		}
+		.ws-disclose {
+			margin-left: 2px;
+		}
 		.session-select {
 			padding-right: 44px;
 		}
@@ -2342,7 +2347,7 @@ body.is-resizing-panel * {
 	-webkit-app-region: drag;
 	user-select: none;
 }
-[data-desktop-platform="win32"] .sidebar .sidebar-heading :is(button, a, input) {
+[data-desktop-platform="win32"] .sidebar .sidebar-heading :is(button, a, input, .search-box) {
 	-webkit-app-region: no-drag;
 }
 

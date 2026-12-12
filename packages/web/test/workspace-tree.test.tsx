@@ -20,7 +20,12 @@ dom.window.matchMedia ??= (() => ({
 	removeEventListener() {},
 })) as unknown as typeof dom.window.matchMedia;
 
-const calls = { open: [] as string[], create: [] as (string | undefined)[], legacy: [] as string[] };
+const calls = {
+	open: [] as string[],
+	create: [] as (string | undefined)[],
+	select: [] as string[],
+	legacy: [] as string[],
+};
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		createSession: async (path?: string) => {
@@ -32,8 +37,10 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		selectSession: async (id: string) => {
 			calls.legacy.push(id);
 		},
+		// Like the gateway connection, entering a workspace publishes it as the current one.
 		selectWorkspace: async (path: string) => {
-			calls.legacy.push(path);
+			calls.select.push(path);
+			storeActions.setWorkspace(path);
 		},
 		addWorkspace: async () => {},
 		archiveSession: async () => {},
@@ -41,6 +48,10 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		removeWorkspace: async () => {},
 	},
 	reportError: () => {},
+}));
+
+vi.doMock("../src/client/components/workspace-picker", () => ({
+	WorkspacePicker: () => React.createElement("div", { "data-workspace-picker": "" }),
 }));
 
 const { createRoot } = await import("react-dom/client");
@@ -52,6 +63,7 @@ const { storeActions } = await import("../src/client/lib/store.ts");
 const { SessionList } = await import("../src/client/components/session-list.tsx");
 const { PANEL_PREVIEW } = await import("../src/client/components/workspace-section.tsx");
 const { WORKSPACE_FILTER_KEY, workspaceFilterStore } = await import("../src/client/lib/workspace-filter.ts");
+const { sidebarStateStore } = await import("../src/client/lib/sidebar-state.ts");
 
 const zh = translator("zh");
 const store = languageStore();
@@ -115,10 +127,15 @@ async function setup(options: {
 
 const panels = () => [...document.querySelectorAll<HTMLElement>("section.ws-panel")];
 const panel = (path: string) => document.querySelector<HTMLElement>(`section.ws-panel[data-workspace="${path}"]`)!;
-const toggle = (path: string) => panel(path).querySelector<HTMLButtonElement>(".ws-toggle")!;
+/** The arrow: folds and unfolds only. */
+const toggle = (path: string) => panel(path).querySelector<HTMLButtonElement>(".ws-disclose")!;
+/** The name area: switches workspace, or folds when it is already the current one. */
+const header = (path: string) => panel(path).querySelector<HTMLButtonElement>(".ws-toggle")!;
 const rowsIn = (path: string) => [...panel(path).querySelectorAll<HTMLButtonElement>(".session-select")];
 const names = () => panels().map((p) => p.querySelector(".ws-name")!.textContent);
 const click = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click());
+/** Opens a panel the way an earlier visit leaves it, without clicking anything. */
+const unfold = (path: string, current: string) => act(() => sidebarStateStore().toggle(path, current));
 const type = (input: HTMLInputElement, value: string) =>
 	act(async () => {
 		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
@@ -144,6 +161,7 @@ beforeEach(() => {
 	document.body.innerHTML = "";
 	calls.open = [];
 	calls.create = [];
+	calls.select = [];
 	calls.legacy = [];
 	act(() => {
 		store.reset();
@@ -172,7 +190,7 @@ it("lists a panel per workspace, newest activity first, with only the current on
 		currentSessionId: "a1",
 	});
 	expect(names()).toEqual(["beta", "alpha", "gamma"]);
-	expect(panels().map((p) => p.querySelector(".ws-toggle")!.getAttribute("aria-expanded"))).toEqual([
+	expect(panels().map((p) => p.querySelector(".ws-disclose")!.getAttribute("aria-expanded"))).toEqual([
 		"false",
 		"true",
 		"false",
@@ -183,7 +201,7 @@ it("lists a panel per workspace, newest activity first, with only the current on
 	expect(panel(alpha).querySelector(".ws-count")!.textContent).toContain(zh("sessions.count", { count: 2 }));
 	expect(panel(beta).querySelector(".ws-count")!.textContent).toContain(zh("sessions.count", { count: 1 }));
 	expect(rowsIn(alpha)[0]!.getAttribute("aria-current")).toBe("page");
-	expect(toggle(alpha).title).toBe(alpha);
+	expect(header(alpha).title).toBe(alpha);
 });
 
 it("tells same-named workspaces apart by their parent folder and leaves unique names plain", async () => {
@@ -203,10 +221,41 @@ it("tells same-named workspaces apart by their parent folder and leaves unique n
 	expect(hint(server)).toBe(`scope${scope}/server`);
 	expect(hint(solo)).toBeNull();
 	// The full path stays reachable from the header.
-	expect(toggle(client).title).toBe(client);
+	expect(header(client).title).toBe(client);
 });
 
-it("expands and collapses a panel in place and remembers the choice", async () => {
+it("folds and unfolds the current panel in place and remembers the choice", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("a2", alpha, { ageMinutes: 5 }), summary("b1", beta, { ageMinutes: 6 })],
+		currentSessionId: "a1",
+	});
+	const body = toggle(alpha).getAttribute("aria-controls");
+	expect(body).not.toBeNull();
+	expect(document.getElementById(body!)).not.toBeNull();
+	expect(rowsIn(alpha)).toHaveLength(2);
+	await click(toggle(alpha));
+	expect(toggle(alpha).getAttribute("aria-expanded")).toBe("false");
+	expect(document.getElementById(body!)).toBeNull();
+	expect(rowsIn(alpha)).toHaveLength(0);
+	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ [alpha]: false });
+	await click(toggle(alpha));
+	expect(toggle(alpha).getAttribute("aria-expanded")).toBe("true");
+	expect(rowsIn(alpha)).toHaveLength(2);
+	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ [alpha]: true });
+	// Folding never switches workspace.
+	expect(calls.select).toEqual([]);
+	// The name of the current workspace folds it too.
+	await click(header(alpha));
+	expect(toggle(alpha).getAttribute("aria-expanded")).toBe("false");
+	await click(header(alpha));
+	expect(toggle(alpha).getAttribute("aria-expanded")).toBe("true");
+	expect(calls.select).toEqual([]);
+});
+
+it("lets the arrow fold any panel without switching workspace, and keeps that meaning on the arrow only", async () => {
 	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
 	await setup({
 		workspaces: [alpha, beta],
@@ -214,23 +263,86 @@ it("expands and collapses a panel in place and remembers the choice", async () =
 		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 }), summary("b2", beta, { ageMinutes: 6 })],
 		currentSessionId: "a1",
 	});
-	const body = toggle(beta).getAttribute("aria-controls");
-	expect(body).not.toBeNull();
-	expect(document.getElementById(body!)).toBeNull();
-	await click(toggle(beta));
-	expect(toggle(beta).getAttribute("aria-expanded")).toBe("true");
-	expect(document.getElementById(toggle(beta).getAttribute("aria-controls")!)).not.toBeNull();
+	const arrow = toggle(beta);
+	expect(arrow.tagName).toBe("BUTTON");
+	expect(arrow.getAttribute("aria-label")).toBe(zh("sessions.toggleWorkspace", { name: "beta" }));
+	expect(arrow.getAttribute("aria-expanded")).toBe("false");
+	// The name area carries no fold state, since what it does depends on whether the workspace is current.
+	expect(header(beta).hasAttribute("aria-expanded")).toBe(false);
+	expect(header(beta).hasAttribute("aria-controls")).toBe(false);
+	await click(arrow);
+	expect(arrow.getAttribute("aria-expanded")).toBe("true");
+	const body = arrow.getAttribute("aria-controls");
+	expect(document.getElementById(body!)).toBe(panel(beta).querySelector(".ws-body"));
 	expect(rowsIn(beta)).toHaveLength(2);
-	// The other panel keeps its own state.
-	expect(rowsIn(alpha)).toHaveLength(1);
-	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ [beta]: true });
-	await click(toggle(beta));
-	expect(toggle(beta).getAttribute("aria-expanded")).toBe("false");
+	// Looking is not switching: beta is open, alpha is still current, nothing was created or opened.
+	expect(panel(alpha).classList.contains("is-current")).toBe(true);
+	expect(panel(beta).classList.contains("is-current")).toBe(false);
+	expect(panel(beta).querySelector(".ws-new-row")).toBeNull();
+	expect(calls.select).toEqual([]);
+	expect(calls.create).toEqual([]);
+	expect(calls.open).toEqual([]);
+	await click(arrow);
+	expect(arrow.getAttribute("aria-expanded")).toBe("false");
 	expect(rowsIn(beta)).toHaveLength(0);
 	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ [beta]: false });
-	// Collapsing the current workspace works as well.
-	await click(toggle(alpha));
-	expect(rowsIn(alpha)).toHaveLength(0);
+	expect(calls.select).toEqual([]);
+	// The name still switches.
+	await click(header(beta));
+	expect(calls.select).toEqual([beta]);
+	expect(panel(beta).classList.contains("is-current")).toBe(true);
+});
+
+it("makes another workspace the current one from its header, without creating a session", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 }), summary("b2", beta, { ageMinutes: 6 })],
+		currentSessionId: "a1",
+	});
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("false");
+	await click(header(beta));
+	expect(calls.select).toEqual([beta]);
+	expect(calls.create).toEqual([]);
+	expect(calls.open).toEqual([]);
+	expect(panel(beta).classList.contains("is-current")).toBe(true);
+	expect(panel(alpha).classList.contains("is-current")).toBe(false);
+	// It opens on becoming current, the panel it came from stays open, and the new-session row moves over.
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("true");
+	expect(rowsIn(beta)).toHaveLength(2);
+	expect(rowsIn(alpha)).toHaveLength(1);
+	expect(panel(beta).querySelector(".ws-new-row")).not.toBeNull();
+	expect(panel(alpha).querySelector(".ws-new-row")).toBeNull();
+	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({
+		[alpha]: true,
+		[beta]: true,
+	});
+	// From then on it is the current one, so its name folds it.
+	await click(header(beta));
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("false");
+	expect(calls.select).toEqual([beta]);
+});
+
+it("only folds a panel from its name while the gateway cannot switch workspace", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 })],
+		currentSessionId: "a1",
+	});
+	act(() => storeActions.setOperation(true));
+	await click(header(beta));
+	expect(calls.select).toEqual([]);
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("true");
+	expect(panel(beta).classList.contains("is-current")).toBe(false);
+	// The arrow is not tied to the gateway at all.
+	expect(toggle(beta).disabled).toBe(false);
+	await click(toggle(beta));
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("false");
+	expect(calls.select).toEqual([]);
+	act(() => storeActions.setOperation(false));
 });
 
 it("opens a session of another workspace with one click and never uses the old selection actions", async () => {
@@ -241,22 +353,128 @@ it("opens a session of another workspace with one click and never uses the old s
 		sessions: [summary("a1", alpha), summary("b1", beta, { title: "Fix login", ageMinutes: 5 })],
 		currentSessionId: "a1",
 	});
-	await click(toggle(beta));
+	await unfold(beta, alpha);
 	const row = rowsIn(beta)[0]!;
 	expect(row.querySelector(".session-name")!.textContent).toBe("Fix login");
 	await click(row);
 	expect(calls.open).toEqual(["b1"]);
+	expect(calls.select).toEqual([]);
 	expect(calls.legacy).toEqual([]);
 });
 
-it("creates a session from the top button in the current workspace and from a panel in that workspace", async () => {
+it("starts a session from the new-session row of the current panel and from the header shortcut of the others", async () => {
 	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
-	await setup({ workspaces: [alpha, beta], current: alpha, sessions: [summary("a1", alpha)], currentSessionId: "a1" });
-	await click(document.querySelector(".sidebar-new-btn"));
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 })],
+		currentSessionId: "a1",
+	});
+	expect(document.querySelector(".sidebar-new-btn")).toBeNull();
+	// Only the current workspace carries the row; the folded beta has just its header shortcut.
+	expect(document.querySelectorAll(".ws-new-row")).toHaveLength(1);
+	expect(panel(beta).querySelector(".ws-new-row")).toBeNull();
 	await click(panel(beta).querySelector(".ws-new"));
-	expect(calls.create).toEqual([undefined, beta]);
-	const label = zh("sessions.newInWorkspace", { name: "beta" });
-	expect(panel(beta).querySelector(".ws-new")!.getAttribute("aria-label")).toBe(label);
+	await click(panel(alpha).querySelector(".ws-new-row"));
+	expect(calls.create).toEqual([beta, alpha]);
+	expect(panel(beta).querySelector(".ws-new")!.getAttribute("aria-label")).toBe(
+		zh("sessions.newInWorkspace", { name: "beta" }),
+	);
+	// The shortcut does not open the panel it belongs to.
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps the new-session row out of open panels that are not the current workspace", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 })],
+		currentSessionId: "a1",
+	});
+	await unfold(beta, alpha);
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("true");
+	expect(panel(beta).querySelector(".ws-new-row")).toBeNull();
+	expect(panel(beta).querySelector(".ws-body")!.firstElementChild!.classList.contains("session-group")).toBe(true);
+	// The header shortcut is still there for it.
+	await click(panel(beta).querySelector(".ws-new"));
+	expect(calls.create).toEqual([beta]);
+	// Folding the current workspace takes its row away with the body.
+	await click(toggle(alpha));
+	expect(document.querySelector(".ws-new-row")).toBeNull();
+});
+
+it("puts a flat new-session row ahead of the sessions of the current workspace, named after it", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha), summary("b1", beta, { ageMinutes: 5 })],
+		currentSessionId: "a1",
+	});
+	const row = panel(alpha).querySelector<HTMLButtonElement>(".ws-new-row")!;
+	expect(row.textContent).toBe(zh("sessions.new"));
+	// The accessible name tells the workspace and still contains the visible text.
+	expect(row.getAttribute("aria-label")).toBe(zh("sessions.newInWorkspace", { name: "alpha" }));
+	expect(row.getAttribute("aria-label")).toContain(zh("sessions.new"));
+	expect(panel(alpha).querySelector(".ws-body")!.firstElementChild).toBe(row);
+	expect(row.classList.contains("btn-primary")).toBe(false);
+	expect(row.disabled).toBe(false);
+});
+
+it("greys out the new-session rows until the gateway is ready and idle", async () => {
+	const alpha = root("alpha");
+	await setup({ workspaces: [alpha], current: alpha, sessions: [summary("a1", alpha)], currentSessionId: "a1" });
+	const row = () => panel(alpha).querySelector<HTMLButtonElement>(".ws-new-row")!;
+	const shortcut = () => panel(alpha).querySelector<HTMLButtonElement>(".ws-new")!;
+	act(() => storeActions.setOperation(true));
+	expect([row().disabled, shortcut().disabled]).toEqual([true, true]);
+	await click(row());
+	expect(calls.create).toEqual([]);
+	act(() => storeActions.setOperation(false));
+	act(() => storeActions.setPhase("reconnecting"));
+	expect([row().disabled, shortcut().disabled]).toEqual([true, true]);
+	act(() => storeActions.setPhase("ready"));
+	expect([row().disabled, shortcut().disabled]).toEqual([false, false]);
+});
+
+it("hides the new-session rows while searching and brings them back on clear", async () => {
+	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
+	await setup({
+		workspaces: [alpha, beta],
+		current: alpha,
+		sessions: [summary("a1", alpha, { title: "Plain" }), summary("b1", beta, { title: "Needle", ageMinutes: 5 })],
+		currentSessionId: "a1",
+	});
+	expect(panel(alpha).querySelector(".ws-new-row")).not.toBeNull();
+	await type(searchInput(), "needle");
+	expect(names()).toEqual(["beta"]);
+	expect(toggle(beta).getAttribute("aria-expanded")).toBe("true");
+	expect(document.querySelector(".ws-new-row")).toBeNull();
+	await click(document.querySelector(`button[aria-label="${zh("sessions.searchClear")}"]`));
+	expect(panel(alpha).querySelector(".ws-new-row")).not.toBeNull();
+});
+
+it("gives adding a workspace a folder icon so it cannot be mistaken for starting a session", async () => {
+	const alpha = root("alpha");
+	await setup({ workspaces: [alpha], current: alpha, sessions: [summary("a1", alpha)], currentSessionId: "a1" });
+	const plus = "M12 5v14M5 12h14";
+	const add = document.querySelector<HTMLButtonElement>(
+		`.ws-section-actions button[aria-label="${zh("sessions.addWorkspace")}"]`,
+	)!;
+	expect(add.querySelector("path")!.getAttribute("d")).toContain("M12 11v6");
+	// Every control drawn as a bare plus starts a session; adding a workspace is not among them.
+	const plusControls = [...document.querySelectorAll<HTMLButtonElement>(".sidebar button")].filter(
+		(button) => button.querySelector("path")?.getAttribute("d") === plus,
+	);
+	expect(plusControls.length).toBeGreaterThan(0);
+	for (const control of plusControls) expect(control.getAttribute("aria-label")).toContain(zh("sessions.new"));
+	expect(plusControls).not.toContain(add);
+
+	expect(document.querySelector("[data-workspace-picker]")).toBeNull();
+	await click(add);
+	expect(document.querySelector("[data-workspace-picker]")).not.toBeNull();
+	expect(calls.create).toEqual([]);
 });
 
 it("searches every workspace, shows only the panels with matches opened, and restores the tree on clear", async () => {
@@ -274,7 +492,7 @@ it("searches every workspace, shows only the panels with matches opened, and res
 	});
 	await type(searchInput(), "needle");
 	expect(names()).toEqual(["beta", "gamma"]);
-	expect(panels().every((p) => p.querySelector(".ws-toggle")!.getAttribute("aria-expanded") === "true")).toBe(true);
+	expect(panels().every((p) => p.querySelector(".ws-disclose")!.getAttribute("aria-expanded") === "true")).toBe(true);
 	expect(rowsIn(beta).map((r) => r.querySelector(".session-name")!.textContent)).toEqual(["Needle in beta"]);
 	expect(rowsIn(gamma)).toHaveLength(1);
 	expect(document.querySelector(".ws-section-label .section-count")!.textContent).toBe("2");
@@ -346,11 +564,19 @@ it("flags a collapsed workspace that holds a waiting or running session", async 
 it("offers a way to start the first session in an empty workspace", async () => {
 	const [alpha, beta] = [root("alpha"), root("beta")] as [string, string];
 	await setup({ workspaces: [alpha, beta], current: alpha, sessions: [summary("a1", alpha)], currentSessionId: "a1" });
-	await click(toggle(beta));
-	const empty = panel(beta).querySelector(".ws-empty")!;
-	expect(empty.textContent).toContain(zh("sessions.empty"));
-	await click(empty.querySelector(".ws-empty-new"));
+	await unfold(beta, alpha);
+	// Not the current workspace: the empty note, and the header shortcut as the way in.
+	expect(panel(beta).querySelector(".ws-empty")!.textContent).toBe(zh("sessions.empty"));
+	expect(panel(beta).querySelector(".ws-empty-new")).toBeNull();
+	expect(panel(beta).querySelector(".ws-new-row")).toBeNull();
+	await click(panel(beta).querySelector(".ws-new"));
 	expect(calls.create).toEqual([beta]);
+	// Once it is the current workspace, the row appears above the same note.
+	act(() => storeActions.setWorkspace(beta));
+	const row = panel(beta).querySelector<HTMLButtonElement>(".ws-new-row")!;
+	expect(panel(beta).querySelector(".ws-empty")!.textContent).toBe(zh("sessions.empty"));
+	await click(row);
+	expect(calls.create).toEqual([beta, beta]);
 });
 
 it("opens the workspace that becomes current and leaves the one it came from open", async () => {
@@ -370,6 +596,9 @@ it("opens the workspace that becomes current and leaves the one it came from ope
 	expect(toggle(alpha).getAttribute("aria-expanded")).toBe("true");
 	expect(panel(beta).classList.contains("is-current")).toBe(true);
 	expect(panel(alpha).classList.contains("is-current")).toBe(false);
+	// The new-session row follows the current workspace.
+	expect(panel(beta).querySelector(".ws-new-row")).not.toBeNull();
+	expect(panel(alpha).querySelector(".ws-new-row")).toBeNull();
 });
 
 it("filters the workspace list from the funnel, says how many are hidden and remembers the choice", async () => {

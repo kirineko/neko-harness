@@ -86,6 +86,13 @@ export function SessionList({
 			})
 			.catch(reportError);
 	};
+	// A click on the name makes another workspace the current one (it opens, with its latest session); only the current
+	// one folds. While the gateway is busy the switch cannot run, so the click falls back to folding. The arrow beside
+	// it always just folds, which is how a workspace is looked at without leaving the current one.
+	const onHeader = (path: string) => {
+		if (path === current || disabled) toggle(path, current);
+		else void appActions.selectWorkspace(path).catch(reportError);
+	};
 	const launchRoot = state.webInfo?.launchRoot;
 	const removeReason = (path: string): string | null =>
 		path === launchRoot
@@ -118,36 +125,27 @@ export function SessionList({
 			)}
 			<div className="sidebar-top">
 				<div className="sidebar-heading">
-					<button
-						type="button"
-						className="btn-primary sidebar-new-btn"
-						disabled={disabled}
-						onClick={() => act(appActions.createSession())}
-					>
-						<Icon name="plus" size={16} />
-						{t("sessions.new")}
-					</button>
+					<div className="search-box">
+						<Icon name="search" size={15} />
+						<input
+							aria-label={t("sessions.searchAria")}
+							placeholder={t("sessions.searchPlaceholder")}
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+						/>
+						{query !== "" && (
+							<button
+								type="button"
+								className="search-clear"
+								aria-label={t("sessions.searchClear")}
+								title={t("sessions.searchClear")}
+								onClick={() => setQuery("")}
+							>
+								<Icon name="close" size={14} />
+							</button>
+						)}
+					</div>
 					{!mobile && !macDesktop && collapse}
-				</div>
-				<div className="search-box">
-					<Icon name="search" size={15} />
-					<input
-						aria-label={t("sessions.searchAria")}
-						placeholder={t("sessions.searchPlaceholder")}
-						value={query}
-						onChange={(e) => setQuery(e.target.value)}
-					/>
-					{query !== "" && (
-						<button
-							type="button"
-							className="search-clear"
-							aria-label={t("sessions.searchClear")}
-							title={t("sessions.searchClear")}
-							onClick={() => setQuery("")}
-						>
-							<Icon name="close" size={14} />
-						</button>
-					)}
 				</div>
 			</div>
 			<div className="ws-section-label">
@@ -174,7 +172,7 @@ export function SessionList({
 						title={t("sessions.addWorkspace")}
 						onClick={() => setPicker(true)}
 					>
-						<Icon name="plus" size={16} />
+						<Icon name="folder-plus" size={16} />
 					</button>
 				</span>
 			</div>
@@ -202,7 +200,8 @@ export function SessionList({
 						disabled={disabled}
 						now={now}
 						menuAnchor={menu?.anchor ?? null}
-						onToggle={() => toggle(panel.path, current)}
+						onHeader={() => onHeader(panel.path)}
+						onFold={() => toggle(panel.path, current)}
 						onNewSession={() => act(appActions.createSession(panel.path))}
 						onOpenSession={(id) => act(appActions.openSession(id))}
 						onSessionMenu={(anchor, id) => setMenu({ anchor, kind: "session", id })}

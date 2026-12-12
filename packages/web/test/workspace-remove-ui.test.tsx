@@ -38,7 +38,9 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 			calls.open.push(id);
 		},
 		selectSession: async () => {},
-		selectWorkspace: async () => {},
+		selectWorkspace: async (path: string) => {
+			storeActions.setWorkspace(path);
+		},
 		addWorkspace: async () => {},
 		archiveSession: async () => {},
 		renameSession: async () => {},
@@ -172,7 +174,7 @@ it("refuses the only remaining workspace and says why", async () => {
 
 it("confirms with the path and hidden session count, then removes once and forgets its panel state", async () => {
 	await setup(["/a", "/b", "/c"], "/b", "/a");
-	await click(document.querySelector<HTMLButtonElement>('[data-workspace="/c"] .ws-toggle')!);
+	await click(document.querySelector<HTMLButtonElement>('[data-workspace="/c"] .ws-disclose')!);
 	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ "/c": true });
 
 	await click(await removeItem("c"));
