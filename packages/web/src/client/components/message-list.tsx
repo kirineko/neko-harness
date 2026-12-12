@@ -189,7 +189,7 @@ function UserRow({
 						<div className="bubble-user px-3.5 py-2 whitespace-pre-wrap break-words">{invocation.args}</div>
 					)}
 				</div>
-				<CopyButton text={copy} extra={fork} />
+				<CopyButton text={copy} extra={fork} align="end" />
 			</div>
 		);
 	}
@@ -207,7 +207,7 @@ function UserRow({
 				)}
 				{images && images.length > 0 && <ImageGallery images={images} className={text ? "mt-2" : ""} />}
 			</div>
-			<CopyButton text={copy} extra={fork} />
+			<CopyButton text={copy} extra={fork} align="end" />
 		</div>
 	);
 }

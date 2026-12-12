@@ -189,6 +189,25 @@ it("names the object type and promises a conversation-only rewind, reachable by 
 	expect(document.activeElement).toBe(userButton);
 });
 
+it("right-aligns the action row of user messages (plain and /skill:) but not of answers", () => {
+	const skillUser = {
+		type: "user",
+		key: "e20",
+		id: 20,
+		text: "/skill:demo go",
+		skill: { name: "demo", location: "/skills/demo/SKILL.md", body: "body", args: "go" },
+	} as ChatView["items"][number];
+	const host = render(
+		React.createElement(MessageList, {
+			view: chatView({ items: [items[0]!, assistant(2), skillUser], busy: false }),
+			busy: false,
+			fork: { onFork: () => {}, disabled: false },
+		}),
+	);
+	const rows = [...host.querySelectorAll<HTMLElement>(".copy-row")];
+	expect(rows.map((row) => row.dataset.align)).toEqual(["end", "start", "end"]);
+});
+
 it("forks at the item's anchor and does nothing while disabled", async () => {
 	const onFork = vi.fn();
 	const props = { view: chatView({ items, busy: false }), busy: false };

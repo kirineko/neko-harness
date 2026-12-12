@@ -1302,6 +1302,10 @@ body.is-resizing-panel * {
 .copy-row[data-state="failed"] .copy-status {
 	color: var(--color-sakura-800);
 }
+/* 靠右贴齐的操作行（用户气泡）：状态文字排到按钮左侧，出现时向左撑宽，按钮相对右边缘不动 */
+.copy-row[data-align="end"] .copy-status {
+	order: -1;
+}
 
 /* skip-link：默认视觉隐藏，聚焦时落到顶栏下方 */
 .skip-link {
