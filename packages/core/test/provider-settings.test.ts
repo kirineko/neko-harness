@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+	calculateCost,
 	createModels,
 	fauxAssistantMessage,
 	fauxText,
 	fauxToolCall,
+	getSupportedThinkingLevels,
 	InMemoryCredentialStore,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -277,3 +279,81 @@ it("falls back to the first-question title when the provider is disabled before 
 		await runtime.close();
 	}
 }, 30_000);
+
+it("projects Astra availability and uses Pi pricing on both sides of the long-context boundary", async () => {
+	const runtime = await createNekoRuntime({ storage: "memory", credentials: new InMemoryCredentialStore() });
+	try {
+		await runtime.setProviderEnabled("openai", true);
+		const id = "gpt-6.3-astra";
+		const models = createModels({ credentials: new InMemoryCredentialStore() });
+		models.setProvider(builtinProviders().find((p) => p.id === "openai")!);
+		const model = models.getModels().find((m) => m.id === id)!;
+		expect(
+			(await runtime.listSelectableModels()).find((m) => m.provider === "openai" && m.modelId === id),
+		).toMatchObject({
+			available: false,
+			contextWindow: model.contextWindow,
+			supportedThinkingLevels: getSupportedThinkingLevels(model),
+		});
+		for (const [input, rate, outputRate] of [
+			[272000, 8, 40],
+			[272001, 16, 60],
+		] as const) {
+			const usage = {
+				input,
+				output: 1000,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: input + 1000,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			};
+			expect(calculateCost(model, usage).total).toBeCloseTo((input * rate + 1000 * outputRate) / 1e6, 8);
+		}
+	} finally {
+		await runtime.close();
+	}
+});
+
+it("keeps Qwen Token Plan thinking off in the actual outgoing request", async () => {
+	const provider = builtinProviders().find((p) => p.id === "qwen-token-plan")!;
+	const model = { provider: provider.id, modelId: "qwen3.8-flash" };
+	const bodies: unknown[] = [];
+	const transport = async (_input: unknown, init?: RequestInit) => {
+		bodies.push(JSON.parse(String(init?.body)));
+		const chunk = {
+			id: "test",
+			object: "chat.completion.chunk",
+			created: 1,
+			model: model.modelId,
+			choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+		};
+		return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+			headers: { "content-type": "text/event-stream" },
+		});
+	};
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		credentials: new InMemoryCredentialStore(),
+		model,
+		thinkingLevel: "off",
+		providers: [
+			{
+				...provider,
+				streamSimple: (m, c, o) =>
+					provider.streamSimple(m, c, { ...o, fetch: Object.assign(transport, { preconnect: () => {} }) }),
+			},
+		],
+	});
+	try {
+		await runtime.setProviderEnabled("qwen-token-plan", true);
+		await runtime.saveCredential("qwen-token-plan", "test");
+		expect(
+			(await runtime.listSelectableModels()).find((m) => m.provider === model.provider && m.modelId === model.modelId)
+				?.thinkingLevelAdjustments.off,
+		).toBe("off");
+		expect(await runtime.waitAnswer(await runtime.submit("hello"))).toMatchObject({ status: "done", text: "ok" });
+		expect(bodies).toContainEqual(expect.objectContaining({ model: model.modelId, enable_thinking: false }));
+	} finally {
+		await runtime.close();
+	}
+});

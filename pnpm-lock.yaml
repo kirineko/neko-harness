@@ -9,29 +9,29 @@ importers:
   .:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.9.1
-        version: 1.9.1(react@19.3.0)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(react@19.3.0)(ws@8.21.0)
       '@earendil-works/pi-ai':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-codemode':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-durable':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-env':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-mcp':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-schema':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-tui':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       minimatch:
         specifier: 11.0.12
         version: 11.0.12
@@ -113,26 +113,26 @@ importers:
   packages/core:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.9.1
-        version: 1.9.1(react@19.3.0)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(react@19.3.0)(ws@8.21.0)
       '@earendil-works/pi-ai':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-codemode':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-durable':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-env':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-mcp':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-schema':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       marked:
         specifier: 18.1.0
         version: 18.1.0
@@ -155,17 +155,17 @@ importers:
   packages/gateway:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.9.1
-        version: 1.9.1(react@19.3.0)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(react@19.3.0)(ws@8.21.0)
       '@earendil-works/pi-ai':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-durable':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-schema':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@neko-harness/core':
         specifier: workspace:*
         version: link:../core
@@ -189,20 +189,20 @@ importers:
   packages/tui:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.9.1
-        version: 1.9.1(react@19.3.0)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(react@19.3.0)(ws@8.21.0)
       '@earendil-works/pi-ai':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-durable':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-schema':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@earendil-works/pi-tui':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@neko-harness/core':
         specifier: workspace:*
         version: link:../core
@@ -223,14 +223,14 @@ importers:
   packages/web:
     dependencies:
       '@earendil-works/chord':
-        specifier: 1.9.1
-        version: 1.9.1(react@19.3.0)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(react@19.3.0)(ws@8.21.0)
       '@earendil-works/pi-ai':
-        specifier: 1.9.1
-        version: 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+        specifier: 1.10.0
+        version: 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
       '@earendil-works/pi-schema':
-        specifier: 1.9.1
-        version: 1.9.1
+        specifier: 1.10.0
+        version: 1.10.0
       '@floating-ui/react':
         specifier: 0.27.20
         version: 0.27.20(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -524,8 +524,8 @@ packages:
     resolution: {integrity: sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw==}
     engines: {node: '>=20.19.0'}
 
-  '@earendil-works/chord@1.9.1':
-    resolution: {integrity: sha512-lnKKkVTbUOTk4O/rJt2RTDd0RHL8LUd5BloPrWUNCVPpN/uf+iUZzIfwugcGo2YkmPPlg4C/tiAXa93XWH2JnQ==}
+  '@earendil-works/chord@1.10.0':
+    resolution: {integrity: sha512-RSRSoswPhKkkSTTjQ7l7P0HfG+SDwbvLxWUmvZDu27AAhO4uHt1aZWxgXNSdhPMtuK5zKTMscU/vi/MEw7nWfg==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       esbuild: ^0.28.2
@@ -539,41 +539,41 @@ packages:
       ws:
         optional: true
 
-  '@earendil-works/pi-ai@1.9.1':
-    resolution: {integrity: sha512-FggSmghKAXQ6eV+Miyh92BND/T8/4ovgffeQfdylMNHtu9Rfw06ziRUtPhByNKPGKnOphytIyrHzFZZl6pkLdQ==}
+  '@earendil-works/pi-ai@1.10.0':
+    resolution: {integrity: sha512-hLqgzg3X5kNHgNAHo38LX/er0U3nDpsoO/bWRpGu79LcHzXv95oN1kuGx3xJBBIOu4TdEWhbZ0os2Bz7DEon8g==}
     engines: {node: '>=22.19.0'}
     hasBin: true
 
-  '@earendil-works/pi-codemode@1.9.1':
-    resolution: {integrity: sha512-hl5xmJAuHgJFcn/5L3TXqu3ylsJDyskHrwGEQXDt9YLE7PB6764hwUrkjyrc9XaD30Cs/bO+rwy99fFlW3Fg8w==}
+  '@earendil-works/pi-codemode@1.10.0':
+    resolution: {integrity: sha512-IRnv8LrzH/6W7Eb84MZpOMZiMazBX6BrOvOeOGOoFVF09Aan7nAvv4RuFJ68PB33Jpt+GeZsdWKLqdA0ymXXBA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-durable@1.9.1':
-    resolution: {integrity: sha512-O6miezd1GCO+7y3JDNTBqKhINDqFp2/3VuCpUNw/kRxJpblCeV0WmunzE101+bZvFiQPmKGffYGQxVkmS17YGA==}
+  '@earendil-works/pi-durable@1.10.0':
+    resolution: {integrity: sha512-CrKWDomWRsxL+ees2uGbxNr31buKq+Pe1e4+dXMUwuH+MJfWloUQ+hB4Kb4ZmiclHG8UJYWBnwn25bV8mJA3bQ==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-env@1.9.1':
-    resolution: {integrity: sha512-pKd9b8enXrCKCknjyK/MBMug+0hrU14ajnI0HWO0aFAaeFXYvU8Zphc7ej7gnXvxIV1IxqeAxwh57BD4kWcBaw==}
+  '@earendil-works/pi-env@1.10.0':
+    resolution: {integrity: sha512-fAcnNifV7dR/glxukumXCOtFKEjKH2+ToX66oCZwwZypAuZ9eekLTJnxw5wVOkTN3zk83s2uqRLSoVLJvPV59w==}
     engines: {node: '>=22.19.0'}
 
   '@earendil-works/pi-images@0.1.1':
     resolution: {integrity: sha512-VJ9BmagUew162uPN8fpHbqeCwNmAzrolbrTtssw8L+Lt+U6MKPjadfGywrLrj1XMxLD56kEXID+2fS6sQYjmvw==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-mcp@1.9.1':
-    resolution: {integrity: sha512-Qn0CeWLMIGk6OZwZMiQQ7VOdZH81NkMvqVrHCmSVhmmZERbBTgc8xbSKQI/5Kb2/zbkjvRbn+yNReKP7Sr9/Kw==}
+  '@earendil-works/pi-mcp@1.10.0':
+    resolution: {integrity: sha512-GI0f3pUrA1i2wk3kVlMslHeRwc+euBygW2EiZTWrUxRdRxgVZUSy4Z8sq87YwDpzYnUd0y22Atmm9ZGvzQJyVA==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-schema@1.9.1':
-    resolution: {integrity: sha512-ytlBmE+JpuitEl0Hx41mMIt1h5T9yqBd89uF8Q4KLpvibXOa58VSGEBV6X6b3WNQ2lcLZ9fENT7Yt0upiTpzCg==}
+  '@earendil-works/pi-schema@1.10.0':
+    resolution: {integrity: sha512-G3moKAoiX9rrv6OXdT4JFyOuzJB7rqbqWE2iYFS+gu0brg+vttdL3iitEoTqztcmPBVMHwtmCSt0fDE1f7WCBQ==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-telemetry@1.9.1':
-    resolution: {integrity: sha512-9uywDQ+U8pa9HXTTVKHPZkOpNFMQDstflmORF+jCCWLmquYcxkXnm70HgmAvCYStoN8VF7ktvJv99+Bso2ne7g==}
+  '@earendil-works/pi-telemetry@1.10.0':
+    resolution: {integrity: sha512-70R8gy/oSRns1e58w1JJQiQjOtWcUdd7+uw5JJmtwRXkPZRsQGsJsmrZVs2qzlzadUKv8eNS9H7E4odUTXIqHw==}
     engines: {node: '>=22.19.0'}
 
-  '@earendil-works/pi-tui@1.9.1':
-    resolution: {integrity: sha512-PPIjHWi/jsI1yqQYK+gCmozDvixuDB5A2tqP9kYI/xQp8wJnDYfDzVhtJ62pJSUknRrR/xPpdHJuGYwes2q/iA==}
+  '@earendil-works/pi-tui@1.10.0':
+    resolution: {integrity: sha512-EGXnXCExtIJ8Zl0VjSyeFz64rJ7Zu4Myheknr53R2AsfcPOrnoKbC1NlrNFK5H92B8S9SInXbOQVCMOWcsPIdg==}
     engines: {node: '>=22.19.0'}
 
   '@electron-internal/extract-zip@1.0.10':
@@ -3675,21 +3675,21 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2': {}
 
-  '@earendil-works/chord@1.9.1(react@19.3.0)(ws@8.21.0)':
+  '@earendil-works/chord@1.10.0(react@19.3.0)(ws@8.21.0)':
     dependencies:
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
     optionalDependencies:
       react: 19.3.0
       ws: 8.21.0
 
-  '@earendil-works/pi-ai@1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)':
+  '@earendil-works/pi-ai@1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
       '@aws-sdk/credential-provider-node': 3.972.82
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
       '@google/genai': 3.6.1
       '@smithy/node-http-handler': 4.12.1
       http-proxy-agent: 9.1.0
@@ -3709,18 +3709,18 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-codemode@1.9.1':
+  '@earendil-works/pi-codemode@1.10.0':
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-durable@1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)':
+  '@earendil-works/pi-durable@1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)':
     dependencies:
-      '@earendil-works/chord': 1.9.1(react@19.3.0)(ws@8.21.0)
-      '@earendil-works/pi-ai': 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
-      '@earendil-works/pi-codemode': 1.9.1
+      '@earendil-works/chord': 1.10.0(react@19.3.0)(ws@8.21.0)
+      '@earendil-works/pi-ai': 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.21.0)
+      '@earendil-works/pi-codemode': 1.10.0
       '@earendil-works/pi-images': 0.1.1
-      '@earendil-works/pi-schema': 1.9.1
-      '@earendil-works/pi-telemetry': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
+      '@earendil-works/pi-telemetry': 1.10.0
       '@silvia-odwyer/photon': 0.3.3
       diff: 8.0.4
     transitivePeerDependencies:
@@ -3738,10 +3738,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-env@1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)':
+  '@earendil-works/pi-env@1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)':
     dependencies:
-      '@earendil-works/chord': 1.9.1(react@19.3.0)(ws@8.21.0)
-      '@earendil-works/pi-durable': 1.9.1(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
+      '@earendil-works/chord': 1.10.0(react@19.3.0)(ws@8.21.0)
+      '@earendil-works/pi-durable': 1.10.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1)(react@19.3.0)(undici@8.12.4)(ws@8.21.0)
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
       - '@smithy/hash-node'
@@ -3759,16 +3759,16 @@ snapshots:
 
   '@earendil-works/pi-images@0.1.1': {}
 
-  '@earendil-works/pi-mcp@1.9.1':
+  '@earendil-works/pi-mcp@1.10.0':
     dependencies:
-      '@earendil-works/pi-schema': 1.9.1
+      '@earendil-works/pi-schema': 1.10.0
       cross-spawn: 7.1.2
 
-  '@earendil-works/pi-schema@1.9.1': {}
+  '@earendil-works/pi-schema@1.10.0': {}
 
-  '@earendil-works/pi-telemetry@1.9.1': {}
+  '@earendil-works/pi-telemetry@1.10.0': {}
 
-  '@earendil-works/pi-tui@1.9.1':
+  '@earendil-works/pi-tui@1.10.0':
     dependencies:
       get-east-asian-width: 1.6.0
       marked: 18.0.11

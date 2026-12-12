@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-// Pi Durable 1.9.1, unprefixed SQLite schema. Review before accepting a new version.
+// Pi Durable 1.10.0, unprefixed SQLite schema. Review before accepting a new version.
 const columns: Record<string, string> = {
 	durable_schema: "singleton,version",
 	durable_metadata: "singleton,next_id,next_seq",

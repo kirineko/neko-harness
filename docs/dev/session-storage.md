@@ -1,11 +1,18 @@
 # 会话存储维护
 
-Pi Durable 1.9.1 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
+Pi Durable 1.10.0 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
 
 - `conversations.record.parent` 指向分叉来源与锚点，`owner_conversation_id`、`owner_task_id` 指向子代理的委派方。两类关系分别检查，不能仅根据普通会话列表判断。
 - `entries`、`tasks`、`submissions` 按 conversation_id 归属。文档按 scope_kind 和 owner_id 区分 session、conversation 和 task，document_revisions 通过 document_id 依附文档。修订可能是增量，不能将最后一行当作完整值。
 - `record_ids` 登记各记录类型，`durable_metadata` 维护 next_id 和 next_seq。不得回退计数器。保留根 ID 1、全局设置和目录文档。全局子代理槽位使用 session 作用域。
 - 写维护须先阻止新请求、排空任务并关闭运行时，再在独占维护期间复核 schema 和引用。删除使用一个事务，压缩独立执行。重开失败时应报告提交状态，禁止自动重试删除。勿直接操作正在使用的库。
+
+## 从 Pi 1.9.1 升级到 1.10.0
+
+1. 先让执行中的 Codemode 脚本完成，包括处理嵌套审批。模块版本从 2 变为 3 后，上游会拒绝重放旧脚本，返回版本不匹配错误并取消关联审批。重新提交前检查已完成的操作，避免重复产生副作用。
+2. 停止网关并确认没有其他进程使用存储，将整个数据目录（默认 `~/.neko`，含数据库和 SQLite 辅助文件）备份到受保护的位置。备份包含本地凭据，保留原访问权限。
+3. 升级并重启网关。SQLite 仍为 schema v3，Durable 按需将 `pi.tool` 从 v4 迁移到 v5。检查旧会话和普通工具待审批项，同版本脚本仍按上游重放条件恢复。
+4. 如需回退，停止新版网关，另存当前数据目录，恢复升级前的完整备份后再启动旧版。旧版无法保证读取新版任务，备份后的会话进度不会自动合并。
 
 ## 统计抽测
 

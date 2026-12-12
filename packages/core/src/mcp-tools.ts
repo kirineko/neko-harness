@@ -1,17 +1,13 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
-	type Agent,
 	defineExtension,
 	type Extension,
 	section,
 	type ToolExecutionApi,
 	type ToolNamespace,
 	type ToolRegistration,
-	wrapSection,
-	wrapTool,
 } from "@earendil-works/pi-durable";
-import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import {
 	createMcpResultSchema,
@@ -61,19 +57,6 @@ function namespaceOf(server: OfferedMcpServer): ToolNamespace {
 		description: `${summary}${signInHint}`,
 		...(server.instructions !== undefined ? { instructions: server.instructions } : {}),
 	};
-}
-
-/**
- * Durable derives namespaces from the tools an extension brings, so a server without callable tools has to be added to
- * the agent by hand wherever `codemode` reads it: the prompt section and the script's own `api.agent()` lookups.
- */
-function withEmptyServers(agent: Agent, emptyServers: readonly Extension[]): Agent {
-	return { ...agent, extensions: [...agent.extensions, ...emptyServers] };
-}
-
-function withAgent(api: ToolExecutionApi, agent: ToolExecutionApi["agent"]): ToolExecutionApi {
-	const descriptors = { ...Object.getOwnPropertyDescriptors(api), agent: { value: agent, enumerable: true } };
-	return Object.defineProperties({}, descriptors) as ToolExecutionApi;
 }
 
 type McpAuthGuard = (
@@ -127,7 +110,7 @@ function createToolRegistration(
 /**
  * Single hot-swappable Durable extension (`neko-mcp`) exposing all enabled global MCP servers:
  * - Tools named `mcp__<server>__<tool>` (deferred by default, or direct when `exposure: "direct"`).
- * - Native per-tool namespaces; servers with no tools yet get a virtual namespace in `codemode` (prompt and script).
+ * - Declare empty namespaces too so prompts and script discovery retain sign-in instructions.
  * - `mcp_servers` prompt section rendered only when `codemode` is off and deferred servers exist.
  */
 export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAuthGuard): Extension {
@@ -135,16 +118,15 @@ export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAu
 	if (offered.length === 0) return defineExtension({ name: MCP_EXTENSION_NAME });
 
 	const tools: ToolRegistration[] = [];
-	const emptyServers: Extension[] = [];
+	const namespaces: ToolNamespace[] = [];
 	for (const server of offered) {
 		const namespace = namespaceOf(server);
 		for (const item of server.tools) {
 			tools.push(createToolRegistration(manager, server, item, namespace, assertAuthorized));
 		}
-		if (server.tools.length === 0) emptyServers.push({ name: `mcp:${server.name}`, namespace });
+		if (server.tools.length === 0) namespaces.push(namespace);
 	}
 
-	const codemodeToolRef = { name: CODEMODE_TOOL_NAME } as ToolRegistration;
 	const deferredServers = offered.filter((server) => server.exposure !== "direct");
 	const serversSection = section("mcp_servers", (input) => {
 		if (deferredServers.length === 0) return undefined;
@@ -164,23 +146,6 @@ export function createMcpExtension(manager: McpManager, assertAuthorized?: McpAu
 		name: MCP_EXTENSION_NAME,
 		tools,
 		sections: [serversSection],
-		...(emptyServers.length > 0 && {
-			wraps: [
-				wrapSection("codemode", (base) => ({
-					...base,
-					render: (input, context) =>
-						base.render({ ...input, agent: withEmptyServers(input.agent, emptyServers) }, context),
-				})),
-				wrapTool(codemodeToolRef, (base) => ({
-					...base,
-					execute: (args, api, context) =>
-						base.execute(
-							args,
-							withAgent(api, async (inner) => withEmptyServers(await api.agent(inner), emptyServers)),
-							context,
-						),
-				})),
-			],
-		}),
+		namespaces,
 	});
 }
