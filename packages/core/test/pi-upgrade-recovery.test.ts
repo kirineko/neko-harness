@@ -19,6 +19,7 @@ import { rm } from "../../../test/temp-dir.ts";
 import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 import { TodosDoc } from "../src/todos.ts";
+import * as workspace from "../src/workspace.ts";
 
 it("resumes generation, compaction and approval state from a Pi 1.8 SQLite backup", async () => {
 	// Created by a real 1.8.0 runtime at a fixed clock. Sessions 1, 12 and 21 hold separate pending states.
@@ -115,6 +116,12 @@ it.each(["allow_once", "deny"] as const)(
 		faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("resumed")));
 		const commands: string[] = [];
 		const probe = executionProbe(commands);
+		// The probe never launches a shell. Simulate the original macOS workspace being
+		// available on every host, preserving the cwd bound to the pending approvals.
+		const execute = workspace.executionWorkspace;
+		const execution = vi
+			.spyOn(workspace, "executionWorkspace")
+			.mockImplementation((cwd) => (cwd === "/private/tmp" ? cwd : execute(cwd)));
 		const open = () =>
 			createNekoRuntime({
 				storagePath,
@@ -140,7 +147,10 @@ it.each(["allow_once", "deny"] as const)(
 						await target.waitAnswer(job!);
 						expect(await target.approvals()).toMatchObject([{ id, version, viaCodemode, status: "cancelled" }]);
 						const entries = await target.conversation.entries({}, 100, undefined, runtime.context);
-						expect(JSON.stringify(entries.items)).toContain(
+						const result = entries.items
+							.flatMap((entry) => entry.model ?? [])
+							.find((message) => message.role === "toolResult" && message.toolName === "codemode");
+						expect(JSON.stringify(result)).toContain(
 							"The script cannot resume: it started under code mode version 2, this is 3.",
 						);
 						continue;
@@ -174,7 +184,9 @@ it.each(["allow_once", "deny"] as const)(
 				await restarted.close();
 			}
 			expect(commands).toEqual(expected);
+			expect(execution).toHaveBeenCalledWith("/private/tmp");
 		} finally {
+			execution.mockRestore();
 			await rm(dir, { recursive: true, force: true });
 		}
 	},
