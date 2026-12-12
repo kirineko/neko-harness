@@ -85,24 +85,24 @@ it("discovers paths by glob while preserving literal queries and bounded results
 		expect(legacy).toContain("src/nested/a.ts");
 		const limited = await FindFiles.execute({ glob: "*.ts", limit: 1 }, api, context);
 		expect(limited.details).toMatchObject({ complete: false });
-		const contentResult = await SearchText.execute({ pattern: "needle", glob: "src/**/*.ts" }, api, context);
+		const contentResult = await SearchText.execute({ query: "needle", glob: "src/**/*.ts" }, api, context);
 		const content = JSON.stringify(contentResult);
 		expect(contentResult.details).toEqual({ complete: true, skipped: 0 });
 		expect(content).toContain("src/nested/a.ts:1:needle");
 		expect(content).not.toContain("other/src/a.ts");
 		expect(content).not.toContain("src/a.tsx");
 		const legacyContent = JSON.stringify(
-			await SearchText.execute({ pattern: "needle", filePattern: "other" }, api, context),
+			await SearchText.execute({ query: "needle", filePattern: "other" }, api, context),
 		);
 		expect(legacyContent).toContain("other/src/a.ts:1:needle");
 		expect(legacyContent).not.toContain("src/nested/a.ts");
-		const noMatch = JSON.stringify(await SearchText.execute({ pattern: "absent", glob: "*.ts" }, api, context));
+		const noMatch = JSON.stringify(await SearchText.execute({ query: "absent", glob: "*.ts" }, api, context));
 		expect(noMatch).toContain("Search complete");
 		expect(noMatch).not.toContain("a.ts:1:needle");
 		await expect(FindFiles.execute({ query: "a", glob: "*.ts" }, api, context)).rejects.toThrow("mutually exclusive");
-		await expect(
-			SearchText.execute({ pattern: "needle", filePattern: "a", glob: "*.ts" }, api, context),
-		).rejects.toThrow("mutually exclusive");
+		await expect(SearchText.execute({ query: "needle", filePattern: "a", glob: "*.ts" }, api, context)).rejects.toThrow(
+			"mutually exclusive",
+		);
 	} finally {
 		await files.close();
 		await rm(root, { recursive: true, force: true });
@@ -117,28 +117,28 @@ it("searches RE2 patterns line by line with case control and explicit syntax fai
 		await writeFile(join(root, "a.ts"), source);
 		const api = { env: files.env(root) } as unknown as ToolExecutionApi;
 		const result = JSON.stringify(
-			await SearchText.execute({ pattern: "answer\\s+\\d+|ERROR", regex: true, contextLines: 1 }, api, context),
+			await SearchText.execute({ query: "answer\\s+\\d+|ERROR", regex: true, contextLines: 1 }, api, context),
 		);
 		expect(result).toContain("a.ts:2:answer 42");
 		expect(result).toContain("a.ts:3:ERROR");
 		expect(result).toContain("a.ts:1:Alpha");
-		expect(JSON.stringify(await SearchText.execute({ pattern: "answer\\s+\\d+" }, api, context))).not.toContain(
+		expect(JSON.stringify(await SearchText.execute({ query: "answer\\s+\\d+" }, api, context))).not.toContain(
 			"a.ts:2:answer 42",
 		);
-		expect(JSON.stringify(await SearchText.execute({ pattern: "error", regex: true }, api, context))).not.toContain(
+		expect(JSON.stringify(await SearchText.execute({ query: "error", regex: true }, api, context))).not.toContain(
 			"a.ts:3:ERROR",
 		);
 		expect(
-			JSON.stringify(await SearchText.execute({ pattern: "error", regex: true, caseSensitive: false }, api, context)),
+			JSON.stringify(await SearchText.execute({ query: "error", regex: true, caseSensitive: false }, api, context)),
 		).toContain("a.ts:3:ERROR");
-		expect(JSON.stringify(await SearchText.execute({ pattern: "^Alpha$", regex: true }, api, context))).toContain(
+		expect(JSON.stringify(await SearchText.execute({ query: "^Alpha$", regex: true }, api, context))).toContain(
 			"a.ts:1:Alpha",
 		);
-		expect(JSON.stringify(await SearchText.execute({ pattern: "([a-z]+)+$", regex: true }, api, context))).toContain(
+		expect(JSON.stringify(await SearchText.execute({ query: "([a-z]+)+$", regex: true }, api, context))).toContain(
 			'"complete":true',
 		);
-		await expect(SearchText.execute({ pattern: "[", regex: true }, api, context)).rejects.toThrow();
-		await expect(SearchText.execute({ pattern: "a(?=b)", regex: true }, api, context)).rejects.toThrow();
+		await expect(SearchText.execute({ query: "[", regex: true }, api, context)).rejects.toThrow();
+		await expect(SearchText.execute({ query: "a(?=b)", regex: true }, api, context)).rejects.toThrow();
 		expect(await readFile(join(root, "a.ts"), "utf8")).toBe(source);
 	} finally {
 		await files.close();
@@ -168,32 +168,32 @@ it("accepts a single file as path in find_files and search_text and explains unu
 			expect(JSON.stringify(found)).toContain(`file\\t${shown}`);
 			expect(JSON.stringify(found)).not.toContain("b.ts");
 			expect(found.details).toEqual({ complete: true, skipped: 0 });
-			const searched = await SearchText.execute({ pattern: "needle", path, contextLines: 1 }, api, context);
+			const searched = await SearchText.execute({ query: "needle", path, contextLines: 1 }, api, context);
 			expect(JSON.stringify(searched)).toContain(`${shown}:1:needle one`);
 			expect(JSON.stringify(searched)).toContain(`${shown}:2:plain`);
 			expect(JSON.stringify(searched)).not.toContain("b.ts");
 			expect(searched.details).toEqual({ complete: true, skipped: 0 });
 		}
 
-		const ignored = await SearchText.execute({ pattern: "needle", path: "ignored/c.ts" }, api, context);
+		const ignored = await SearchText.execute({ query: "needle", path: "ignored/c.ts" }, api, context);
 		expect(JSON.stringify(ignored)).toContain("ignored/c.ts:1:needle three");
-		const regex = await SearchText.execute({ pattern: "ne+dle \\w+", regex: true, path: "src/b.ts" }, api, context);
+		const regex = await SearchText.execute({ query: "ne+dle \\w+", regex: true, path: "src/b.ts" }, api, context);
 		expect(JSON.stringify(regex)).toContain("src/b.ts:1:needle two");
 
-		const mismatch = await SearchText.execute({ pattern: "needle", path: "src/a.ts", glob: "*.py" }, api, context);
+		const mismatch = await SearchText.execute({ query: "needle", path: "src/a.ts", glob: "*.py" }, api, context);
 		expect(JSON.stringify(mismatch)).not.toContain("needle one");
 		expect(mismatch.details).toEqual({ complete: true, skipped: 0 });
 		const noQuery = await FindFiles.execute({ path: "src/a.ts", query: "zzz" }, api, context);
 		expect(JSON.stringify(noQuery)).not.toContain("a.ts");
 
-		const binary = await SearchText.execute({ pattern: "needle", path: "src/bin" }, api, context);
+		const binary = await SearchText.execute({ query: "needle", path: "src/bin" }, api, context);
 		expect(binary.details).toEqual({ complete: false, skipped: 1 });
 
-		const directory = JSON.stringify(await SearchText.execute({ pattern: "needle", path: "src" }, api, context));
+		const directory = JSON.stringify(await SearchText.execute({ query: "needle", path: "src" }, api, context));
 		expect(directory).toContain("src/a.ts:1:needle one");
 		expect(directory).toContain("src/b.ts:1:needle two");
 
-		await expect(SearchText.execute({ pattern: "x", path: "missing.ts" }, api, context)).rejects.toThrow(
+		await expect(SearchText.execute({ query: "x", path: "missing.ts" }, api, context)).rejects.toThrow(
 			"Path not found: missing.ts",
 		);
 		await expect(FindFiles.execute({ path: "missing" }, api, context)).rejects.toThrow("Path not found: missing");
@@ -219,20 +219,20 @@ it("discovers ignored-aware paths and searches literal UTF-8/CRLF without modify
 		const found = await FindFiles.execute({ query: "a.ts" }, api, context);
 		expect(JSON.stringify(found)).toContain("中文 dir/a.ts");
 		expect(JSON.stringify(await FindFiles.execute({}, api, context))).not.toContain("secret");
-		const result = await SearchText.execute({ pattern: "needle $(touch NO) `echo`", contextLines: 1 }, api, context);
+		const result = await SearchText.execute({ query: "needle $(touch NO) `echo`", contextLines: 1 }, api, context);
 		expect(JSON.stringify(result)).toContain("a.ts:2:needle");
 		expect(JSON.stringify(result)).toContain("a.ts:1:before");
 		expect(JSON.stringify(result)).toContain('"complete":true');
 		expect(await readFile(target, "utf8")).toBe(source);
 		await writeFile(join(root, "binary"), new Uint8Array([0, 1, 2]));
 		await writeFile(join(root, "large"), "x".repeat(SEARCH_LIMITS.fileBytes + 1));
-		const partial = await SearchText.execute({ pattern: "absent" }, api, context);
+		const partial = await SearchText.execute({ query: "absent" }, api, context);
 		expect(JSON.stringify(partial)).toContain('"complete":false');
 		expect(JSON.stringify(partial)).toContain('"skipped":2');
 		const controller = new AbortController();
 		controller.abort();
 		await expect(FindFiles.execute({}, api, withAbortSignal(controller.signal, context))).rejects.toThrow();
-		await expect(SearchText.execute({ pattern: "x", path: "missing" }, api, context)).rejects.toThrow();
+		await expect(SearchText.execute({ query: "x", path: "missing" }, api, context)).rejects.toThrow();
 	} finally {
 		await files.close();
 		await rm(root, { recursive: true, force: true });
@@ -268,10 +268,10 @@ it("runs discover -> search -> native read through the actual runtime", async ()
 	faux.setResponses([
 		fauxAssistantMessage([fauxToolCall("find_files", { query: "evidence" })], { stopReason: "toolUse" }),
 		fauxAssistantMessage([fauxToolCall("find_files", { glob: "evidence*" })], { stopReason: "toolUse" }),
-		fauxAssistantMessage([fauxToolCall("search_text", { pattern: "answer", filePattern: "evidence" })], {
+		fauxAssistantMessage([fauxToolCall("search_text", { query: "answer", filePattern: "evidence" })], {
 			stopReason: "toolUse",
 		}),
-		fauxAssistantMessage([fauxToolCall("search_text", { pattern: "answer\\s+\\d+", regex: true, glob: "evidence*" })], {
+		fauxAssistantMessage([fauxToolCall("search_text", { query: "answer\\s+\\d+", regex: true, glob: "evidence*" })], {
 			stopReason: "toolUse",
 		}),
 		fauxAssistantMessage([fauxToolCall("read", { path: "evidence.ts", offset: 1, limit: 1 })], {
@@ -302,6 +302,49 @@ it("runs discover -> search -> native read through the actual runtime", async ()
 	}
 }, 30_000);
 
+it("declares query as the first required search_text parameter and no longer accepts pattern", async () => {
+	const schema = JSON.parse(JSON.stringify(SearchText.parameters)) as {
+		properties: Record<string, unknown>;
+		required: string[];
+	};
+	expect(Object.keys(schema.properties)[0]).toBe("query");
+	expect(schema.required).toEqual(["query"]);
+	expect(schema.properties).not.toHaveProperty("pattern");
+
+	const root = await mkdtemp(join(tmpdir(), "neko-search-legacy-"));
+	await writeFile(join(root, "evidence.ts"), "export const answer = 42;\n");
+	const faux = fauxProvider();
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("search_text", { pattern: "answer" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("search_text", { query: "answer" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxText("done")]),
+	]);
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		cwd: root,
+		credentials: new InMemoryCredentialStore(),
+		model: { provider: "faux", modelId: "faux-1" },
+		providers: [faux.provider],
+	});
+	try {
+		expect(await runtime.waitAnswer(await runtime.submit("Find the answer"))).toEqual({ status: "done", text: "done" });
+		const view = await runtime.follow();
+		const results = view.value.entries.flatMap((entry) =>
+			entry.kind === "pi.tool-result" ? [JSON.stringify(entry)] : [],
+		);
+		expect(results).toHaveLength(2);
+		const [rejected, found] = results as [string, string];
+		expect(rejected).toContain("invalid_arguments");
+		expect(rejected).toContain("query: missing");
+		expect(rejected).not.toContain("export const answer");
+		expect(found).toContain("export const answer = 42");
+		view.dispose();
+	} finally {
+		await runtime.close();
+		await rm(root, { recursive: true, force: true });
+	}
+}, 30_000);
+
 it("uses environment path semantics for Windows paths and marks read failures/byte truncation", async () => {
 	const files = new WorkspaceFiles();
 	const env = files.env(process.cwd());
@@ -318,10 +361,10 @@ it("uses environment path semantics for Windows paths and marks read failures/by
 			throw new Error("access denied");
 		};
 		// Native env methods return tagged errors; an adapter throwing remains an explicit tool failure.
-		await expect(SearchText.execute({ pattern: "x" }, api, context)).rejects.toThrow("access denied");
+		await expect(SearchText.execute({ query: "x" }, api, context)).rejects.toThrow("access denied");
 		env.openBinaryReader = async () =>
 			({ ok: false, error: { code: "permission-denied", message: "access denied" } }) as never;
-		const failed = await SearchText.execute({ pattern: "x" }, api, context);
+		const failed = await SearchText.execute({ query: "x" }, api, context);
 		expect(failed.details).toEqual({ complete: false, skipped: 1 });
 		env.listFiles = async () => ({
 			ok: true,
@@ -347,7 +390,7 @@ it("aborts a slow environment on the deadline", async () => {
 	const original = SEARCH_LIMITS.timeoutMs;
 	SEARCH_LIMITS.timeoutMs = 50;
 	try {
-		await expect(SearchText.execute({ pattern: "x" }, { env } as unknown as ToolExecutionApi, context)).rejects.toThrow(
+		await expect(SearchText.execute({ query: "x" }, { env } as unknown as ToolExecutionApi, context)).rejects.toThrow(
 			"timed out",
 		);
 	} finally {

@@ -405,3 +405,8 @@ it("shows glob in find_files summaries", () => {
 	const summary = summarizeToolCall("find_files", { glob: "src/**/*.ts" });
 	expect(summary.args).toBe(". src/**/*.ts");
 });
+
+it("shows the query in search_text summaries", () => {
+	const summary = summarizeToolCall("search_text", { path: "src", query: "needle" });
+	expect(summary.args).toBe("src needle");
+});

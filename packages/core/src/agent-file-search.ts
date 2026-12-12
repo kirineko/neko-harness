@@ -166,8 +166,12 @@ export const SearchText = defineTool({
 		"Search UTF-8 file contents without a shell, respecting gitignore (a file given as path is always searched). Returns absolute paths, 1-based line numbers and context for read. Binary, large or unreadable files and exhausted budgets are reported as partial results.",
 	parameters: obj(
 		{
-			pattern: str({ minLength: 1, maxLength: 4096 }),
-			regex: opt(bool({ description: "Match pattern as RE2 against each line. Default: literal." })),
+			query: str({
+				minLength: 1,
+				maxLength: 4096,
+				description: "Text to find. Literal by default; an RE2 expression when regex is true.",
+			}),
+			regex: opt(bool({ description: "Match query as RE2 against each line. Default: literal." })),
 			path,
 			filePattern: opt(str({ description: "Only files whose relative path contains this literal. Not with glob." })),
 			glob: globArg,
@@ -184,7 +188,7 @@ export const SearchText = defineTool({
 				throw new Error("filePattern and glob are mutually exclusive.");
 			const matchesGlob = args.glob === undefined ? undefined : createGlobMatcher(args.glob);
 			const regex = args.regex
-				? RE2JS.compile(args.pattern, args.caseSensitive === false ? RE2JS.CASE_INSENSITIVE : 0)
+				? RE2JS.compile(args.query, args.caseSensitive === false ? RE2JS.CASE_INSENSITIVE : 0)
 				: undefined;
 			const files = await listing(env, args.path ?? ".", ctx);
 			const results: string[] = [];
@@ -192,7 +196,7 @@ export const SearchText = defineTool({
 			let skipped = 0;
 			let scanned = 0;
 			let bytes = 0;
-			const needle = args.caseSensitive === false ? args.pattern.toLowerCase() : args.pattern;
+			const needle = args.caseSensitive === false ? args.query.toLowerCase() : args.query;
 			outer: for (const file of files.entries) {
 				ctx.abortSignal?.throwIfAborted();
 				if (file.kind !== "file") continue;
