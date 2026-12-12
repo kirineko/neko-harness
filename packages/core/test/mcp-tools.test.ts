@@ -8,14 +8,18 @@ import {
 	getCurrentSystemMessage,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type JsonRpcMessage, MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
+import type { ToolTaskInput } from "@earendil-works/pi-durable";
+import { type JsonRpcMessage, MCP_OUTPUT_MAX_BYTES, McpAuthRequiredError } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
+import { SANDBOX_BUSY } from "../src/codemode.ts";
 import type { CodemodeMode } from "../src/codemode-mode.ts";
-import type { McpTransportFactory } from "../src/mcp-manager.ts";
+import { McpManager, type McpTransportFactory } from "../src/mcp-manager.ts";
+import { createMcpExtension } from "../src/mcp-tools.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
+import { listDelegations } from "../src/subagents.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
@@ -48,13 +52,36 @@ function stopFixtureHelper(pidFile: string) {
 	}
 }
 
+function connectionGate() {
+	return {
+		start: Promise.withResolvers<void>(),
+		list: Promise.withResolvers<void>(),
+		outcome: "ready" as "ready" | "auth" | "error",
+	};
+}
+
 function fakeTransportFactory(
 	calls: Array<{ tool: string; args: Record<string, unknown> }>,
 	toollessServers: ReadonlySet<string> = new Set(),
+	gate?: ReturnType<typeof connectionGate>,
 ): McpTransportFactory {
 	return (parsed) => {
 		const { client, server } = createInMemoryTransportPair();
 		void server.start();
+		if (gate && parsed.name === "docs") {
+			const start = client.start.bind(client);
+			client.start = async () => {
+				await gate.start.promise;
+				if (gate.outcome === "auth") throw new McpAuthRequiredError(new Response(null, { status: 401 }));
+				if (gate.outcome === "error") throw new Error("connection failed");
+				await start();
+			};
+			const send = client.send.bind(client);
+			client.send = async (msg) => {
+				if ("method" in msg && msg.method === "tools/list") await gate.list.promise;
+				return send(msg);
+			};
+		}
 		server.onMessage((msg: JsonRpcMessage) => {
 			if (!("method" in msg) || !("id" in msg) || msg.id === undefined) return;
 			if (msg.method === "initialize") {
@@ -65,7 +92,7 @@ function fakeTransportFactory(
 						protocolVersion: "2025-11-25",
 						capabilities: { tools: {} },
 						serverInfo: { name: "demo", version: "1.0.0" },
-						instructions: "Demo MCP server instructions.",
+						...(!gate && { instructions: "Demo MCP server instructions." }),
 					},
 				});
 				return;
@@ -88,6 +115,7 @@ function fakeTransportFactory(
 									{
 										name: "delete_doc",
 										description: "Delete documentation entry",
+										annotations: { destructiveHint: true },
 										inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
 									},
 								],
@@ -127,6 +155,7 @@ async function openRuntime(
 	provider: ReturnType<typeof fauxProvider>["provider"],
 	mode: CodemodeMode,
 	transportFactory?: McpTransportFactory,
+	codemodeLimits?: { maxWorkers: number; waitMs: number },
 ) {
 	const dir = directory();
 	return createNekoRuntime({
@@ -135,12 +164,133 @@ async function openRuntime(
 		model,
 		cwd: dir,
 		codemodeSettings: { mode },
+		...(codemodeLimits && { codemodeLimits }),
 		mcpConfigPath: join(dir, "mcp.json"),
 		mcpAuthPath: join(dir, "mcp-auth.json"),
 		mcpDisableWatch: true,
 		...(transportFactory ? { mcpTransportFactory: transportFactory } : {}),
 	});
 }
+
+it("refreshes declarations when empty discovery settles without tool or instruction changes", async () => {
+	const dir = directory();
+	const gate = connectionGate();
+	const manager = new McpManager({
+		configPath: join(dir, "mcp.json"),
+		authPath: join(dir, "auth.json"),
+		disableWatch: true,
+		transportFactory: fakeTransportFactory([], new Set(["docs"]), gate),
+	});
+	const changes: string[] = [];
+	try {
+		await manager.start();
+		manager.onToolsChange(() => changes.push(manager.offeredServers()[0]?.status ?? "absent"));
+		await manager.upsertServer("docs", { transport: "stdio", command: "fake" });
+		gate.start.resolve();
+		gate.list.resolve();
+		await manager.waitForReady();
+		expect(changes).toEqual(["connecting", "connected"]);
+		gate.outcome = "error";
+		await manager.reconnect("docs");
+		await manager.waitForReady();
+		expect(changes.slice(-2)).toEqual(["connecting", "error"]);
+		gate.start = Promise.withResolvers<void>();
+		gate.outcome = "ready";
+		await manager.reconnect("docs");
+		const settling = manager.waitForReady();
+		await manager.removeServer("docs");
+		gate.start.resolve();
+		await settling;
+		expect(changes.slice(-2)).toEqual(["connecting", "absent"]);
+		expect(manager.offeredServers()).toEqual([]);
+	} finally {
+		await manager.close();
+	}
+});
+
+const docsServer = { transport: "http", url: "https://docs.example.test/mcp" } as const;
+
+it("distinguishes connecting, empty, challenged and reconnecting with existing tools", async () => {
+	const dir = directory();
+	const gate = connectionGate();
+	const empty = new Set(["docs"]);
+	const manager = new McpManager({
+		configPath: join(dir, "mcp.json"),
+		authPath: join(dir, "auth.json"),
+		disableWatch: true,
+		transportFactory: fakeTransportFactory([], empty, gate),
+	});
+	const namespace = () => createMcpExtension(manager).namespaces?.[0];
+	try {
+		await manager.start();
+		await manager.upsertServer("docs", docsServer);
+		expect(namespace()?.pending).toBe(true);
+		expect(namespace()?.description).not.toContain("/mcp");
+		gate.start.resolve();
+		gate.list.resolve();
+		await manager.waitForReady();
+		expect(namespace()?.pending).toBeUndefined();
+		expect(namespace()?.description).not.toContain("/mcp");
+		gate.outcome = "auth";
+		await manager.reconnect("docs");
+		await manager.waitForReady();
+		expect(namespace()?.pending).toBeUndefined();
+		expect(namespace()?.description).toContain("Web /settings/mcp or TUI /mcp");
+		gate.outcome = "ready";
+		empty.clear();
+		await manager.reconnect("docs");
+		await manager.waitForReady();
+		gate.start = Promise.withResolvers<void>();
+		await manager.reconnect("docs");
+		expect(createMcpExtension(manager).tools?.[0]?.namespace?.pending).toBe(true);
+		gate.start.resolve();
+		await manager.waitForReady();
+		expect(createMcpExtension(manager).tools?.[0]?.namespace?.pending).toBeUndefined();
+	} finally {
+		gate.start.resolve();
+		gate.list.resolve();
+		await manager.close();
+	}
+});
+
+it.each(["on", "only"] as const)("discovers a connecting namespace without blocking other tools (%s)", async (mode) => {
+	const gate = connectionGate();
+	const faux = fauxProvider();
+	const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+	const contexts: TranscriptContext[] = [];
+	faux.setResponses([
+		(ctx) => {
+			contexts.push(ctx);
+			return call("codemode", {
+				code: `
+const docs=await api("mcp__docs");
+const search=await api({query:"read_doc"});
+const other=await tools.mcp__archive.read_doc({id:"ok"});
+return JSON.stringify({docs,search,body:other.structuredContent.body});`,
+			});
+		},
+		fauxAssistantMessage("done"),
+	]);
+	const runtime = await openRuntime(faux.provider, mode, fakeTransportFactory(calls, new Set(), gate));
+	try {
+		await runtime.upsertMcpServer("archive", { transport: "stdio", command: "fake" });
+		await runtime.waitForMcpReady();
+		await runtime.upsertMcpServer("docs", docsServer);
+		gate.start.resolve();
+		await runtime.waitAnswer(await runtime.submit("discover"));
+		expect(getCurrentSystemMessage(contexts[0]!.messages)?.sections?.codemode).toContain("mcp__docs (connecting");
+		const [result] = await toolResults(runtime);
+		const data = parseCodemodeJson<{ docs: string; search: string; body: string }>(resultText(result!));
+		expect(data.docs).toContain("connecting");
+		expect(data.docs).not.toContain("read_doc");
+		expect(data.search).toContain("still connecting: mcp__docs");
+		expect(data.body).toBe("doc:ok");
+		expect(calls).toHaveLength(1);
+	} finally {
+		gate.list.resolve();
+		await runtime.close();
+	}
+});
 
 describe("MCP Durable tools integration", () => {
 	it.skipIf(process.platform === "win32").each(["disable", "shutdown"] as const)(
@@ -465,3 +615,209 @@ return res.structuredContent.body;
 		}
 	}, 30_000);
 });
+
+async function pendingToolState(runtime: NekoRuntime) {
+	const { tasks } = await runtime.harness.inspect(runtime.context);
+	return tasks.find((task) => {
+		const input = task.record.input as ToolTaskInput;
+		return input?.kind === "nested" && input.namespace === "mcp__docs";
+	})?.state;
+}
+
+async function waitForPendingTool(runtime: NekoRuntime) {
+	await expect.poll(() => pendingToolState(runtime), { timeout: 3000 }).toMatchObject({ kind: "sleeping" });
+}
+
+type PendingOptions = {
+	code: string;
+	mode?: "on" | "only";
+	policy?: "ask" | "plan";
+};
+
+async function withPendingCall(
+	{ code, mode = "on", policy }: PendingOptions,
+	check: (state: {
+		runtime: NekoRuntime;
+		gate: ReturnType<typeof connectionGate>;
+		calls: Array<{ tool: string; args: Record<string, unknown> }>;
+		finish: () => Promise<string>;
+	}) => Promise<void>,
+) {
+	const gate = connectionGate();
+	const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+	const faux = fauxProvider();
+	faux.setResponses([call("codemode", { code }), fauxAssistantMessage("done")]);
+	const runtime = await openRuntime(faux.provider, mode, fakeTransportFactory(calls, new Set(), gate));
+	try {
+		await runtime.upsertMcpServer("docs", docsServer);
+		if (policy === "ask") await runtime.root.setPermissionMode("ask");
+		if (policy === "plan") await runtime.root.setPlanMode("plan");
+		const job = await runtime.submit("call while connecting");
+		await waitForPendingTool(runtime);
+		expect(calls).toEqual([]);
+		await check({
+			runtime,
+			gate,
+			calls,
+			finish: async () => {
+				await runtime.waitAnswer(job);
+				return resultText((await toolResults(runtime))[0]!);
+			},
+		});
+	} finally {
+		gate.start.resolve();
+		gate.list.resolve();
+		await runtime.close();
+	}
+}
+
+it.each([
+	["on", "mcp__docs__read_doc"],
+	["only", "MCP.Docs.ReadDoc"],
+] as const)("resolves a delayed tool once with its full structured value (%s)", async (mode, name) => {
+	await withPendingCall(
+		{ mode, code: `const r=await tools.${name}({id:"huge"});return r.structuredContent.body.length;` },
+		async ({ gate, calls, finish }) => {
+			gate.start.resolve();
+			gate.list.resolve();
+			expect(await finish()).toContain(String(MCP_OUTPUT_MAX_BYTES + 4096));
+			expect(calls).toEqual([{ tool: "read_doc", args: { id: "huge" } }]);
+		},
+	);
+});
+
+const pendingRead = 'return await tools.mcp__docs.read_doc({id:"1"}).catch(e=>e.message);';
+it.each(["missing", "auth", "error", "remove"] as const)(
+	"ends a pending call when discovery settles: %s",
+	async (outcome) => {
+		const code = outcome === "missing" ? pendingRead.replace("read_doc", "unknown") : pendingRead;
+		await withPendingCall({ code }, async ({ runtime, gate, calls, finish }) => {
+			if (outcome === "remove") await runtime.removeMcpServer("docs");
+			if (outcome === "error" || outcome === "auth") gate.outcome = outcome;
+			gate.start.resolve();
+			gate.list.resolve();
+			expect(await finish()).toContain(outcome === "missing" ? "has no such tool" : "has no tools");
+			expect(calls).toEqual([]);
+		});
+	},
+);
+
+it.each(["abort", "deadline"])("does not dispatch after %s", async (outcome) => {
+	const code = outcome === "abort" ? pendingRead : `// @options: {"timeout_ms": 1000}\n${pendingRead}`;
+	await withPendingCall({ code }, async ({ runtime, gate, calls, finish }) => {
+		if (outcome === "abort") await runtime.abort();
+		else expect(await finish()).toMatch(/timed out|timeout/i);
+		gate.start.resolve();
+		gate.list.resolve();
+		await runtime.waitForMcpReady();
+		expect(runtime.mcpSnapshot().servers[0]?.status).toBe("connected");
+		expect(calls).toEqual([]);
+	});
+});
+
+it("keeps the original one-minute deadline across registry changes", async () => {
+	const start = Date.now();
+	const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+	try {
+		await withPendingCall({ code: pendingRead }, async ({ runtime, calls, finish }) => {
+			const deadline = { kind: "sleeping", until: start + 60_000 };
+			expect(await pendingToolState(runtime)).toMatchObject(deadline);
+			clock.mockReturnValue(start + 30_000);
+			await runtime.upsertMcpServer("other", { transport: "stdio", command: "fake" });
+			await expect.poll(() => runtime.mcpSnapshot().servers.find((s) => s.name === "other")?.status).toBe("connected");
+			await expect.poll(() => pendingToolState(runtime)).toMatchObject(deadline);
+			clock.mockReturnValue(start + 60_000);
+			await runtime.removeMcpServer("other");
+			expect(await finish()).toContain("still connecting after a minute");
+			expect(calls).toEqual([]);
+		});
+	} finally {
+		clock.mockRestore();
+	}
+});
+
+it.each(["allow_once", "deny", "plan"] as const)("applies %s to a late-bound destructive alias", async (decision) => {
+	await withPendingCall(
+		{
+			policy: decision === "plan" ? "plan" : "ask",
+			code: 'return await tools.MCP.Docs.DeleteDoc({id:"1"}).catch(e=>e.message);',
+		},
+		async ({ runtime, gate, calls, finish }) => {
+			gate.start.resolve();
+			gate.list.resolve();
+			if (decision === "plan") expect(await finish()).toContain("Plan mode is read-only");
+			else {
+				await expect
+					.poll(() => runtime.root.approvals())
+					.toMatchObject([
+						{ toolName: "mcp__docs__delete_doc", viaCodemode: true, status: "pending", risk: ["mcp_destructive"] },
+					]);
+				const { id, version } = (await runtime.root.approvals())[0]!;
+				expect(calls).toEqual([]);
+				await runtime.root.decideApproval({ id, version, decision });
+				await finish();
+			}
+			expect(calls).toEqual(decision === "allow_once" ? [{ tool: "delete_doc", args: { id: "1" } }] : []);
+		},
+	);
+});
+
+it.each(["coder", "explore", "plan"] as const)("filters pending namespaces for %s children", async (role) => {
+	const gate = connectionGate();
+	const faux = fauxProvider();
+	faux.setResponses([
+		call("subagent", { action: "create", type: role, title: "Inspect", task: "list tools" }),
+		call("codemode", {
+			code: 'return (await api("mcp__docs")).includes("mcp__docs (connecting:") ? "visible" : "hidden";',
+		}),
+		fauxAssistantMessage("child done"),
+		fauxAssistantMessage("done"),
+	]);
+	const runtime = await openRuntime(faux.provider, "on", fakeTransportFactory([], new Set(), gate));
+	try {
+		await runtime.upsertMcpServer("docs", docsServer);
+		await runtime.waitAnswer(await runtime.submit("delegate"));
+		const [round] = await listDelegations(runtime.harness, runtime.conversation.id, runtime.context);
+		const [result] = await toolResults(runtime, round!.childId);
+		expect(result?.isError).toBe(false);
+		expect(resultText(result!)).toContain(role === "coder" ? "visible" : "hidden");
+	} finally {
+		gate.start.resolve();
+		gate.list.resolve();
+		await runtime.close();
+	}
+});
+
+it("frees the only worker when a pending MCP call is aborted", async () => {
+	const faux = fauxProvider();
+	const gate = connectionGate();
+	const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+	const runtime = await openRuntime(faux.provider, "on", fakeTransportFactory(calls, new Set(), gate), {
+		maxWorkers: 1,
+		waitMs: 500,
+	});
+	try {
+		await runtime.upsertMcpServer("docs", docsServer);
+		const other = await runtime.createConversation();
+		faux.setResponses([call("codemode", { code: pendingRead })]);
+		await runtime.submit("wait for docs");
+		await waitForPendingTool(runtime);
+		const runOther = async () => {
+			faux.setResponses([call("codemode", { code: 'return "worker available";' }), fauxAssistantMessage("done")]);
+			await other.waitAnswer(await other.submit("run"));
+			return (await toolResults(runtime, other.id)).at(-1)!;
+		};
+		const busy = await runOther();
+		expect(busy.isError).toBe(true);
+		expect(resultText(busy)).toContain(SANDBOX_BUSY);
+		await runtime.abort();
+		const resumed = await runOther();
+		expect(resumed.isError).toBe(false);
+		expect(resultText(resumed)).toContain("worker available");
+		expect(calls).toEqual([]);
+	} finally {
+		gate.start.resolve();
+		gate.list.resolve();
+		await runtime.close();
+	}
+}, 15000);

@@ -67,7 +67,6 @@ export type OfferedMcpServer = {
 	readonly name: string;
 	readonly exposure: McpExposure;
 	readonly status: McpServerStatus;
-	readonly oauthSupported: boolean;
 	readonly summary: string;
 	readonly instructions?: string;
 	readonly tools: readonly OfferedMcpTool[];
@@ -320,7 +319,6 @@ export class McpManager {
 				name: rt.server.name,
 				exposure: rt.server.exposure,
 				status: rt.status,
-				oauthSupported: rt.oauthSupported,
 				summary: clipSummary(rt.server.input.description, rt.instructions),
 				...(rt.instructions !== undefined ? { instructions: rt.instructions } : {}),
 				tools,
@@ -442,18 +440,14 @@ export class McpManager {
 			throw new Error(`MCP server "${serverName}" is ${rt.status}${detail}`);
 		}
 		const timeoutMs = (rt.server.input.timeout ?? MCP_LIMITS.defaultTimeoutSec) * 1000;
+		const client = rt.client;
 		try {
-			return await rt.client.callTool(toolName, args, {
+			return await client.callTool(toolName, args, {
 				...(options.signal ? { signal: options.signal } : {}),
 				timeoutMs,
 			});
 		} catch (error) {
-			if (rt.oauthSupported && isAuthError(error)) {
-				rt.status = "auth_required";
-				rt.error = errorMessage(error);
-				rt.signedIn = false;
-				this.#clearReconnectTimer(rt);
-				this.#notifyChange();
+			if (rt.client === client && this.#handleAuthError(rt, error)) {
 				throw new Error(
 					`MCP server "${serverName}" requires OAuth sign-in. Ask the user to sign in from Web /settings/mcp or TUI /mcp.`,
 				);
@@ -856,18 +850,22 @@ export class McpManager {
 			if (rt.client === client) rt.client = null;
 			if (rt.authProvider === authProvider) rt.authProvider = null;
 
-			if (rt.oauthSupported && isAuthError(error)) {
-				rt.status = "auth_required";
-				rt.error = errorMessage(error);
-				rt.signedIn = false;
-				this.#notifyChange();
-				return;
-			}
+			if (this.#handleAuthError(rt, error)) return;
 			rt.status = "error";
 			rt.error = errorMessage(error);
 			this.#scheduleReconnect(rt, gen);
 			this.#notifyChange();
 		}
+	}
+
+	#handleAuthError(rt: ServerRuntime, error: unknown): boolean {
+		if (!rt.oauthSupported || !isAuthError(error)) return false;
+		rt.status = "auth_required";
+		rt.error = errorMessage(error);
+		rt.signedIn = false;
+		this.#clearReconnectTimer(rt);
+		this.#notifyChange();
+		return true;
 	}
 
 	async #refreshTools(rt: ServerRuntime, client: McpClient, gen: number): Promise<void> {
@@ -877,7 +875,8 @@ export class McpManager {
 			rt.tools = tools;
 			this.#notifyChange();
 		} catch (error) {
-			if (this.#closed || rt.generation !== gen) return;
+			if (this.#closed || rt.generation !== gen || rt.client !== client) return;
+			if (this.#handleAuthError(rt, error)) return;
 			rt.error = errorMessage(error);
 			this.#notifyChange();
 		}
@@ -967,7 +966,8 @@ export class McpManager {
 		const signature = offered.map((srv) => ({
 			name: srv.name,
 			exposure: srv.exposure,
-			oauthSupported: srv.oauthSupported,
+			// A pending call needs a registry wakeup even when discovery returns no tools.
+			status: srv.status,
 			summary: srv.summary,
 			instructions: srv.instructions ?? null,
 			tools: srv.tools.map((t) => {

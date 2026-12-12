@@ -49,12 +49,11 @@ function namespaceOf(server: OfferedMcpServer): ToolNamespace {
 	const name = mcpNamespace(server.name);
 	const summary = server.summary?.split(/\r?\n/, 1)[0] || `Tools of the MCP server "${server.name}".`;
 	const signInHint =
-		server.status === "auth_required" || (server.oauthSupported && server.tools.length === 0)
-			? " Ask the user to sign in from Web /settings/mcp or TUI /mcp."
-			: "";
+		server.status === "auth_required" ? " Ask the user to sign in from Web /settings/mcp or TUI /mcp." : "";
 	return {
 		name,
 		description: `${summary}${signInHint}`,
+		...(server.status === "connecting" && { pending: true }),
 		...(server.instructions !== undefined ? { instructions: server.instructions } : {}),
 	};
 }

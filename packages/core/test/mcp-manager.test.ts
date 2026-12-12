@@ -1,10 +1,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonRpcMessage } from "@earendil-works/pi-mcp";
+import { type JsonRpcMessage, McpAuthRequiredError } from "@earendil-works/pi-mcp";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { McpManager } from "../src/mcp-manager.ts";
+import { createMcpExtension } from "../src/mcp-tools.ts";
 
 const dirs: string[] = [];
 
@@ -88,13 +89,16 @@ describe("McpManager", () => {
 	it("connects, refreshes on tools/list_changed, reconnects on drop, and stops on disable/remove", async () => {
 		const dir = await tempDir();
 		const controllers: FakeServerController[] = [];
+		const changes: string[] = [];
+		let log: (chunk: string) => void;
 		const manager = new McpManager({
 			configPath: join(dir, "mcp.json"),
 			authPath: join(dir, "mcp-auth.json"),
 			disableWatch: true,
 			reconnectBaseMs: 40,
 			reconnectMaxMs: 120,
-			transportFactory: () => {
+			transportFactory: (_, ctx) => {
+				log = ctx.onStderr;
 				const fake = createFakeServerTransport([
 					{
 						name: "search",
@@ -111,10 +115,13 @@ describe("McpManager", () => {
 		try {
 			await manager.start();
 			expect(manager.hasEnabledServers()).toBe(false);
+			manager.onToolsChange(() => changes.push(manager.offeredServers()[0]?.status ?? "absent"));
 
 			await manager.upsertServer("docs", { transport: "stdio", command: "fake" });
 			await manager.waitForReady();
 
+			log!("diagnostic");
+			expect(changes).toEqual(["connecting", "connected"]);
 			const snap1 = manager.snapshot();
 			expect(snap1.servers[0]?.status).toBe("connected");
 			expect(snap1.servers[0]?.tools.map((t) => t.registeredName)).toEqual(["mcp__docs__search"]);
@@ -137,10 +144,46 @@ describe("McpManager", () => {
 			await controllers[0]!.dropConnection();
 			await waitUntil(() => controllers.length >= 2 && manager.snapshot().servers[0]?.status === "connected", 2000);
 
+			expect(changes.slice(-3)).toEqual(["disconnected", "connecting", "connected"]);
 			// Disabling disconnects and clears tools.
 			await manager.setEnabled("docs", false);
 			expect(manager.snapshot().servers[0]?.status).toBe("disabled");
+			expect(changes.at(-1)).toBe("absent");
 			expect(manager.hasEnabledServers()).toBe(false);
+		} finally {
+			await manager.close();
+		}
+	});
+
+	it("publishes a sign-in prompt when tools/list refresh requires OAuth", async () => {
+		const dir = await tempDir();
+		const { clientTransport, controller } = createFakeServerTransport([]);
+		const manager = new McpManager({
+			configPath: join(dir, "mcp.json"),
+			authPath: join(dir, "auth.json"),
+			disableWatch: true,
+			transportFactory: () => clientTransport,
+		});
+		try {
+			await manager.start();
+			await manager.upsertServer("docs", { transport: "http", url: "https://docs.example.test/mcp" });
+			await manager.waitForReady();
+			expect(manager.snapshot().servers[0]?.status).toBe("connected");
+			const descriptions: string[] = [];
+			manager.onToolsChange(() => descriptions.push(createMcpExtension(manager).namespaces?.[0]?.description ?? ""));
+			const send = clientTransport.send.bind(clientTransport);
+			clientTransport.send = async (message) => {
+				if ("method" in message && message.method === "tools/list")
+					throw new McpAuthRequiredError(new Response(null, { status: 401 }));
+				await send(message);
+			};
+			await controller.notifyToolsChanged();
+			await expect.poll(() => manager.snapshot().servers[0]?.error).not.toBeNull();
+			expect(manager.snapshot().servers[0]).toMatchObject({
+				status: "auth_required",
+				oauth: { supported: true, signedIn: false },
+			});
+			expect(descriptions).toEqual([expect.stringContaining("Web /settings/mcp or TUI /mcp")]);
 		} finally {
 			await manager.close();
 		}
