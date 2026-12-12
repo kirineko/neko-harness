@@ -19,6 +19,7 @@ import { SettingsNetworkPage } from "./pages/settings-network-page";
 import { SettingsPage } from "./pages/settings-page";
 import { SettingsPermissionsPage } from "./pages/settings-permissions-page";
 import { SettingsSearchPage } from "./pages/settings-search-page";
+import { SettingsStoragePage } from "./pages/settings-storage-page";
 import { SkillsPage } from "./pages/skills-page";
 import "./styles.css";
 
@@ -89,6 +90,7 @@ const routeTree = rootRoute.addChildren([
 	settingsPermissionsRoute,
 	settingsNetworkRoute,
 	settingsAppearanceRoute,
+	createRoute({ getParentRoute: () => rootRoute, path: "/settings/storage", component: SettingsStoragePage }),
 	settingsLanguageRoute,
 	settingsMobileRoute,
 	skillsRoute,

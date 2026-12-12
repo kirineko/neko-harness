@@ -11,7 +11,7 @@ import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import { downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
 import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
 import type { SearchProviderId } from "@neko-harness/core/search-providers";
-import { byMessage, byVisited, messageTime } from "@neko-harness/core/session-display";
+import { byMessage, byVisited } from "@neko-harness/core/session-display";
 import {
 	continueClient,
 	createGatewayConnection,
@@ -77,6 +77,7 @@ import type {
 	WireWithdrawResult,
 } from "./contract.ts";
 import { getT } from "./i18n/index.ts";
+import { workspaceActivity } from "./workspace-filter.ts";
 
 export type ConnPhase = "connecting" | "ready" | "reconnecting" | "error";
 export type GatewayEvents = {
@@ -122,16 +123,9 @@ export function sortWorkspacesByRecency<T extends { readonly path: string; reado
 	workspaces: readonly T[],
 	sessions: readonly NekoSessionSummary[],
 ): T[] {
-	const latestByPath = new Map<string, number>();
-	for (const session of sessions) {
-		const time = messageTime(session);
-		const prev = latestByPath.get(session.workspaceRoot) ?? 0;
-		if (time > prev) latestByPath.set(session.workspaceRoot, time);
-	}
-	const activity = (w: T): number => Math.max(latestByPath.get(w.path) ?? 0, w.createdAt);
-	return [...workspaces].sort(
-		(a, b) => activity(b) - activity(a) || b.createdAt - a.createdAt || a.path.localeCompare(b.path),
-	);
+	const activity = workspaceActivity(workspaces, sessions);
+	const at = (w: T): number => activity.get(w.path) ?? 0;
+	return [...workspaces].sort((a, b) => at(b) - at(a) || b.createdAt - a.createdAt || a.path.localeCompare(b.path));
 }
 
 /** Single attachment, serialized navigation, and generation-guarded snapshots. */
@@ -234,6 +228,10 @@ export class GatewayConnection {
 	async resetPermissionSettings(): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.reset({});
+	}
+	storage() {
+		if (!this.#connected || !this.#client) throw Error("STORAGE_UNSUPPORTED");
+		return this.#client.storage;
 	}
 	async setNetworkProxy(input: NekoNetworkProxyInput): Promise<void> {
 		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
@@ -396,12 +394,38 @@ export class GatewayConnection {
 			await this.#attach(id, epoch);
 		});
 	}
-	async createSession(): Promise<void> {
+	/**
+	 * Open a session of any registered workspace; another workspace becomes the current one together with it.
+	 * Nothing changes unless the session is still in the directory.
+	 */
+	async openSession(id: string): Promise<void> {
 		await this.#operate(async (epoch) => {
-			const created = await this.#management!.create({ cwd: this.#workspace });
+			const entry = this.#sessions.find((s) => s.id === id);
+			if (!entry) throw new Error(getT()("gw.sessionUnavailable"));
+			if (entry.workspaceRoot === this.#workspace) return this.#attach(id, epoch);
+			if (!this.#workspaceRegistered(entry.workspaceRoot)) throw new Error(getT()("gw.workspaceMissing"));
+			await this.#select(entry.workspaceRoot, id, epoch);
+		});
+	}
+	/** Creates in `path` (default: the current workspace); another workspace becomes the current one with it. */
+	async createSession(path: string = this.#workspace): Promise<void> {
+		await this.#operate(async (epoch) => {
+			if (path !== this.#workspace && !this.#workspaceRegistered(path)) throw new Error(getT()("gw.workspaceMissing"));
+			const created = await this.#management!.create({ cwd: path });
 			this.#assert(epoch);
 			await this.#attach(created.id, epoch);
+			if (path !== this.#workspace) this.#enterWorkspace(path);
 		});
+	}
+	#workspaceRegistered(path: string): boolean {
+		return this.#workspaces
+			? (safeValue(this.#workspaces.snapshot)?.workspaces.some((w) => w.path === path) ?? false)
+			: false;
+	}
+	#enterWorkspace(path: string): void {
+		this.#workspace = path;
+		this.#workspaceListed = this.#workspaceRegistered(path);
+		this.#options.events.onWorkspace(path);
 	}
 	/**
 	 * Fork the open session at an anchor and move to the fork. Nothing changes unless the server accepted; the original
@@ -447,11 +471,7 @@ export class GatewayConnection {
 			if (target) await this.#attach(target.id, epoch);
 			else await this.#clear(epoch);
 			this.#assert(epoch);
-			this.#workspace = path;
-			this.#workspaceListed =
-				(this.#workspaces ? safeValue(this.#workspaces.snapshot)?.workspaces.some((w) => w.path === path) : false) ===
-				true;
-			this.#options.events.onWorkspace(path);
+			this.#enterWorkspace(path);
 		} catch (error) {
 			// A failed attach cannot leave an old chat eligible for submissions.
 			if (epoch === this.#epoch) {

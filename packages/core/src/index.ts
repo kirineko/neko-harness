@@ -312,7 +312,17 @@ export {
 	type SearchSettings,
 } from "./search-providers.ts";
 export { MANUAL_TITLE_MAX_CHARS, mergeUsage, RENAME_INVALID } from "./session-metadata.ts";
+export {
+	planPurge,
+	SessionStorage,
+	type StorageQuery,
+	type StorageSelection,
+	type StorageSummary,
+	type StoredSession,
+} from "./session-storage.ts";
 export type { SkillInvocation } from "./skill-invocation.ts";
+export { purgeClosedStore } from "./storage-maintenance.ts";
+export { vacuumClosedStore } from "./storage-usage.ts";
 export { subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 export {
 	agentIdFor,

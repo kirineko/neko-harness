@@ -111,6 +111,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		searchFiles: async () => ({ items: [] }),
 		listSkills: async () => [],
 		createSession: async () => {},
+		openSession: async () => {},
 		selectSession: async () => {},
 		selectWorkspace: async () => {},
 		addWorkspace: async () => {},
@@ -1089,7 +1090,7 @@ it("groups sessions concisely, shows status dots only when active, supports sear
 	expect(sidebar.querySelector(`#${tipId}`)?.className).toContain("sr-only");
 
 	// Search filters groups and clear button restores all groups.
-	const input = sidebar.querySelector<HTMLInputElement>('input[aria-label="搜索当前工作区会话"]')!;
+	const input = sidebar.querySelector<HTMLInputElement>('input[aria-label="搜索所有工作区的会话"]')!;
 	await act(async () => {
 		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "Earlier");
 		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));

@@ -27,17 +27,21 @@ dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
-const calls = { remove: [] as string[], select: [] as string[] };
+const calls = { remove: [] as string[], open: [] as string[], create: [] as (string | undefined)[] };
 let removeImpl: (path: string) => Promise<void> = async () => {};
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
-		createSession: async () => {},
-		selectSession: async () => {},
-		selectWorkspace: async (path: string) => {
-			calls.select.push(path);
+		createSession: async (path?: string) => {
+			calls.create.push(path);
 		},
+		openSession: async (id: string) => {
+			calls.open.push(id);
+		},
+		selectSession: async () => {},
+		selectWorkspace: async () => {},
 		addWorkspace: async () => {},
 		archiveSession: async () => {},
+		renameSession: async () => {},
 		removeWorkspace: (path: string) => {
 			calls.remove.push(path);
 			return removeImpl(path);
@@ -95,22 +99,31 @@ async function setup(workspaces: string[], current: string, launchRoot: string) 
 	const root = createRoot(host);
 	mounted.push(root);
 	await act(async () => root.render(React.createElement(RouterProvider, { router })));
-	await act(async () => {
-		document.querySelector<HTMLButtonElement>(".workspace-trigger")!.click();
-	});
 }
 
-const rows = () => [...document.querySelectorAll<HTMLElement>(".workspace-row")];
-const removeButton = (name: string) =>
+const panels = () => [...document.querySelectorAll<HTMLElement>("section.ws-panel")];
+const menuButton = (name: string) =>
 	document.querySelector<HTMLButtonElement>(
-		`.row-remove[aria-label="${zh("sessions.removeWorkspaceAria", { name })}"]`,
+		`button[data-workspace-menu][aria-label="${zh("sessions.workspaceActions", { name })}"]`,
 	)!;
 const click = (element: HTMLElement) => act(async () => element.click());
+/** Opens the actions menu of a workspace and returns its remove item. */
+async function removeItem(name: string) {
+	await click(menuButton(name));
+	return document.querySelector<HTMLButtonElement>("[data-workspace-remove]")!;
+}
+const pressEscape = () =>
+	act(async () => {
+		document
+			.querySelector("[role=dialog].popover")!
+			.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+	});
 
 beforeEach(() => {
 	document.body.innerHTML = "";
 	calls.remove = [];
-	calls.select = [];
+	calls.open = [];
+	calls.create = [];
 	removeImpl = async () => {};
 	act(() => store.reset());
 });
@@ -123,29 +136,46 @@ afterEach(async () => {
 	dom.window.localStorage.clear();
 });
 
-it("offers a remove button per row, disables the launch directory and does not switch workspace", async () => {
+it("keeps removal in each workspace's menu, refuses the launch directory with a visible reason and does not navigate", async () => {
 	await setup(["/a", "/b", "/c"], "/b", "/a");
-	expect(rows()).toHaveLength(3);
-	expect(removeButton("a").disabled).toBe(true);
-	expect(removeButton("a").title).toBe(zh("sessions.removeWorkspaceLaunch"));
-	const describedBy = removeButton("a").getAttribute("aria-describedby")!;
-	expect(document.getElementById(describedBy)?.textContent).toBe(zh("sessions.removeWorkspaceLaunch"));
-	expect(removeButton("b").disabled).toBe(false);
-	expect(removeButton("c").disabled).toBe(false);
-	await click(removeButton("c"));
-	expect(calls.select).toEqual([]);
+	expect(panels()).toHaveLength(3);
+	expect(document.querySelector("[data-workspace-remove]")).toBeNull();
+
+	const launch = await removeItem("a");
+	expect(launch.getAttribute("aria-disabled")).toBe("true");
+	const reason = document.getElementById(launch.getAttribute("aria-describedby")!);
+	expect(reason?.textContent).toBe(zh("sessions.removeWorkspaceLaunch"));
+	await click(launch);
+	expect(document.querySelector("dialog")).toBeNull();
+	await pressEscape();
+	expect(document.querySelector("[data-workspace-remove]")).toBeNull();
+
+	const other = await removeItem("c");
+	expect(other.getAttribute("aria-disabled")).toBe("false");
+	expect(other.hasAttribute("aria-describedby")).toBe(false);
+	expect(calls.open).toEqual([]);
+	expect(calls.create).toEqual([]);
 	expect(calls.remove).toEqual([]);
 });
 
-it("disables the only remaining workspace with the reason", async () => {
-	await setup(["/b"], "/b", "/elsewhere");
-	expect(removeButton("b").disabled).toBe(true);
-	expect(removeButton("b").title).toBe(zh("sessions.removeWorkspaceLast"));
+it("refuses the only remaining workspace and says why", async () => {
+	await setup(["/only"], "/only", "/elsewhere");
+	const item = await removeItem("only");
+	expect(item.getAttribute("aria-disabled")).toBe("true");
+	expect(document.getElementById(item.getAttribute("aria-describedby")!)?.textContent).toBe(
+		zh("sessions.removeWorkspaceLast"),
+	);
+	await click(item);
+	expect(document.querySelector("dialog")).toBeNull();
+	expect(calls.remove).toEqual([]);
 });
 
-it("confirms with the path and hidden session count, then removes once", async () => {
+it("confirms with the path and hidden session count, then removes once and forgets its panel state", async () => {
 	await setup(["/a", "/b", "/c"], "/b", "/a");
-	await click(removeButton("c"));
+	await click(document.querySelector<HTMLButtonElement>('[data-workspace="/c"] .ws-toggle')!);
+	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces")!)).toMatchObject({ "/c": true });
+
+	await click(await removeItem("c"));
 	const dialogElement = document.querySelector("dialog")!;
 	expect(dialogElement.textContent).toContain("/c");
 	expect(dialogElement.textContent).toContain(zh("sessions.removeWorkspaceNoFiles"));
@@ -165,6 +195,7 @@ it("confirms with the path and hidden session count, then removes once", async (
 	expect(confirm.disabled).toBe(true);
 	await act(async () => release());
 	expect(document.querySelector("dialog")).toBeNull();
+	expect(JSON.parse(dom.window.localStorage.getItem("neko.sidebarWorkspaces") ?? "{}")).not.toHaveProperty("/c");
 });
 
 it("shows the localized server rejection inside the dialog and keeps it open", async () => {
@@ -172,7 +203,7 @@ it("shows the localized server rejection inside the dialog and keeps it open", a
 	removeImpl = async () => {
 		throw new Error("WORKSPACE_BUSY: Stop or finish the running sessions of this workspace first.");
 	};
-	await click(removeButton("c"));
+	await click(await removeItem("c"));
 	await click(document.querySelector<HTMLButtonElement>("dialog .btn-danger")!);
 	const alert = document.querySelector("dialog [role=alert]")!;
 	expect(alert.textContent).toBe(zh("core.error.workspaceBusy"));
@@ -182,7 +213,7 @@ it("shows the localized server rejection inside the dialog and keeps it open", a
 
 it("cancel closes the dialog without removing anything", async () => {
 	await setup(["/a", "/b", "/c"], "/b", "/a");
-	await click(removeButton("c"));
+	await click(await removeItem("c"));
 	await click(document.querySelector<HTMLButtonElement>("dialog .btn-outline")!);
 	expect(document.querySelector("dialog")).toBeNull();
 	expect(calls.remove).toEqual([]);

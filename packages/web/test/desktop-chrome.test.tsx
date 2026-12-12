@@ -264,13 +264,13 @@ describe("desktop integrated chrome bridge and DOM sync", () => {
 		expect(macSidebar.host.querySelectorAll('button[aria-label="收起侧栏"]')).toHaveLength(1);
 		await macSidebar.unmount();
 
-		// 5. Windows SessionList keeps single collapse button inline in workspace-heading without mac chrome bar
+		// 5. Windows SessionList keeps single collapse button inline in sidebar-heading without mac chrome bar
 		window.nekoDesktop = makeBridge("win32").bridge;
 		const winSidebar = await mount(React.createElement(SessionList, { open: true, onClose: () => {} }));
 		expect(winSidebar.host.querySelector("[data-sidebar-chrome-bar]")).toBeNull();
-		expect(
-			winSidebar.host.querySelector(".workspace-heading")?.querySelector('button[aria-label="收起侧栏"]'),
-		).not.toBeNull();
+		const heading = winSidebar.host.querySelector(".sidebar-heading");
+		expect(heading).not.toBeNull();
+		expect(heading?.querySelector('button[aria-label="收起侧栏"]')).not.toBeNull();
 		expect(winSidebar.host.querySelectorAll('button[aria-label="收起侧栏"]')).toHaveLength(1);
 		await winSidebar.unmount();
 	});

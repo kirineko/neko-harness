@@ -46,6 +46,22 @@ export type SessionMetadata = {
 	/** The user set the title by hand; automatic naming never overwrites it. Absent on older documents (= not locked). */
 	titleLocked?: boolean;
 };
+export const emptySessionMetadata = (): SessionMetadata => ({
+	createdAt: 0,
+	lastMessageAt: null,
+	firstPromptPreview: "",
+	title: "",
+	status: "idle",
+	firstRequest: "",
+	naming: "waiting",
+	prompt: "",
+	answer: "",
+	answerId: null,
+	model: null,
+	attempts: 0,
+	namingTask: null,
+	namingUsage: { models: {}, tools: {} },
+});
 export const SessionMetadataDoc = defineDoc<SessionMetadata>({
 	kind: "app.neko.session-metadata",
 	checkpointWhen: () => false,
@@ -53,22 +69,7 @@ export const SessionMetadataDoc = defineDoc<SessionMetadata>({
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({
-		createdAt: 0,
-		lastMessageAt: null,
-		firstPromptPreview: "",
-		title: "",
-		status: "idle",
-		firstRequest: "",
-		naming: "waiting",
-		prompt: "",
-		answer: "",
-		answerId: null,
-		model: null,
-		attempts: 0,
-		namingTask: null,
-		namingUsage: { models: {}, tools: {} },
-	}),
+	initial: emptySessionMetadata,
 });
 
 export const NAMING_REQUEST_TIMEOUT_MS = 20_000;

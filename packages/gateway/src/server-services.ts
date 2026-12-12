@@ -10,6 +10,9 @@ import {
 	type NekoRuntime,
 	onCommits,
 	PermissionSettingsDoc,
+	planPurge,
+	purgeClosedStore,
+	vacuumClosedStore,
 } from "@neko-harness/core";
 import { UpdateChecker, type UpdateCheckerOptions } from "@neko-harness/core/application-updates";
 import type { UpdateState } from "@neko-harness/core/application-version";
@@ -41,6 +44,7 @@ import {
 	NekoSessionManagement,
 	type NekoSessionSummary,
 	NekoSkillMarket,
+	NekoStorage,
 	NekoWorkspaceFiles,
 	NekoWorkspaces,
 } from "./contract.ts";
@@ -57,6 +61,9 @@ export async function createNekoServerServices<
 	R extends import("@earendil-works/chord/json").JsonValue = string,
 >(options: {
 	host: Host<GatewayPrincipal, R>;
+	gate?: import("./maintenance.ts").MaintenanceGate;
+	storage?: import("@neko-harness/core").SessionStorage | undefined;
+	maintain?: <T>(work: () => T) => Promise<T>;
 	runtime: NekoRuntime;
 	context: Context;
 	marketUrl: string;
@@ -402,7 +409,8 @@ export async function createNekoServerServices<
 
 	const principals = createPrincipalAttachments();
 
-	const facet = defineFacet<GatewayPrincipal>((facetHost) => {
+	const facet = defineFacet<GatewayPrincipal>((rawHost) => {
+		const facetHost = options.gate?.guard(rawHost) ?? rawHost;
 		facetHost.serve(NekoApplicationInfo, (_input, _principal, self) => ({
 			info: watchHub(self, appInfoHub),
 			check: async () => {
@@ -521,6 +529,68 @@ export async function createNekoServerServices<
 				}),
 		}));
 
+		rawHost.serve(NekoStorage, (_input, principal) => {
+			const { gate, storage, maintain } = options;
+			if (principal.kind !== "local" || !storage || !gate || !maintain) throw invalid("args", "STORAGE_UNSUPPORTED");
+			let pending: { token: string; expires: number; revision: number; plan: ReturnType<typeof planPurge> } | undefined;
+			const failure = (error: unknown): never => {
+				const message = error instanceof Error ? error.message : "";
+				if (message.startsWith("STORAGE_UNSUPPORTED:")) throw invalid("args", "STORAGE_UNSUPPORTED");
+				throw invalid("args", /^STORAGE_[A-Z_]+$/.test(message) ? message : "STORAGE_FAILED");
+			};
+			const run = <T>(work: () => Promise<T>) => gate.run(work).catch(failure);
+			const getPlan = (token: string) => {
+				if (!pending || pending.token !== token || Date.now() >= pending.expires) throw Error("STORAGE_STALE");
+				return pending;
+			};
+			const page = (token: string, offset: number) => {
+				const { plan } = getPlan(token);
+				return {
+					token,
+					bytes: plan.bytes,
+					count: plan.ids.length,
+					total: plan.rows.length,
+					canSubmit: plan.canSubmit,
+					needsForks: plan.needsForks,
+					rows: plan.rows.slice(offset, offset + 50),
+				};
+			};
+			return {
+				summary: () => run(async () => (await storage.refresh()).summary),
+				list: (q) => run(async () => storage.list(q.revision, q)),
+				restore: ({ id }) =>
+					run(async () => {
+						await runtime.restoreConversation(id as ConversationId);
+						storage.invalidate();
+						return null;
+					}),
+				preview: (input) =>
+					run(async () => {
+						pending = undefined;
+						const { items, summary } = await storage.refresh();
+						if (summary.revision !== input.revision) throw Error("STORAGE_STALE");
+						const plan = planPurge(items, input);
+						pending = { plan, revision: summary.revision, expires: Date.now() + 120000, token: randomUUID() };
+						return page(pending.token, 0);
+					}),
+				page: ({ token, offset }) => run(async () => page(token, offset)),
+				purge: async ({ token }) => {
+					try {
+						const { revision, plan } = getPlan(token);
+						pending = undefined;
+						if (!plan.canSubmit) throw Error("STORAGE_DEPENDENCY");
+						if ((await gate.run(() => storage.refresh())).summary.revision !== revision) throw Error("STORAGE_STALE");
+						return await maintain(() => {
+							purgeClosedStore(storage.path, plan.ids, revision);
+							return null;
+						});
+					} catch (error) {
+						return failure(error);
+					}
+				},
+				vacuum: () => maintain(() => vacuumClosedStore(storage.path)).catch(failure),
+			};
+		});
 		facetHost.serve(NekoNetworkProxy, (_input, _principal, self) => ({
 			snapshot: watchHub(self, networkProxyHub),
 			set: async (input) => {

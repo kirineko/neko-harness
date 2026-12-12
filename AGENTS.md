@@ -135,7 +135,7 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 
 - 工作区目录是 `app.neko.workspaces` 文档；移除用独立墓碑文档 `app.neko.workspaces-removed`（`{ paths }`），两者同一次提交修改。`registerWorkspace(path, explicit)`：隐式（启动扫描会话 cwd、`forkConversation`）遇到墓碑路径直接跳过，显式（`addWorkspace`、带 cwd 的 `createConversation`、启动时的 `defaultCwd`）会清除墓碑再登记。新增登记入口必须经它并选对 `explicit`。
 - `NekoRuntime.removeWorkspace(path)` 只改登记，不删文件、不归档会话；校验顺序 `WORKSPACE_UNKNOWN:` → `WORKSPACE_LAST:`（至少保留一个）→ `WORKSPACE_BUSY:`（该目录非归档会话 `running` / `awaiting` / `awaitingPlan` / `awaitingApproval`）。`listConversations()` 跳过墓碑工作区下的会话（经已知 id 的 `getConversation` 仍可取），重新显式添加即恢复。错误文案常量在 `workspace.ts`，英文由 `core-ui-strings.json` 的 `webErrors` 钉住，只有 Web 映射（TUI / 移动端不提供移除入口）。
-- 网关 `neko.workspaces` 契约 v2 新增 `remove`（经 `serialize` 与 `add` 串行），应用协议 9；不提供旧网关降级。Web：工作区切换器每行有移除按钮（hover / 聚焦显示，触屏常驻），确认框后调用 `GatewayConnection.removeWorkspace`；Web 启动目录（`webInfo.launchRoot`）和仅剩的一个工作区置灰不可移除。移除当前工作区成功后切到目录里的下一个，失败不切换；别的客户端移除了当前工作区时（`#workspaceGone`）自动切到第一个。移动端沿用 `workspaces.changed` 回退逻辑，无需改动。
+- 网关 `neko.workspaces` 契约 v2 新增 `remove`（经 `serialize` 与 `add` 串行），应用协议 9；不提供旧网关降级。Web：侧栏每个工作区面板的「…」菜单里有「移除工作区」（菜单按钮 hover / 聚焦显示，触屏常驻），确认框后调用 `GatewayConnection.removeWorkspace`；Web 启动目录（`webInfo.launchRoot`）和仅剩的一个工作区的移除项 `aria-disabled` 且在菜单内显示原因。移除当前工作区成功后切到目录里的下一个，失败不切换；别的客户端移除了当前工作区时（`#workspaceGone`）自动切到第一个。移动端沿用 `workspaces.changed` 回退逻辑，无需改动。
 
 ## 工作区浏览与改动
 
@@ -162,6 +162,13 @@ pnpm neko serve         # 仅启动 gateway（Unix socket + WebSocket）
 - 工作区栏、后台任务（jobs）、子 agent 三个右侧面板互斥、占同一位置，**共用一个宽度**：`SIDE_PANEL_WIDTH`（`lib/layout.ts`，320–960、默认 560、步进 24），任何情况下 CSS 另有 `lg:max-w-[60vw]` 兜底。偏好只存浏览器 localStorage `neko.panelWidth`，不经 gateway、不提升应用协议、不影响 TUI/移动端。
 - 权威是 `lib/panel-width.ts`（`parsePanelWidth` 逐项回落与夹取、`createPanelWidthStore`、`usePanelWidth`）：拖拽中 `set` 只改内存，结束才 `commit` 写盘（默认值删除存储项），`storage` 事件跨标签页同步，存储不可用时只在内存生效。
 - 调整柄是共用的 `components/resize-handle.tsx`（ARIA separator，指针拖拽 / ←→ / Home·End / 双击恢复默认，拖拽期间给 `<body>` 加 `is-resizing-panel`）；面板根元素必须是 `lg:relative` 且贴右缘，柄只在 `lg` 以上显示，窄屏抽屉不使用该宽度。新增右侧面板时复用它，不要另写拖拽逻辑。
+
+## Web 侧栏
+
+- 左侧栏是工作区树（`components/session-list.tsx` 编排，`workspace-section.tsx` / `session-row.tsx` / `sidebar-menus.tsx` / `session-dialogs.tsx` 分担）：每个已登记工作区一个可折叠面板（`.ws-panel`），按最近活跃倒序，面板里是该工作区的会话（今天 / 近 7 天 / 更早）。没有工作区下拉；点任一工作区的会话直接打开，跨工作区时该工作区自动成为当前工作区（`GatewayConnection.openSession`，`attachTo` 仍只限当前工作区）。每个面板头的「+」在该工作区新建会话（`createSession(path)`，缺省仍是当前工作区），顶部主按钮在当前工作区新建。
+- 展开状态只存浏览器 localStorage `neko.sidebarWorkspaces`（`lib/sidebar-state.ts`：逐项回落、最多 200 项、`storage` 事件同步），不经 gateway、不提升应用协议；未记录的工作区只有当前的默认展开，当前工作区变化时自动展开新的并固定离开的那个（`follow`），移除工作区成功后 `forget`。面板默认只列 `PANEL_PREVIEW`（6）条且必含当前会话，其余经「显示更多」展开；搜索跨所有工作区，搜索时命中的面板全部展开、无命中的隐藏。
+- 面板头的操作（新建 / 更多）与会话行的「…」只在 `@media (hover: hover)` 下 hover / 聚焦时显示，`hover: none` 的触屏常驻；改这类显隐规则同步 `styles.css` 里两个媒体查询。桌面壳的收起按钮规则仍挂在 `[data-sidebar-chrome-bar]` 与 `.sidebar-heading` 上。
+- 工作区筛选（标题行「+」左侧的漏斗）只存浏览器 localStorage `neko.workspaceFilter`（`lib/workspace-filter.ts`：`all` 缺省不落盘 / `recent` / `current`，未知值回落 `all`，`storage` 事件同步，首个订阅者补读一次），不经 gateway、不提升应用协议。`applyWorkspaceFilter` 是纯函数且发生在搜索之前：`recent` 取 `workspaceActivity`（与 `sortWorkspacesByRecency` 共用：未归档会话最新消息时间与添加时间取大）不早于 `weekStart(now)`（与「近 7 天」会话分组共用边界）的工作区，`current` 只留当前（当前未知时不筛），两者都始终保留当前工作区；有隐藏项时标题下的提示条给出「显示全部」。改「近 7 天」的边界或活跃时间的定义时，筛选、排序与分组要一起改。
 
 ## 界面语言
 

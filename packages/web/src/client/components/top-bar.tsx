@@ -55,76 +55,89 @@ export function TopBar(props: {
 						<Icon name="panel" />
 					</button>
 				)}
-				<span className="topbar-path" title={workspaceRoot}>
-					<Icon name="folder" />
-					<span className="truncate min-w-0">{folderName(workspaceRoot) || t("common.workspace")}</span>
-				</span>
-				<span className="text-ink-500">/</span>
-				<span className="truncate min-w-0" title={current ? sessionName(current, t("common.newSession")) : undefined}>
-					{current ? sessionName(current, t("common.newSession")) : t("common.newSession")}
-				</span>
-				<output
-					className={`conn-status ${props.conn === "ready" ? "is-connected" : props.conn === "error" ? "is-error" : ""}`}
-				>
-					{operating ? t("topbar.switching") : t(PHASE_KEYS[props.conn])}
-				</output>
-				{props.todos && (
-					<TodoButton open={props.todos.open} onToggle={props.todos.onToggle} panelId={props.todos.panelId} />
-				)}
-				{props.subagents && props.subagents.count > 0 && (
-					<button
-						type="button"
-						data-subagents-entry
-						className={`focus-neko topbar-pill${props.subagents.approvals > 0 ? " is-alert" : ""}`}
-						aria-expanded={props.subagents.open}
-						title={t("subagent.title")}
-						onClick={props.subagents.onToggle}
+				<div className="topbar-title">
+					<span className="topbar-path" title={workspaceRoot}>
+						<Icon name="folder" size={16} />
+						<span className="truncate min-w-0">{folderName(workspaceRoot) || t("common.workspace")}</span>
+					</span>
+					<span className="topbar-sep" aria-hidden="true">
+						/
+					</span>
+					<span
+						className="topbar-session truncate"
+						title={current ? sessionName(current, t("common.newSession")) : undefined}
 					>
-						{t("chat.subagents", { count: props.subagents.count })}
-						{props.subagents.approvals > 0 ? t("chat.subagentsApproval", { count: props.subagents.approvals }) : ""}
-						{props.subagents.running > 0 ? t("chat.subagentsRunning", { count: props.subagents.running }) : ""}
-					</button>
-				)}
-				{jobs !== undefined && jobs.length > 0 && props.onToggleJobs && (
-					<button
-						type="button"
-						className="focus-neko topbar-pill"
-						aria-expanded={props.jobsOpen}
-						title={t("job.panel")}
-						onClick={props.onToggleJobs}
+						{current ? sessionName(current, t("common.newSession")) : t("common.newSession")}
+					</span>
+				</div>
+				<div className="topbar-actions">
+					<output
+						className={`conn-status ${props.conn === "ready" ? "is-connected" : props.conn === "error" ? "is-error" : ""}`}
+						title={operating ? t("topbar.switching") : t(PHASE_KEYS[props.conn])}
 					>
-						{t("topbar.jobs", {
-							state:
-								running > 0
-									? t("topbar.jobsRunning", { count: running })
-									: t("topbar.jobsCount", { count: jobs.length }),
-						})}
-					</button>
-				)}
-				<OpenWorkspaceMenu ready={props.conn === "ready" && !operating} />
-				{props.workspace && (
-					<button
-						type="button"
-						data-workspace-entry
-						className="icon-btn workspace-entry"
-						aria-expanded={props.workspace.open}
-						aria-label={
-							props.workspace.count > 0
-								? t("topbar.workspaceAria", { count: props.workspace.count })
-								: t("common.workspace")
-						}
-						title={t("topbar.workspaceTitle")}
-						onClick={props.workspace.onToggle}
-					>
-						<Icon name="panel-right" />
-						{props.workspace.count > 0 && (
-							<span className="workspace-badge" aria-hidden="true">
-								{props.workspace.count > 99 ? "99+" : props.workspace.count}
-							</span>
-						)}
-					</button>
-				)}
-				<ExportMenu />
+						<span className={props.conn === "ready" && !operating ? "sr-only" : undefined}>
+							{operating ? t("topbar.switching") : t(PHASE_KEYS[props.conn])}
+						</span>
+					</output>
+					{props.todos && (
+						<TodoButton open={props.todos.open} onToggle={props.todos.onToggle} panelId={props.todos.panelId} />
+					)}
+					{props.subagents && props.subagents.count > 0 && (
+						<button
+							type="button"
+							data-subagents-entry
+							className={`focus-neko topbar-pill${props.subagents.approvals > 0 ? " is-alert" : ""}`}
+							aria-expanded={props.subagents.open}
+							title={t("subagent.title")}
+							onClick={props.subagents.onToggle}
+						>
+							{t("chat.subagents", { count: props.subagents.count })}
+							{props.subagents.approvals > 0 ? t("chat.subagentsApproval", { count: props.subagents.approvals }) : ""}
+							{props.subagents.running > 0 ? t("chat.subagentsRunning", { count: props.subagents.running }) : ""}
+						</button>
+					)}
+					{jobs !== undefined && jobs.length > 0 && props.onToggleJobs && (
+						<button
+							type="button"
+							className="focus-neko topbar-pill"
+							aria-expanded={props.jobsOpen}
+							title={t("job.panel")}
+							onClick={props.onToggleJobs}
+						>
+							{t("topbar.jobs", {
+								state:
+									running > 0
+										? t("topbar.jobsRunning", { count: running })
+										: t("topbar.jobsCount", { count: jobs.length }),
+							})}
+						</button>
+					)}
+					<span className="topbar-divider" aria-hidden="true" />
+					<OpenWorkspaceMenu ready={props.conn === "ready" && !operating} />
+					{props.workspace && (
+						<button
+							type="button"
+							data-workspace-entry
+							className="icon-btn workspace-entry"
+							aria-expanded={props.workspace.open}
+							aria-label={
+								props.workspace.count > 0
+									? t("topbar.workspaceAria", { count: props.workspace.count })
+									: t("common.workspace")
+							}
+							title={t("topbar.workspaceTitle")}
+							onClick={props.workspace.onToggle}
+						>
+							<Icon name="panel-right" />
+							{props.workspace.count > 0 && (
+								<span className="workspace-badge" aria-hidden="true">
+									{props.workspace.count > 99 ? "99+" : props.workspace.count}
+								</span>
+							)}
+						</button>
+					)}
+					<ExportMenu />
+				</div>
 			</header>
 			<UpdateNotice />
 		</>

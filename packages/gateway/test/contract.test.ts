@@ -12,6 +12,7 @@ import {
 	NekoChat,
 	NekoDefaultModel,
 	NekoSessionDirectory,
+	NekoStorage,
 	NekoSubagent,
 } from "../src/contract.ts";
 import { NekoMobileAdmin } from "../src/mobile/admin.ts";
@@ -218,4 +219,58 @@ it("accepts the optional codemode view on tool items and streaming calls, and it
 	expect(compile(ChatViewSchema).check(view({ ...toolItem, codemode }, { ...streamCall, codemode }))).toBe(true);
 	const bad = { ...codemode, calls: [{ ...codemode.calls[0], status: "weird" }] };
 	expect(compile(ChatViewSchema).check(view({ ...toolItem, codemode: bad }, streamCall))).toBe(false);
+});
+
+it("accepts additive storage response fields at every level while keeping requests closed", async () => {
+	const files = { main: 1, wal: 0, shm: 0, journal: 0, extra: true };
+	const group = { path: "/work", removed: false, missing: false, count: 1, archived: 0, bytes: 1, extra: true };
+	const item = {
+		id: 1,
+		path: group.path,
+		title: "a",
+		bytes: 1,
+		activity: 0,
+		archived: false,
+		busy: false,
+		parent: null,
+		forks: 0,
+		extra: true,
+	};
+	const preview = {
+		token: "a",
+		count: 1,
+		total: 1,
+		bytes: 1,
+		canSubmit: true,
+		needsForks: false,
+		rows: [{ ...item, reason: "", blocking: null }],
+		extra: true,
+	};
+	const facet = defineFacet((host) => {
+		host.serve(NekoStorage, () => ({
+			summary: async () => ({ revision: 1, time: 1, free: 0, files, groups: [group], extra: true }),
+			list: async () => ({ total: 1, items: [item], extra: true }),
+			preview: async () => preview,
+			page: async () => preview,
+			vacuum: async () => ({ before: files, after: files, extra: true }),
+			restore: async () => null,
+			purge: async () => null,
+		}));
+	});
+	const host = createHost({ address: GATEWAY_ADDRESS, principal: { kind: "host" }, onError() {} });
+	await host.load([{ name: "@neko-harness/storage-test", facet }], BACKGROUND_CONTEXT);
+	try {
+		const storage = await host.get(NekoStorage, {}, BACKGROUND_CONTEXT);
+		expect(await storage.summary(BACKGROUND_CONTEXT)).toMatchObject({ files, groups: [group], extra: true });
+		expect(await storage.list({ revision: 1 }, BACKGROUND_CONTEXT)).toMatchObject({ items: [item], extra: true });
+		expect(await storage.preview({ revision: 1, ids: [1] }, BACKGROUND_CONTEXT)).toEqual(preview);
+		expect(await storage.vacuum({}, BACKGROUND_CONTEXT)).toEqual({ before: files, after: files, extra: true });
+		for (const query of [
+			{ revision: 1, extra: true },
+			{ revision: 1, offset: -1 },
+		])
+			await expect(storage.list(query, BACKGROUND_CONTEXT)).rejects.toMatchObject({ code: "invalid", reason: "args" });
+	} finally {
+		await host.close(BACKGROUND_CONTEXT);
+	}
 });

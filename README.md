@@ -285,6 +285,14 @@ Only the gateway's own requests are routed: commands the agent runs (`bash`, bac
 - `~/.neko/gateway-server-id`, socket and port files — gateway discovery used by the UIs; replaced automatically. `~/.neko/update-check.json` caches the last update check.
 - Environment variables: one per provider (`DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_API_KEY`, …), `TAVILY_API_KEY` for web search, `NEKO_THEME` for the TUI theme, `NEKO_LANG` for the TUI language.
 
+### Manage session storage
+
+Open **Settings → Sessions & storage** in Web. Select a workspace to search, sort, restore archived sessions or preview permanent deletion. Removed workspaces remain visible here. History sizes estimate serialized records, counting shared history once. Database files also contain indexes, global settings and reusable pages.
+
+Back up the database with all gateway processes stopped before deleting history. **Permanent deletion cannot be undone.** Review the list, including dependent forks. Select those forks explicitly to remove their source. Project files and saved settings stay intact. Restoring a session does not register its removed workspace.
+
+Wait for all sessions and background tasks to finish. Maintenance briefly interrupts connections. Deleted space can be reused internally. Choose **Compact database** separately to shrink the file and allow about twice the database size in temporary free space.
+
 ## Security
 
 The assistant runs commands and edits files: use it in projects you trust, and remember the workspace is not a sandbox for its file access. The web UI and the gateway listen on loopback by default; phone pairing, opening a workspace in an editor and the mobile API are only available from the machine itself, and remote access is refused. Keys never leave the machine except to the provider they belong to. Exports and backups can contain code, prompts and keys — quit every neko process before copying `~/.neko/`, and treat the copy as sensitive.

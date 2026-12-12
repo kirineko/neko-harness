@@ -11,6 +11,7 @@ export type SettingsSection =
 	| "mcp"
 	| "permissions"
 	| "network"
+	| "storage"
 	| "appearance"
 	| "language"
 	| "mobile"
@@ -32,6 +33,7 @@ const MENU: readonly {
 	{ key: "appearance", label: "settings.menu.appearance", icon: "palette", to: "/settings/appearance" },
 	{ key: "language", label: "settings.menu.language", icon: "globe", to: "/settings/language" },
 	{ key: "mobile", label: "settings.menu.mobile", icon: "phone", to: "/settings/mobile" },
+	{ key: "storage", label: "settings.menu.storage", icon: "layers", to: "/settings/storage" },
 	{ key: "about", label: "settings.menu.about", icon: "info", to: "/about" },
 ];
 

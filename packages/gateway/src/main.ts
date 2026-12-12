@@ -24,6 +24,9 @@ const options = parseGatewayArgs(argv);
 installNetworkDispatcher(await followSystemPlan());
 const gateway = await startGateway({
 	...options,
+	onFatalMaintenance: () => {
+		if (!shutdown.signal.aborted) shutdown.trigger("存储维护失败，网关无法继续运行");
+	},
 	onError: (error) => console.error("gateway error:", error.message),
 });
 console.log(`neko gateway 已启动（serverId: ${gateway.serverId}）`);

@@ -20,6 +20,7 @@ import {
 	NekoSessionDirectory,
 	NekoSessionManagement,
 	NekoSkillMarket,
+	NekoStorage,
 	NekoSubagent,
 	NekoWorkspaceFiles,
 	NekoWorkspaces,
@@ -295,6 +296,7 @@ export type NekoGatewayConnection = {
 	readonly permissions: NekoPermissions;
 	readonly defaultModel: NekoDefaultModel;
 	readonly mcp: NekoMcp;
+	readonly storage: NekoStorage;
 	readonly networkProxy: NekoNetworkProxy;
 	readonly customProviders: NekoCustomProviders;
 	readonly skillMarket: NekoSkillMarket;
@@ -429,6 +431,7 @@ export function createGatewayConnection(
 			].map((ref) => waitForLive(ref, signal, readyTimeoutMs)),
 		);
 	};
+	let storage: NekoStorage | undefined;
 	let chat: NekoChat | undefined;
 	let attachment: NekoAttachment | undefined;
 	let stopView: (() => void) | undefined;
@@ -482,6 +485,11 @@ export function createGatewayConnection(
 		},
 		get mcp() {
 			return services().mcp;
+		},
+		get storage() {
+			services();
+			storage ??= get(NekoStorage);
+			return storage;
 		},
 		get networkProxy() {
 			return services().networkProxy;
@@ -544,6 +552,7 @@ export function createGatewayConnection(
 		async close() {
 			if (closing) return closing;
 			closed = true;
+			storage?.release();
 			closing = (async () => {
 				stopView?.();
 				chat?.release();

@@ -187,6 +187,7 @@ function notReady(): void {
 }
 
 export const appActions = {
+	storage: () => requireConnection().storage(),
 	subagent(taskId: number | string) {
 		return requireConnection().subagent(taskId);
 	},
@@ -386,6 +387,10 @@ export const appActions = {
 	selectSession(sessionId: string): Promise<void> {
 		return requireConnection().attachTo(sessionId);
 	},
+	/** Opens a session of any workspace; the sidebar lists every workspace's sessions. */
+	openSession(sessionId: string): Promise<void> {
+		return requireConnection().openSession(sessionId);
+	},
 	selectWorkspace(path: string): Promise<void> {
 		return requireConnection().selectWorkspace(path);
 	},
@@ -398,8 +403,8 @@ export const appActions = {
 	browse(options: NekoBrowseOptions) {
 		return requireConnection().browse(options);
 	},
-	createSession(): Promise<void> {
-		return requireConnection().createSession();
+	createSession(workspacePath?: string): Promise<void> {
+		return requireConnection().createSession(workspacePath);
 	},
 	/** 会话级切换模型；下一次请求生效，状态条随投影 agent.model 即时更新。 */
 	configureModel(model: NekoModelRef): void {

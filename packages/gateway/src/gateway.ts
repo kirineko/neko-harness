@@ -18,11 +18,13 @@ import {
 	type NekoRuntimeTimings,
 	type PermissionSettings,
 	type SearchProviderId,
+	SessionStorage,
 	type WindowsShellResolver,
 } from "@neko-harness/core";
 import type { UpdateCheckerOptions } from "@neko-harness/core/application-updates";
 import { GATEWAY_ADDRESS } from "./contract.ts";
 import { isServerId } from "./identity.ts";
+import { MaintenanceGate } from "./maintenance.ts";
 import type { MobileAdminDeps } from "./mobile/admin.ts";
 import { MobileGateway, type MobileNetworkHooks } from "./mobile/listener.ts";
 import { removeGatewayPortFile, writeGatewayPortFile } from "./port-file.ts";
@@ -87,6 +89,8 @@ export type NekoGatewayOptions = {
 	readonly updates?: UpdateCheckerOptions;
 	readonly updateIntervalMs?: number;
 	readonly onError?: (error: Error) => void;
+	/** Lets the standalone process exit even when runtime cleanup fails repeatedly. */
+	readonly onFatalMaintenance?: () => void;
 };
 
 export type NekoGateway = {
@@ -155,45 +159,50 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 					? null
 					: join(nekoDir, `${serverId}.sock`);
 
-	const runtime = await createNekoRuntime({
-		context,
-		onReport: (error) => options.onError?.(error instanceof Error ? error : new Error(String(error))),
-		storage: options.storage ?? "sqlite",
-		...(options.storage !== "memory" ? { storagePath } : {}),
-		...(options.credentialsPath !== undefined ? { credentialsPath: options.credentialsPath } : {}),
-		...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
-		...(searchProvider !== undefined ? { searchProvider } : {}),
-		...(fileConfig.context !== undefined ? { contextSettings: fileConfig.context } : {}),
-		...(fileConfig.codemode !== undefined ? { codemodeSettings: fileConfig.codemode } : {}),
-		...(permissionSettings !== undefined ? { permissionSettings } : {}),
-		...(fileConfig.maxTurns !== undefined ? { maxTurns: fileConfig.maxTurns } : {}),
-		// CLI --model 是本次启动的显式覆盖（source "cli"）；配置文件 defaultModel 只在配置存在时传，
-		// core 以 options.model 是否给出区分来源 "config" 与内置 "default"。
-		...(fileConfig.defaultModel !== undefined ? { model: fileConfig.defaultModel } : {}),
-		...(options.model !== undefined ? { modelOverride: options.model } : {}),
-		thinkingLevel: options.thinkingLevel ?? fileConfig.thinkingLevel ?? "high",
-		...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-		...(options.providers !== undefined ? { providers: options.providers } : {}),
-		...(options.extensions !== undefined ? { extensions: options.extensions } : {}),
-		...(options.promptHome !== undefined ? { promptHome: options.promptHome } : {}),
-		...(fileConfig.shell?.path !== undefined ? { shellPath: fileConfig.shell.path } : {}),
-		...(options.shellResolver !== undefined ? { shellResolver: options.shellResolver } : {}),
-		...(options.timings !== undefined ? { timings: options.timings } : {}),
-		...(options.mcpConfigPath !== undefined ? { mcpConfigPath: options.mcpConfigPath } : {}),
-		...(options.mcpAuthPath !== undefined ? { mcpAuthPath: options.mcpAuthPath } : {}),
-		...(options.mcpTransportFactory !== undefined ? { mcpTransportFactory: options.mcpTransportFactory } : {}),
-		...(options.mcpDisableWatch !== undefined ? { mcpDisableWatch: options.mcpDisableWatch } : {}),
-		...(options.customProvidersPath !== undefined ? { customProvidersPath: options.customProvidersPath } : {}),
-		...(options.customProvidersDisableWatch !== undefined
-			? { customProvidersDisableWatch: options.customProvidersDisableWatch }
-			: {}),
-		...(options.customProvidersDiscoveryDeps !== undefined
-			? { customProvidersDiscoveryDeps: options.customProvidersDiscoveryDeps }
-			: {}),
-		...(options.networkProxy !== undefined ? { networkProxy: options.networkProxy } : {}),
-	});
+	const openRuntime = (maintenanceReopen = false) =>
+		createNekoRuntime({
+			maintenanceReopen,
+			context,
+			onReport: (error) => options.onError?.(error instanceof Error ? error : new Error(String(error))),
+			storage: options.storage ?? "sqlite",
+			...(options.storage !== "memory" ? { storagePath } : {}),
+			...(options.credentialsPath !== undefined ? { credentialsPath: options.credentialsPath } : {}),
+			...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
+			...(searchProvider !== undefined ? { searchProvider } : {}),
+			...(fileConfig.context !== undefined ? { contextSettings: fileConfig.context } : {}),
+			...(fileConfig.codemode !== undefined ? { codemodeSettings: fileConfig.codemode } : {}),
+			...(permissionSettings !== undefined ? { permissionSettings } : {}),
+			...(fileConfig.maxTurns !== undefined ? { maxTurns: fileConfig.maxTurns } : {}),
+			// CLI --model 是本次启动的显式覆盖（source "cli"）；配置文件 defaultModel 只在配置存在时传，
+			// core 以 options.model 是否给出区分来源 "config" 与内置 "default"。
+			...(fileConfig.defaultModel !== undefined ? { model: fileConfig.defaultModel } : {}),
+			...(options.model !== undefined ? { modelOverride: options.model } : {}),
+			thinkingLevel: options.thinkingLevel ?? fileConfig.thinkingLevel ?? "high",
+			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+			...(options.providers !== undefined ? { providers: options.providers } : {}),
+			...(options.extensions !== undefined ? { extensions: options.extensions } : {}),
+			...(options.promptHome !== undefined ? { promptHome: options.promptHome } : {}),
+			...(fileConfig.shell?.path !== undefined ? { shellPath: fileConfig.shell.path } : {}),
+			...(options.shellResolver !== undefined ? { shellResolver: options.shellResolver } : {}),
+			...(options.timings !== undefined ? { timings: options.timings } : {}),
+			...(options.mcpConfigPath !== undefined ? { mcpConfigPath: options.mcpConfigPath } : {}),
+			...(options.mcpAuthPath !== undefined ? { mcpAuthPath: options.mcpAuthPath } : {}),
+			...(options.mcpTransportFactory !== undefined ? { mcpTransportFactory: options.mcpTransportFactory } : {}),
+			...(options.mcpDisableWatch !== undefined ? { mcpDisableWatch: options.mcpDisableWatch } : {}),
+			...(options.customProvidersPath !== undefined ? { customProvidersPath: options.customProvidersPath } : {}),
+			...(options.customProvidersDisableWatch !== undefined
+				? { customProvidersDisableWatch: options.customProvidersDisableWatch }
+				: {}),
+			...(options.customProvidersDiscoveryDeps !== undefined
+				? { customProvidersDiscoveryDeps: options.customProvidersDiscoveryDeps }
+				: {}),
+			...(options.networkProxy !== undefined ? { networkProxy: options.networkProxy } : {}),
+		});
+	const runtime = await openRuntime();
 	try {
 		return await bindGateway(runtime, {
+			reopenRuntime: () => openRuntime(true),
+			storagePath: options.storage === "memory" ? undefined : storagePath,
 			context,
 			host,
 			port,
@@ -207,6 +216,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 			mobileServerName: options.mobileServerName,
 			mobileNetwork: options.mobileNetwork,
 			onError: options.onError,
+			onFatalMaintenance: options.onFatalMaintenance,
 		});
 	} catch (error) {
 		await runtime.close().catch(() => {});
@@ -215,6 +225,8 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 }
 
 type BindOptions = {
+	reopenRuntime: () => Promise<NekoRuntime>;
+	storagePath: string | undefined;
 	readonly context: Context;
 	readonly host: string;
 	readonly port: number | null;
@@ -228,32 +240,93 @@ type BindOptions = {
 	readonly mobileServerName: string | undefined;
 	readonly mobileNetwork: MobileNetworkHooks | undefined;
 	readonly onError: ((error: Error) => void) | undefined;
+	readonly onFatalMaintenance: (() => void) | undefined;
 };
 
 async function bindGateway(runtime: NekoRuntime, options: BindOptions): Promise<NekoGateway> {
 	const { context, host, port, socketPath, serverId, nekoDir } = options;
-	const chord = createHost<GatewayPrincipal, GatewayRevocation>({
-		address: GATEWAY_ADDRESS,
-		principal: HOST_PRINCIPAL,
-		principalKey: gatewayPrincipalKey,
-		revokedBy: gatewayRevokedBy,
-		onError: (event) => {
-			const err = toHostError(event);
-			if (err !== undefined) options.onError?.(err);
-		},
-	});
+	const newHost = () =>
+		createHost<GatewayPrincipal, GatewayRevocation>({
+			address: GATEWAY_ADDRESS,
+			principal: HOST_PRINCIPAL,
+			principalKey: gatewayPrincipalKey,
+			revokedBy: gatewayRevokedBy,
+			onError: (event) => {
+				const err = toHostError(event);
+				if (err !== undefined) options.onError?.(err);
+			},
+		});
 	let mobileAdminDeps: MobileAdminDeps | undefined;
-	const serverServices = await createNekoServerServices({
-		host: chord,
-		runtime,
-		context,
-		serverId,
-		marketUrl: options.marketUrl,
-		mobileAdmin: () => mobileAdminDeps,
-		...(options.updates ? { updates: options.updates } : {}),
-		...(options.updateIntervalMs ? { updateIntervalMs: options.updateIntervalMs } : {}),
-		...(options.promptHome !== undefined ? { promptHome: options.promptHome } : {}),
-	});
+	let chord = newHost();
+	let closing: Promise<void> | undefined;
+	const reportError = (error: unknown) => options.onError?.(error instanceof Error ? error : new Error(String(error)));
+	// Keep the old connection alive briefly for its maintenance reply. Shutdown flushes even in-flight disposals.
+	const retired = new Set<() => Promise<void>>();
+	const retire = (host: typeof chord, services: { dispose(): Promise<void> }) => {
+		let pending: Promise<void> | undefined;
+		const release = () => {
+			clearTimeout(timer);
+			pending ??= Promise.allSettled([host.close(BACKGROUND_CONTEXT), services.dispose()]).then((results) => {
+				retired.delete(release);
+				for (const result of results) if (result.status === "rejected") reportError(result.reason);
+			});
+			return pending;
+		};
+		const timer = setTimeout(release, 200).unref();
+		retired.add(release);
+	};
+	const bind = async (current: NekoRuntime, currentHost: typeof chord) => {
+		const gate = new MaintenanceGate((cause) => {
+			// A partially closed runtime cannot safely serve requests. Flush the failure reply before shutting down.
+			setTimeout(() => {
+				void gateway.close().catch(reportError);
+				options.onFatalMaintenance?.();
+			}, 250);
+			reportError(cause);
+		});
+		const storage = options.storagePath ? new SessionStorage(current, options.storagePath) : undefined;
+		const maintain = <T>(work: () => T) =>
+			gate.maintain(
+				async () => {
+					if (closing || !storage) throw Error("STORAGE_BUSY");
+					const snapshot = await storage.refresh();
+					if (snapshot.items.some((x) => x.busy)) throw Error("STORAGE_BUSY");
+				},
+				() => current.close(),
+				work,
+				async () => {
+					const next = await options.reopenRuntime();
+					const nextHost = newHost();
+					try {
+						const services = await bind(next, nextHost);
+						retire(currentHost, serverServices);
+						runtime = next;
+						chord = nextHost;
+						serverServices = services;
+						watchRuntime(next);
+					} catch (error) {
+						await Promise.allSettled([nextHost.close(BACKGROUND_CONTEXT), next.close()]);
+						throw error;
+					}
+				},
+			);
+		const services = await createNekoServerServices({
+			gate,
+			storage,
+			maintain,
+			host: currentHost,
+			runtime: current,
+			context,
+			serverId,
+			marketUrl: options.marketUrl,
+			mobileAdmin: () => mobileAdminDeps,
+			...(options.updates ? { updates: options.updates } : {}),
+			...(options.updateIntervalMs ? { updateIntervalMs: options.updateIntervalMs } : {}),
+			...(options.promptHome !== undefined ? { promptHome: options.promptHome } : {}),
+		});
+		return { ...services, gate };
+	};
+	let serverServices = await bind(runtime, chord);
 	let wsListener: WsListener | undefined;
 	const listeners: { start(accept: (link: Link) => void): Promise<void>; close(): Promise<void> }[] = [];
 	if (socketPath !== null) listeners.push(createUnixListener({ path: socketPath, onError: options.onError }));
@@ -290,28 +363,31 @@ async function bindGateway(runtime: NekoRuntime, options: BindOptions): Promise<
 			revoke: (revocation) => chord.revoke(revocation, BACKGROUND_CONTEXT),
 		},
 		runtime: {
-			listApprovals: (sessionId) => runtime.approvals.list(Number(sessionId) as ConversationId, context),
-			async submissionAccepted(sessionId, requestId) {
-				const session = await runtime.getConversation(Number(sessionId) as ConversationId);
-				if (session === undefined) return false;
-				const record = await session.conversation.commit(
-					(tx) => tx.submissionByRequest(session.id, requestId),
-					context,
-				);
-				return record !== undefined && record !== null;
-			},
+			listApprovals: (sessionId) =>
+				serverServices.gate.run(() => runtime.approvals.list(Number(sessionId) as ConversationId, context)),
+			submissionAccepted: (sessionId, requestId) =>
+				serverServices.gate.run(async () => {
+					const session = await runtime.getConversation(Number(sessionId) as ConversationId);
+					if (session === undefined) return false;
+					const record = await session.conversation.commit(
+						(tx) => tx.submissionByRequest(session.id, requestId),
+						context,
+					);
+					return record !== undefined && record !== null;
+				}),
 		},
 	});
 	// 本机移动管理（design D5）：仅持 admin token 的服务端专用客户端可 get；不进入 createGatewayConnection。
 	mobileAdminDeps = { mobile, store: mobile.store };
 
-	let closing: Promise<void> | undefined;
 	const gateway: NekoGateway = {
 		serverId,
 		socketPath: socketPath ?? undefined,
 		wsUrl: wsListener === undefined ? undefined : `ws://${host}:${wsListener.port}`,
 		port: wsListener?.port,
-		runtime,
+		get runtime() {
+			return runtime;
+		},
 		mobile,
 		accept(link) {
 			acceptLocal(link);
@@ -319,6 +395,8 @@ async function bindGateway(runtime: NekoRuntime, options: BindOptions): Promise<
 		async close() {
 			if (closing) return closing;
 			closing = (async () => {
+				await serverServices.gate.drain();
+				await Promise.all([...retired].map((release) => release()));
 				await mobile.close();
 				if (portFile !== undefined) await removeGatewayPortFile(portFile.nekoDir, portFile.serverId).catch(() => {});
 				await Promise.all(listeners.map((listener) => listener.close()));
@@ -329,14 +407,16 @@ async function bindGateway(runtime: NekoRuntime, options: BindOptions): Promise<
 			return closing;
 		},
 	};
-	void runtime.closed
-		.then(async (result) => {
-			if (result.kind === "failed") {
-				options.onError?.(new Error("Gateway storage failed"));
-				await gateway.close();
-			}
-		})
-		.catch((error) => options.onError?.(error instanceof Error ? error : new Error(String(error))));
+	const watchRuntime = (instance: NekoRuntime) =>
+		void instance.closed
+			.then(async (result) => {
+				if (result.kind === "failed") {
+					options.onError?.(new Error("Gateway storage failed"));
+					await gateway.close();
+				}
+			})
+			.catch((error) => options.onError?.(error instanceof Error ? error : new Error(String(error))));
+	watchRuntime(runtime);
 	return gateway;
 }
 

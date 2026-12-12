@@ -268,6 +268,8 @@ export type NekoRuntimeOptions = {
 	readonly thinkingLevel?: ModelThinkingLevel;
 	/** Working directory of the conversation's tools; default `process.cwd()`. */
 	readonly cwd?: string;
+	/** Maintenance resumes the existing workspace directory without a new launch registration. */
+	readonly maintenanceReopen?: boolean;
 	/** Extra pi-ai providers registered next to the built-in DeepSeek one. */
 	readonly providers?: readonly Provider[];
 	/** Extra extensions installed after CodingTools, e.g. custom tools; tests use this with the faux provider. */
@@ -490,7 +492,7 @@ const neverAborted = () => new AbortController().signal;
  * Soft-delete marker stored per conversation. pi-durable 1.1.0 has no conversation
  * deletion, so `archiveConversation` writes this document and listings filter on it.
  */
-const ArchivedDoc = defineDoc<{ archived: boolean }>({
+const ArchivedDoc = defineDoc<{ archived: boolean; purged?: boolean; replacement?: ConversationId }>({
 	kind: "app.neko.conversation",
 	checkpointWhen: () => false,
 	version: 1,
@@ -610,7 +612,7 @@ export type NekoRuntime = {
 	compact(instructions?: string, id?: ConversationId): Promise<void>;
 
 	/** Every conversation of this storage, root included, with its soft-delete state. */
-	listConversations(): Promise<NekoConversationInfo[]>;
+	listConversations(options?: { storage: true }): Promise<NekoConversationInfo[]>;
 	onDirectoryChange(listener: () => void): () => void;
 	namingUsage(id?: ConversationId): Promise<UsageState>;
 	globalUsage(): Promise<UsageState>;
@@ -645,6 +647,7 @@ export type NekoRuntime = {
 	getConversation(id: ConversationId): Promise<NekoSession | undefined>;
 	/** Soft delete: hide the conversation from listings and lookups. pi-durable cannot delete conversations. */
 	archiveConversation(id: ConversationId): Promise<void>;
+	restoreConversation(id: ConversationId): Promise<void>;
 	/** Change a conversation's model and/or thinking level; `false` when the conversation is unknown or archived. */
 	configureConversation(id: ConversationId, change: NekoConversationChange): Promise<boolean>;
 	/** Every chat model in the Models registry, for frontend model selectors. */
@@ -1183,7 +1186,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		const target = await harness.conversation(record.id, context);
 		if (target) await registerWorkspace(savedWorkspace((await target.agent(context)).cwd), false);
 	}
-	await registerWorkspace(defaultCwd, true);
+	if (!options.maintenanceReopen) await registerWorkspace(defaultCwd, true);
 	const removeWorkspace = async (path: string): Promise<void> => {
 		const items = (await harness.snapshot(WorkspacesDoc, conversation.id, context))?.items ?? [];
 		if (!items.some((item) => item.path === path)) throw new Error(WORKSPACE_UNKNOWN);
@@ -1672,10 +1675,51 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		},
 	});
 
-	const rootSession = makeSession(conversation);
+	const createMainConversation = async (
+		cwd: string,
+		createOptions: NekoCreateConversationOptions | undefined,
+		replaceRoot: boolean,
+	) => {
+		const defaults = await defaultModelState();
+		const effective = createOptions?.model ?? defaults.effective;
+		const mode = (await codemodeState()).effective.mode;
+		const requestedThinking = createOptions?.thinkingLevel ?? options.thinkingLevel ?? "high";
+		const thinkingLevel =
+			!createOptions?.model && defaults.source === "saved"
+				? resolveLevelOrFallback(effective, requestedThinking)
+				: resolveLevel(effective, requestedThinking);
+		const created = await harness.createConversation(
+			{
+				ownership: { kind: "ownerless" },
+				agent: {
+					model: effective,
+					thinkingLevel,
+					cwd,
+					...turnLimit,
+					...agentChangeFor({ plan: "normal", codemode: mode, role: "main" }),
+				},
+				init: async (tx, id) => {
+					(await tx.doc(CodemodeDoc, id)).mode = mode;
+					if (replaceRoot) (await tx.doc(ArchivedDoc, conversation.id)).replacement = id;
+				},
+			},
+			context,
+		);
+		await metadata.initialize(created.id);
+		return created;
+	};
+
+	const marker = await harness.snapshot(ArchivedDoc, conversation.id, context);
+	let defaultConversation = conversation;
+	if (marker?.purged) {
+		const prior = marker.replacement && (await harness.conversation(marker.replacement, context));
+		if (prior && !(await harness.snapshot(ArchivedDoc, prior.id, context))?.archived) defaultConversation = prior;
+		else defaultConversation = await createMainConversation(defaultCwd, undefined, true);
+	}
+	const rootSession = makeSession(defaultConversation);
 
 	const sessionFor = async (id?: ConversationId): Promise<NekoSession> => {
-		if (id === undefined || id === conversation.id) return rootSession;
+		if (id === undefined || id === rootSession.id) return rootSession;
 		const session = await getConversation(id);
 		if (session === undefined) throw new Error(`Conversation ${id} is not available (unknown or archived).`);
 		return session;
@@ -1862,7 +1906,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			await (await sessionFor(id)).compact(instructions);
 		},
 		onDirectoryChange: (listener) => metadata.subscribe(listener),
-		async namingUsage(id = conversation.id) {
+		async namingUsage(id = rootSession.id) {
+			if (marker?.purged && id === conversation.id) throw Error("Conversation not available");
 			return structuredClone((await harness.snapshot(SessionMetadataDoc, id, context))!.namingUsage);
 		},
 		async globalUsage() {
@@ -1900,7 +1945,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const status = workspaceFiles.shellStatus(call);
 			return status === undefined ? undefined : summarizeWindowsShell(status);
 		},
-		conversation,
+		conversation: defaultConversation,
 		root: rootSession,
 		submit: rootSession.submit,
 		waitAnswer: rootSession.waitAnswer,
@@ -1916,7 +1961,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		async abort(id?: ConversationId) {
 			await (await sessionFor(id)).abort();
 		},
-		async listConversations() {
+		async listConversations(listOptions) {
 			// The directory hides archived conversations (soft-deleted).
 			const records = await scanConversations();
 			const infos: NekoConversationInfo[] = [];
@@ -1924,12 +1969,13 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			for (const record of records) {
 				if (record.owner) continue;
 				const archived = (await harness.snapshot(ArchivedDoc, record.id, context))?.archived ?? false;
-				if (!archived) {
+				if (!archived || (listOptions?.storage && !(marker?.purged && record.id === conversation.id))) {
 					const target = await harness.conversation(record.id, context);
 					if (!target) continue;
 					const workspaceRoot = savedWorkspace((await target.agent(context)).cwd);
-					if (removed.has(workspaceRoot)) continue;
+					if (!listOptions?.storage && removed.has(workspaceRoot)) continue;
 					const info = (await harness.snapshot(SessionMetadataDoc, record.id, context))!;
+					if (marker?.purged && record.id === rootSession.id && !info.lastMessageAt) continue;
 					infos.push({
 						title: info.title,
 						firstPromptPreview: info.firstPromptPreview,
@@ -1941,7 +1987,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 						awaitingApproval: info.awaitingApproval === true,
 						model: (await target.agent(context)).model ?? null,
 						id: record.id,
-						archived: false,
+						archived,
 						workspaceRoot,
 						lastUsedAt: (await harness.snapshot(ActivityDoc, record.id, context))?.lastUsedAt ?? 0,
 						...(record.parent
@@ -1954,36 +2000,23 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		},
 		async createConversation(createOptions) {
 			const workspace = await addWorkspace(createOptions?.cwd ?? defaultCwd);
-			// Read at every creation, so a saved change applies without a restart (same as ProviderSettingsDoc).
-			const savedDefault = (await harness.snapshot(DefaultModelDoc, conversation.id, context))?.model ?? null;
-			const effective = createOptions?.model ?? modelOverride ?? savedDefault ?? model;
-			const mode = (await codemodeState()).effective.mode;
-			const requestedThinking = createOptions?.thinkingLevel ?? options.thinkingLevel ?? "high";
-			const fromSavedDefault = !createOptions?.model && !modelOverride && savedDefault !== null;
-			const thinkingLevel = fromSavedDefault
-				? resolveLevelOrFallback(effective, requestedThinking)
-				: resolveLevel(effective, requestedThinking);
-			const created = await harness.createConversation(
-				{
-					ownership: { kind: "ownerless" },
-					agent: {
-						model: effective,
-						thinkingLevel,
-						cwd: workspace.path,
-						...turnLimit,
-						...agentChangeFor({ plan: "normal", codemode: mode, role: "main" }),
-					},
-					init: async (tx, id) => {
-						(await tx.doc(CodemodeDoc, id)).mode = mode;
-					},
-				},
-				context,
-			);
-			await metadata.initialize(created.id);
+			const created = await createMainConversation(workspace.path, createOptions, false);
 			await touchConversation(created.id);
 			return makeSession(created);
 		},
 		getConversation,
+		async restoreConversation(id) {
+			await admit(id, async () => {
+				await harness.commit(async (tx) => {
+					const record = await tx.conversation(id);
+					if (!record || record.owner) throw Error("STORAGE_UNKNOWN");
+					const doc = await tx.doc(ArchivedDoc, id);
+					if (!doc.archived || doc.purged) throw Error("STORAGE_STALE");
+					doc.archived = false;
+				}, context);
+				await metadata.restore(id);
+			});
+		},
 		async archiveConversation(id) {
 			await (await sessionFor(id)).abort();
 			await questions.reconcile(id, context);

@@ -46,6 +46,7 @@ export function Icon({
 		| "alert"
 		| "shield"
 		| "fork"
+		| "filter"
 		| "pencil";
 	size?: number;
 	className?: string;
@@ -95,6 +96,7 @@ export function Icon({
 		shield: "M12 3 5 6v6c0 5 3.4 8.3 7 9 3.6-.7 7-4 7-9V6l-7-3Z",
 		pencil: "M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4",
 		fork: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
+		filter: "M4 5h16l-6 7v7l-4 2v-9L4 5Z",
 	};
 	return (
 		<svg
@@ -257,6 +259,8 @@ export function Popover(props: { anchor: HTMLElement; label: string; onClose: ()
 	);
 }
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+/** The folder holding `path`, cut to its last two segments: what tells two same-named folders apart. */
+export const parentHint = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(0, -1).slice(-2).join("/");
 
 /** 条幅右侧的小关闭按钮。 */
 export function DismissButton(props: { label: string; onClick: () => void }) {

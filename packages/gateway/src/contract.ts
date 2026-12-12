@@ -1627,3 +1627,85 @@ export const NekoApplicationInfo = remote("neko.application-info", {
 	methods: { check: method(undefined, ApplicationInfoSchema) },
 });
 export type NekoApplicationInfo = ClientRef<typeof NekoApplicationInfo>;
+
+const storageFiles = obj({ main: integer, wal: integer, shm: integer, journal: integer }, { open: true });
+const storageItem = {
+	id: integer,
+	path: text,
+	title: text,
+	bytes: integer,
+	activity: integer,
+	archived: boolean,
+	busy: boolean,
+	parent: union([integer, nil]),
+	forks: integer,
+};
+const storagePreview = obj(
+	{
+		token: text,
+		bytes: integer,
+		count: integer,
+		total: integer,
+		needsForks: boolean,
+		canSubmit: boolean,
+		rows: arr(obj({ ...storageItem, reason: text, blocking: union([integer, nil]) }, { open: true }), { maxItems: 50 }),
+	},
+	{ open: true },
+);
+const storageSummary = obj(
+	{
+		revision: integer,
+		time: integer,
+		free: integer,
+		files: storageFiles,
+		groups: arr(
+			obj(
+				{ path: text, removed: boolean, missing: boolean, count: integer, archived: integer, bytes: integer },
+				{ open: true },
+			),
+		),
+	},
+	{ open: true },
+);
+const storageList = obj(
+	{ total: integer, items: arr(obj(storageItem, { open: true }), { maxItems: 50 }) },
+	{ open: true },
+);
+const storageSelection = obj({
+	revision: integer,
+	ids: opt(arr(integer, { maxItems: 10000 })),
+	path: opt(text),
+	before: opt(integer),
+	archived: opt(lit(true)),
+	includeForks: opt(boolean),
+});
+export const NekoStorage = remote("neko.storage", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	methods: {
+		summary: method(undefined, storageSummary),
+		list: method(
+			obj({
+				revision: integer,
+				path: opt(text),
+				search: opt(text),
+				before: opt(integer),
+				archived: opt(boolean),
+				order: opt(oneOf(["bytes", "activity"])),
+				offset: opt(integer),
+			}),
+			storageList,
+		),
+		restore: method(obj({ id: integer }), nil),
+		preview: method(storageSelection, storagePreview),
+		page: method(obj({ token: text, offset: integer }), storagePreview),
+		purge: method(obj({ token: text }), nil),
+		vacuum: method(obj({}), obj({ before: storageFiles, after: storageFiles }, { open: true })),
+	},
+});
+export type NekoStorage = ClientRef<typeof NekoStorage>;
+export type StoragePreview = Static<typeof storagePreview>;
+export type StorageSummary = Static<typeof storageSummary>;
+export type StorageList = Static<typeof storageList>;
+export type StorageSelection = Static<typeof storageSelection>;
