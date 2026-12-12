@@ -8,7 +8,7 @@
 
 ### Requirement: 全局 mcp.json 配置格式与单一真相
 
-系统 SHALL 以数据目录下的全局 `mcp.json`（默认 `~/.neko/mcp.json`）作为 MCP 配置的唯一持久化真相，采用标准 `{ "mcpServers": { "<name>": { ... } } }` 格式。服务器名 MUST 仅含字母、数字、`_` 与 `-`，且 `-` 替换为 `_` 后不得与其他服务器冲突。每条配置 MUST 为 `stdio`（`command`，可选 `args`/`env`/`cwd`）或 `Streamable HTTP`（`http`/`https` `url`，可选 `headers`/`oauth`）；声明 `type: "sse"` MUST 被拒绝。两类条目均支持 `enabled`（默认 `true`）、`description`、`timeout`（正数秒）、`exposure`（`"auto"`/`"direct"`，默认 `"auto"`）与可选 `protocol`（`"auto"`/`"2026-07-28"`，默认 `"auto"`，自动兼容既有有状态 MCP 服务器并在 `initialize` 被拒时回退至 MCP `2026-07-28` 无状态协议；无状态服务器暂不订阅 `list_changed` 热推送，工具变化需手动重连刷新）。UI 与 API 的配置写操作 MUST 校验后原子写回该文件并保留既有 `protocol` 配置，失败时不破坏原文件。
+系统 SHALL 以数据目录下的全局 `mcp.json`（默认 `~/.neko/mcp.json`）作为 MCP 配置的唯一持久化真相，采用标准 `{ "mcpServers": { "<name>": { ... } } }` 格式。服务器名 MUST 仅含字母、数字、`_` 与 `-`，且 `-` 替换为 `_` 后不得与其他服务器冲突。每条配置 MUST 为 `stdio`（`command`，可选 `args`/`env`/`cwd`）或 `Streamable HTTP`（`http`/`https` `url`，可选 `headers`/`oauth`）；声明 `type: "sse"` MUST 被拒绝。UI 与 API 的配置写操作 MUST 校验后原子写回该文件并保留既有 `protocol` 配置，失败时不破坏原文件。
 
 #### Scenario: 首次运行无 mcp.json
 - **WHEN** 数据目录下不存在 `mcp.json`
@@ -29,6 +29,25 @@
 #### Scenario: 保留并透传 MCP 无状态协议配置
 - **WHEN** `mcp.json` 中某服务器配置了 `"protocol": "2026-07-28"`，用户在 Web 端修改该服务器的描述并保存，或网关建立与该服务器的连接
 - **THEN** 写回 `mcp.json` 后 `"protocol": "2026-07-28"` 保持不变，且连接该服务器时将 `protocol: "2026-07-28"` 透传给 MCP 客户端；非法 `protocol` 值在解析时被拒绝并记入条目错误
+
+### Requirement: MCP 服务器条目通用选项与 protocol 配置
+
+两类条目 SHALL 均支持 `enabled`（默认 `true`）、`description`、`timeout`（正数秒）、`exposure`（`"auto"`/`"direct"`，默认 `"auto"`）与可选 `protocol`（`"auto"`/`"2026-07-28"`，默认 `"auto"`，自动兼容既有有状态 MCP 服务器并在 `initialize` 被拒时回退至 MCP `2026-07-28` 无状态协议；无状态服务器暂不订阅 `list_changed` 热推送，工具变化需手动重连刷新）。
+
+#### Scenario: 条目选项取缺省值
+
+- **WHEN** `mcp.json` 中某服务器条目没有声明 `enabled`、`exposure` 与 `protocol`
+- **THEN** 该条目按 `enabled: true`、`exposure: "auto"`、`protocol: "auto"` 处理
+
+#### Scenario: 自动协议回退至无状态协议
+
+- **WHEN** 服务器的 `protocol` 为 `"auto"`，且服务器拒绝 `initialize`
+- **THEN** 系统回退至 MCP `2026-07-28` 无状态协议建立连接
+
+#### Scenario: 无状态服务器工具变化需手动重连
+
+- **WHEN** 已连接的无状态服务器的工具发生变化
+- **THEN** 系统不依赖 `list_changed` 热推送刷新，用户手动重连后才看到变化
 
 ### Requirement: 环境变量模板展开与敏感值保护
 
@@ -117,8 +136,6 @@
 - `codemode: on / only` 会话 SHALL 移除 `tool_search`，按服务器向 `codemode` 注入稳定的 `mcp__<server>` 命名空间（含单行摘要与可用的 `instructions`）；`exposure: "auto"` 工具由脚本按需通过 `api()` 发现并调用，已有的查找入口继续可用，`exposure: "direct"` 在 `on` 下额外直接声明给模型。
 - `codemode: off` 会话遇到已启用的 `exposure: "auto"` 服务器时 SHALL 自动提供 `tool_search` 工具与 `mcp_servers` 提示词段，延迟工具可按需加载。`exposure: "direct"` 工具直接声明给模型。
 
-在允许使用 MCP 的 Codemode 会话中，系统 SHALL 仅对正在连接的已启用服务声明 pending。即使工具列表始终为空，状态变化也 MUST 刷新影响发现和等待的声明。
-
 #### Scenario: 零 MCP 服务器时零开销
 - **WHEN** 用户未配置或已禁用全部 MCP 服务器，在 `codemode: off` 会话中发送消息
 - **THEN** 模型工具列表不包含 `tool_search`，系统提示词不包含 `mcp_servers` 段
@@ -159,6 +176,20 @@
 
 - **WHEN** 服务进入 error 或 disconnected，随后实际开始重连，最终被禁用或移除
 - **THEN** 退避期间不声明 pending，实际重连时恢复 pending，禁用或移除后撤销命名空间，过期的连接结果不得恢复服务
+
+### Requirement: Codemode 会话中仅对连接中的 MCP 服务声明 pending
+
+在允许使用 MCP 的 Codemode 会话中，系统 SHALL 仅对正在连接的已启用服务声明 pending。即使工具列表始终为空，状态变化也 MUST 刷新影响发现和等待的声明。
+
+#### Scenario: 仅连接中的服务声明 pending
+
+- **WHEN** 允许使用 MCP 的 Codemode 会话里，一个已启用服务正在连接，另一个已启用服务已连接
+- **THEN** 只有正在连接的服务声明 pending
+
+#### Scenario: 工具列表始终为空时状态变化仍刷新声明
+
+- **WHEN** 正在连接的服务的工具列表始终为空，随后连接状态发生变化
+- **THEN** 影响发现和等待的声明随状态变化刷新
 
 ### Requirement: 子 agent 中的 MCP 工具边界
 
