@@ -218,6 +218,12 @@ abstract class AppLocalizations {
   /// **'PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中配置 {provider} API Key'**
   String errorProviderKeyRequired(String provider);
 
+  /// No description provided for @errorProviderLoginRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中登录 {provider} 或选择 API Key'**
+  String errorProviderLoginRequired(String provider);
+
   /// No description provided for @errorProviderNotFound.
   ///
   /// In zh, this message translates to:

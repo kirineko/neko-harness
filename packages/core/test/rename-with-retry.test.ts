@@ -36,6 +36,19 @@ it("throws after the total delay cap on persistent transient failure", async () 
 	expect(total).toBeGreaterThan(500);
 });
 
+it("stops retrying once the signal aborts during a retry wait", async () => {
+	const fake = failing("EBUSY", Number.POSITIVE_INFINITY);
+	const controller = new AbortController();
+	await expect(
+		renameWithRetry("a", "b", {
+			rename: fake.rename,
+			sleep: async () => controller.abort(),
+			signal: controller.signal,
+		}),
+	).rejects.toMatchObject({ name: "AbortError" });
+	expect(fake.calls).toBe(1);
+});
+
 it("does not retry other errors", async () => {
 	const fake = failing("ENOENT", Number.POSITIVE_INFINITY);
 	await expect(renameWithRetry("a", "b", { rename: fake.rename, sleep: async () => {} })).rejects.toMatchObject({

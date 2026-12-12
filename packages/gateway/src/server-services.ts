@@ -318,6 +318,9 @@ export async function createNekoServerServices<
 		return result;
 	};
 
+	const stopLogins = runtime.modelLogin.onFlowChange(() => {
+		void serialize(refreshCredentials).catch(() => {});
+	});
 	const refreshCredentials = async () => {
 		if (closed) return null;
 		credentialsHub.set({
@@ -436,34 +439,61 @@ export async function createNekoServerServices<
 				}),
 		}));
 
-		facetHost.serve(NekoCredentials, (_input, _principal, self) => ({
-			snapshot: watchHub(self, credentialsHub),
-			save: async (input) => {
-				try {
-					await runtime.saveCredential(input.provider, input.key);
-				} catch (error) {
-					throw invalid("args", error instanceof Error ? error.message : "Cannot save API key.");
-				}
-				return refreshCredentials();
-			},
-			remove: async (input) => {
-				try {
-					await runtime.removeCredential(input.provider);
-				} catch (error) {
-					throw invalid("args", error instanceof Error ? error.message : "Cannot remove API key.");
-				}
-				return refreshCredentials();
-			},
-			setEnabled: (input) =>
-				serialize(async () => {
+		facetHost.serve(NekoCredentials, (_input, principal, self) => {
+			const owner = principal.kind === "local" ? principal.connectionId : undefined;
+			self.open(
+				async () => owner,
+				(id) => {
+					if (id) runtime.modelLogin.disconnect(id);
+				},
+			);
+			return {
+				login: async (input) => {
+					if (!owner) throw invalid("args", "Local connection required");
 					try {
-						await runtime.setProviderEnabled(input.provider, input.enabled);
-					} catch (error) {
-						throw invalid("args", error instanceof Error ? error.message : "Cannot change provider.");
+						return runtime.modelLogin.interact(owner, input.provider, input.action, input.flowId, input.value);
+					} catch {
+						throw invalid("args", "Login unavailable or already in progress.");
 					}
-					return refreshCredentials();
-				}),
-		}));
+				},
+				selectAuth: (input) =>
+					serialize(async () => {
+						if (!owner) throw invalid("args", "Local connection required");
+						try {
+							await runtime.modelLogin.change(input.provider, input.action);
+						} catch {
+							throw invalid("args", "Cannot change authentication. Check credentials.");
+						}
+						return refreshCredentials();
+					}),
+				snapshot: watchHub(self, credentialsHub),
+				save: async (input) => {
+					try {
+						await runtime.saveCredential(input.provider, input.key);
+					} catch (error) {
+						throw invalid("args", error instanceof Error ? error.message : "Cannot save API key.");
+					}
+					return serialize(refreshCredentials);
+				},
+				remove: async (input) => {
+					try {
+						await runtime.removeCredential(input.provider);
+					} catch (error) {
+						throw invalid("args", error instanceof Error ? error.message : "Cannot remove API key.");
+					}
+					return serialize(refreshCredentials);
+				},
+				setEnabled: (input) =>
+					serialize(async () => {
+						try {
+							await runtime.setProviderEnabled(input.provider, input.enabled);
+						} catch (error) {
+							throw invalid("args", error instanceof Error ? error.message : "Cannot change provider.");
+						}
+						return refreshCredentials();
+					}),
+			};
+		});
 
 		facetHost.serve(NekoSearchSettings, (_input, _principal, self) => ({
 			snapshot: watchHub(self, searchSettingsHub),
@@ -879,6 +909,7 @@ export async function createNekoServerServices<
 		stopDirectoryCommits();
 		stopMcp();
 		stopCustomProviders();
+		stopLogins();
 		clearInterval(updateTimer);
 		updates.close();
 		throw report.failed[0]?.error ?? new Error("Failed to load gateway facet");
@@ -891,6 +922,7 @@ export async function createNekoServerServices<
 			stopMcp();
 			stopNetworkProxy();
 			stopCustomProviders();
+			stopLogins();
 			clearInterval(updateTimer);
 			updates.close();
 			appInfoHub.clear();

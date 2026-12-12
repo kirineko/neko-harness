@@ -117,6 +117,8 @@ try {
 		USERPROFILE: home,
 		DEEPSEEK_API_KEY: "",
 		TAVILY_API_KEY: "",
+		OPENROUTER_API_KEY: "",
+		PI_OAUTH_CALLBACK_HOST: "127.0.0.1",
 		PATH: `${bin}${windows ? ";" : ":"}${systemPath}`,
 	};
 	for (const directory of env.PATH.split(delimiter)) {
@@ -235,6 +237,25 @@ try {
 		const state = client.networkProxy.snapshot.value;
 		if (state?.effective.source !== "environment")
 			throw new Error(`Gateway did not pick up HTTPS_PROXY: ${JSON.stringify(state)}`);
+		// Load the installed OAuth module and wait for its ephemeral listener. No browser or vendor account.
+		const provider = "openrouter";
+		const { flowId } = await client.credentials.login({ provider, action: "start" });
+		try {
+			let ready = false;
+			for (let i = 0; i < 100; i++) {
+				const step = await client.credentials.login({ provider, action: "poll", flowId });
+				if (step.phase !== "waiting") break;
+				if (step.manual && step.url) {
+					const callback = new URL(new URL(step.url).searchParams.get("callback_url") ?? "");
+					ready = callback.hostname === "127.0.0.1" && Boolean(callback.port);
+					break;
+				}
+				await sleep(50);
+			}
+			if (!ready) throw new Error("Installed OAuth callback did not start");
+		} finally {
+			await client.credentials.login({ provider, action: "cancel", flowId });
+		}
 		await client.networkProxy.test({});
 		for (let i = 0; i < 200 && client.networkProxy.snapshot.value?.test.state !== "done"; i++) await sleep(50);
 		if (client.networkProxy.snapshot.value?.test.state !== "done")

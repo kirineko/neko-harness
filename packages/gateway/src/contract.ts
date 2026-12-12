@@ -723,7 +723,10 @@ const credentialStatus = obj(
 	{
 		savedConfigured: boolean,
 		environmentConfigured: boolean,
-		source: oneOf(["saved", "environment", "runtime", "keyless", "none"]),
+		source: oneOf(["saved", "environment", "runtime", "keyless", "none", "oauth"]),
+		mode: opt(oneOf(["key", "oauth"])),
+		oauthConfigured: opt(boolean),
+		loginPending: opt(boolean),
 		/** Model providers only: whether the user enabled the provider; absent for search credentials. */
 		enabled: opt(boolean),
 	},
@@ -942,11 +945,30 @@ export const NekoWorkspaces = remote("neko.workspaces", {
 
 const provider = str({ minLength: 1, maxLength: 64 });
 export const NekoCredentials = remote("neko.credentials", {
-	version: 2,
+	version: 3,
 	params: {},
 	hostAddress: () => GATEWAY_ADDRESS,
 	state: { snapshot: CredentialStateSchema },
 	methods: {
+		login: method(
+			obj({
+				provider,
+				action: oneOf(["start", "poll", "answer", "cancel"]),
+				flowId: opt(provider),
+				value: opt(str({ minLength: 1, maxLength: 16384 })),
+			}),
+			obj(
+				{
+					flowId: provider,
+					phase: oneOf(["waiting", "done", "failed", "expired", "port"]),
+					url: opt(text),
+					code: opt(text),
+					manual: opt(boolean),
+				},
+				{ open: true },
+			),
+		),
+		selectAuth: method(obj({ provider, action: oneOf(["key", "oauth", "logout"]) }), nil),
 		save: method(obj({ provider, key: str({ minLength: 1, maxLength: 8192 }) }), nil),
 		remove: method(obj({ provider }), nil),
 		setEnabled: method(obj({ provider, enabled: boolean }), nil),

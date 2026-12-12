@@ -78,6 +78,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String errorProviderLoginRequired(String provider) {
+    return 'PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中登录 $provider 或选择 API Key';
+  }
+
+  @override
   String errorProviderNotFound(String provider) {
     return 'PROVIDER_NOT_FOUND: $provider 已不存在，请在 /model 或 Web 设置中切换模型';
   }

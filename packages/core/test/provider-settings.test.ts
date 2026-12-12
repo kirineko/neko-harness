@@ -20,10 +20,12 @@ import {
 	CREDENTIAL_PROVIDERS,
 	DEFAULT_ENABLED_PROVIDERS,
 	isModelProvider,
+	MODEL_LOGIN_IDS,
 	MODEL_PROVIDERS,
 	normalizeEnabledProviders,
 	providerEnvVars,
 } from "../src/credential-providers.ts";
+import { RESERVED_PI_IDS, validateCustomProviderId } from "../src/custom-providers.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 import { SessionMetadataDoc } from "../src/session-metadata.ts";
 import { listDelegations } from "../src/subagents.ts";
@@ -31,6 +33,10 @@ import { listDelegations } from "../src/subagents.ts";
 const dirs: string[] = [];
 const saved = new Map<string, string | undefined>();
 beforeEach(() => {
+	for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID"]) {
+		saved.set(name, process.env[name]);
+		delete process.env[name];
+	}
 	for (const spec of MODEL_PROVIDERS) {
 		for (const name of providerEnvVars(spec)) {
 			saved.set(name, process.env[name]);
@@ -48,8 +54,8 @@ afterEach(async () => {
 
 it("keeps the catalog in sync with Pi's api-key providers and environment variables", async () => {
 	const pi = new Map(builtinProviders().map((provider) => [provider.id, provider]));
-	expect(MODEL_PROVIDERS).toHaveLength(33);
-	expect(new Set(MODEL_PROVIDERS.map((item) => item.id)).size).toBe(33);
+	expect(MODEL_PROVIDERS).toHaveLength(34);
+	expect(new Set(MODEL_PROVIDERS.map((item) => item.id)).size).toBe(34);
 	for (const spec of MODEL_PROVIDERS) {
 		const provider = pi.get(spec.id);
 		expect(provider, spec.id).toBeDefined();
@@ -72,9 +78,34 @@ it("keeps the catalog in sync with Pi's api-key providers and environment variab
 	}
 	expect(CREDENTIAL_PROVIDERS.map((item) => item.id)).toContain("tavily");
 	expect(isModelProvider("tavily")).toBe(false);
-	expect(isModelProvider("anthropic")).toBe(false);
+	expect(isModelProvider("anthropic")).toBe(true);
+	expect(MODEL_LOGIN_IDS).toEqual(["openai", "openrouter", "kimi-coding"]);
+	expect([...pi.keys(), "google-ai-ultra"].filter((id) => !isModelProvider(id)).sort()).toEqual(
+		[...RESERVED_PI_IDS].sort(),
+	);
+	for (const id of [...pi.keys(), "google-ai-ultra"]) expect(validateCustomProviderId(id)).toContain("conflicts");
 	expect(pi.has("google-ai-ultra")).toBe(false);
 	expect(isModelProvider("google-ai-ultra")).toBe(false);
+});
+
+it("limits Anthropic credentials to explicit API keys", async () => {
+	process.env.ANTHROPIC_AUTH_TOKEN = "test";
+	process.env.ANTHROPIC_OAUTH_TOKEN = "test";
+	const runtime = await createNekoRuntime({ storage: "memory" });
+	try {
+		await runtime.setProviderEnabled("anthropic", true);
+		const available = async () =>
+			(await runtime.listSelectableModels()).find((m) => m.provider === "anthropic")?.available;
+		expect(await available()).toBe(false);
+		await runtime.saveCredential("anthropic", "test-key");
+		expect(await available()).toBe(true);
+		await runtime.removeCredential("anthropic");
+		expect(await available()).toBe(false);
+		process.env.ANTHROPIC_API_KEY = "test-env";
+		expect(await available()).toBe(true);
+	} finally {
+		await runtime.close();
+	}
 });
 
 it("recognizes upstream fallback environment variables in credentialStatus and model availability", async () => {
@@ -122,7 +153,7 @@ it("defaults to DeepSeek, persists enablement, locks DeepSeek and keeps saved ke
 		expect(new Set((await runtime.listSelectableModels()).map((m) => m.provider))).toEqual(new Set(["deepseek"]));
 		expect(runtime.listModels().some((model) => model.provider === "google-ai-ultra")).toBe(false);
 		await expect(runtime.setProviderEnabled("deepseek", false)).rejects.toThrow("always enabled");
-		await expect(runtime.setProviderEnabled("anthropic" as never, true)).rejects.toThrow("Unknown model provider");
+		await expect(runtime.setProviderEnabled("azure" as never, true)).rejects.toThrow("Unknown model provider");
 		await expect(runtime.setProviderEnabled("openrouter", "yes" as never)).rejects.toThrow("boolean");
 		await runtime.saveCredential("openrouter", "test-or");
 		await runtime.setProviderEnabled("openrouter", true);

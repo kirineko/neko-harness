@@ -15,6 +15,7 @@ export type SearchOptionView = {
 };
 
 const SOURCES: Record<NekoCredentialState["statuses"][string]["source"], PlainKey> = {
+	oauth: "credential.source.oauth",
 	saved: "search.source.saved",
 	environment: "search.source.environment",
 	runtime: "search.source.runtime",

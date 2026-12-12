@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { fauxProvider } from "../../../test/faux.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { FORK_POINT_INVALID } from "../src/fork-point.ts";
 import { createNekoRuntime } from "../src/index.ts";
@@ -85,26 +84,31 @@ describe("core UI strings contract", () => {
 	it("keeps error strings and their code prefixes", async () => {
 		const original = process.env.DEEPSEEK_API_KEY;
 		delete process.env.DEEPSEEK_API_KEY;
-		const messages = new Map<string, string>();
+		const messages = new Set<string>();
 		try {
 			const keyless = await createNekoRuntime({ credentials: new InMemoryCredentialStore(), storage: "memory" });
-			await keyless.submit("hello").catch((error: Error) => messages.set("PROVIDER_KEY_REQUIRED", error.message));
+			await keyless.submit("hello").catch((error: Error) => messages.add(error.message));
 			await keyless.close();
 		} finally {
 			if (original !== undefined) process.env.DEEPSEEK_API_KEY = original;
 		}
-		const faux = fauxProvider({ provider: "openrouter" });
-		faux.setResponses([fauxAssistantMessage([fauxText("x")])]);
-		const disabled = await createNekoRuntime({
+		const modelId = builtinProviders()
+			.find((p) => p.id === "openrouter")!
+			.getModels()[0]!.id;
+		const router = await createNekoRuntime({
 			storage: "memory",
 			credentials: new InMemoryCredentialStore(),
-			providers: [faux.provider],
-			model: { provider: "openrouter", modelId: "faux-1" },
+			model: { provider: "openrouter", modelId },
 		});
+		const originalRouter = process.env.OPENROUTER_API_KEY;
+		delete process.env.OPENROUTER_API_KEY;
 		try {
-			await disabled.submit("hi").catch((error: Error) => messages.set("PROVIDER_DISABLED", error.message));
+			await router.submit("hi").catch((error: Error) => messages.add(error.message));
+			await router.setProviderEnabled("openrouter", true);
+			await router.submit("hi").catch((error: Error) => messages.add(error.message));
 		} finally {
-			await disabled.close();
+			if (originalRouter !== undefined) process.env.OPENROUTER_API_KEY = originalRouter;
+			await router.close();
 		}
 		const missing = await createNekoRuntime({
 			storage: "memory",
@@ -125,20 +129,20 @@ describe("core UI strings contract", () => {
 				model: { provider: "ollama", modelId: "qwen2.5-coder:32b" },
 			});
 			await missing.removeCustomProvider("ollama");
-			await session.submit("hi").catch((error: Error) => messages.set("PROVIDER_NOT_FOUND", error.message));
+			await session.submit("hi").catch((error: Error) => messages.add(error.message));
 		} finally {
 			await missing.close();
 		}
-		messages.set("PLAN_BUSY", PLAN_BUSY);
-		messages.set("CONTINUE_BUSY", CONTINUE_BUSY);
-		messages.set("CONTINUE_UNAVAILABLE", CONTINUE_UNAVAILABLE);
-		messages.set("WORKSPACE_UNKNOWN", WORKSPACE_UNKNOWN);
-		messages.set("WORKSPACE_LAST", WORKSPACE_LAST);
-		messages.set("WORKSPACE_BUSY", WORKSPACE_BUSY);
-		messages.set("FORK_POINT_INVALID", FORK_POINT_INVALID);
-		messages.set("RENAME_INVALID", RENAME_INVALID);
+		messages.add(PLAN_BUSY);
+		messages.add(CONTINUE_BUSY);
+		messages.add(CONTINUE_UNAVAILABLE);
+		messages.add(WORKSPACE_UNKNOWN);
+		messages.add(WORKSPACE_LAST);
+		messages.add(WORKSPACE_BUSY);
+		messages.add(FORK_POINT_INVALID);
+		messages.add(RENAME_INVALID);
 		for (const { code, text } of [...fixture.errors, ...fixture.webErrors, ...fixture.webTuiErrors]) {
-			expect(messages.get(code)).toBe(text);
+			expect(messages).toContain(text);
 			expect(text.startsWith(`${code}:`)).toBe(true);
 		}
 	});

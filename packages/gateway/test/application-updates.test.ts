@@ -68,11 +68,11 @@ it("rejects a gateway still on the previous application protocol before any mana
 		port: 0,
 		providers: [faux.provider],
 		model: { provider: "faux", modelId: "faux-1" },
-		updates: { protocolVersion: 18 },
+		updates: { protocolVersion: APPLICATION_PROTOCOL - 1 },
 	});
 	try {
 		await expect(connectTestWsClient(gateway)).rejects.toBeInstanceOf(ApplicationProtocolError);
-		expect(APPLICATION_PROTOCOL).toBe(19);
+		expect(APPLICATION_PROTOCOL).toBe(20);
 	} finally {
 		await gateway.close();
 		await rm(dir, { recursive: true, force: true });

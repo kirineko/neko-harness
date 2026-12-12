@@ -62,9 +62,9 @@
 - [ ] 参考 `pi-coding-agent` CLI（`reference/pi/packages/coding-agent/docs/cli.md`）与 `pi-durable` 的 `17-print.ts` / `18-json.ts`，同时作为 CI 集成与后续 Agent Evals 的基础入口。
 
 ### 4. OAuth 订阅模型登录与主流云厂商 Provider 接入
-- [ ] 突破 [`packages/core/src/credential-providers.ts`](../packages/core/src/credential-providers.ts) 当前的纯 API Key 封闭目录限制，接入 `@earendil-works/pi-ai` 已内置的 OAuth 订阅制登录（ChatGPT `openai` / `openai-codex`、Claude Pro/Max `anthropic`、GitHub Copilot、Kimi Code、xAI、OpenRouter PKCE 等）。
-- [ ] 复用现有 MCP 两段式 OAuth 交互（本地 loopback 回调 + 粘贴回调 URL 兜底），统一落盘与静默刷新。
-- [ ] 补充 Anthropic 直连 API Key 及企业云厂商（AWS Bedrock、Google Vertex AI、Azure OpenAI）配置支持。
+- [x] **4A** 在 Web、桌面端和 TUI 接入 ChatGPT（`openai`）、OpenRouter PKCE、Kimi Code 设备码登录及 Anthropic 直连 API Key。支持浏览器回调与手动粘贴、凭据持久化和按需刷新。OAuth 与 Key 独立保存、手动切换，授权失效不自动切换计费方式。自定义服务预留全部 Pi 内置 ID。变更 `add-model-oauth-login`，网关应用协议 20。
+- [ ] **4B** 评估 GitHub Copilot、xAI 等其他服务的 OAuth 接入条件，单独评估 `openai-codex`。Claude 订阅登录不纳入计划。
+- [ ] **4C** 补充企业云厂商（AWS Bedrock、Google Vertex AI、Azure OpenAI）的身份认证与端点配置。
 
 ### 5. 升级内置代码搜索为正则 + Glob
 - [x] 升级 [`packages/core/src/agent-file-search.ts`](../packages/core/src/agent-file-search.ts) 的 `search_text`（支持正则、大小写、文件 glob 过滤、上下文行）与 `find_files`（支持 glob 模式）。

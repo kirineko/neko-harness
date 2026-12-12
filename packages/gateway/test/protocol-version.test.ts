@@ -66,8 +66,8 @@ async function serve() {
 	};
 }
 
-it("uses application protocol 19", () => {
-	expect(APPLICATION_PROTOCOL).toBe(19);
+it("uses application protocol 20", () => {
+	expect(APPLICATION_PROTOCOL).toBe(20);
 });
 
 it("closes a client on another protocol version while healthy clients continue", async () => {

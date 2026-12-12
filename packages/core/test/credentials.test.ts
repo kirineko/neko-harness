@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -242,6 +242,49 @@ it("keeps the original file and leaves no temp file when the replacement rename 
 	);
 	expect(await readFile(path, "utf8")).toBe(before);
 	expect((await readdir(dir)).sort()).toEqual(["credentials.json"]);
+});
+
+it("does not commit a login record when the flow is cancelled while the rename is being retried", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-credentials-cancel-"));
+	paths.push(dir);
+	const path = join(dir, "credentials.json");
+	await new FileCredentialStore(path).modify("a", async () => ({ type: "api_key", key: "test-a" }));
+	const before = await readFile(path, "utf8");
+	const controller = new AbortController();
+	let renames = 0;
+	const store = new FileCredentialStore(path, {
+		// The first replacement is rejected like a Windows file held by an indexer; the retry would succeed.
+		rename: async (from, to) => {
+			if (++renames === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+			await rename(from, to);
+		},
+		sleep: async () => controller.abort(),
+	});
+	const token = { type: "oauth" as const, access: "access", refresh: "refresh", expires: Date.now() + 60_000 };
+	await expect(
+		store.updateLogin("openai", async (record) => ({ ...record, mode: "oauth", credential: token }), controller.signal),
+	).rejects.toThrow("Cannot update credential storage");
+	expect(renames).toBe(1);
+	expect(await readFile(path, "utf8")).toBe(before);
+	expect(await store.readLogin("openai")).toBeUndefined();
+	expect((await readdir(dir)).sort()).toEqual(["credentials.json"]);
+});
+
+it("stops waiting for a held lock once the signal aborts and leaves the other holder's lock alone", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-credentials-wait-"));
+	paths.push(dir);
+	const path = join(dir, "credentials.json");
+	const lockPath = `${path}.lock`;
+	await writeFile(lockPath, "");
+	const store = new FileCredentialStore(path, {}, { lockAttempts: 10_000, lockRetryMs: 5 });
+	const controller = new AbortController();
+	const started = Date.now();
+	setTimeout(() => controller.abort(), 30);
+	await expect(store.updateLogin("openai", async (record) => record, controller.signal)).rejects.toMatchObject({
+		name: "AbortError",
+	});
+	expect(Date.now() - started).toBeLessThan(2000);
+	await stat(lockPath);
 });
 
 it("keeps the saved network proxy password apart from provider credentials", async () => {

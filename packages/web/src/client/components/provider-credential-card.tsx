@@ -3,8 +3,11 @@ import type { CredentialProviderSpec } from "@neko-harness/core/credential-provi
 import { useRef, useState } from "react";
 import { appActions } from "../lib/bootstrap";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
+import { CredentialSourceCard, primaryButton, sourceButton } from "./credential-source-card";
+import { type ModelAuthAction, ModelLoginControls } from "./model-login-controls";
 
 export const credentialSources: Record<CredentialStatus["source"], PlainKey> = {
+	oauth: "credential.source.oauth",
 	saved: "credential.source.saved",
 	environment: "credential.source.environment",
 	runtime: "credential.source.runtime",
@@ -59,39 +62,17 @@ export function ProviderCredentialCard(props: {
 			remove ? t("credential.removed") : t("credential.saved"),
 		);
 	}
+	const select = (action: ModelAuthAction) =>
+		run(async () => {
+			await appActions.modelLoginClient().selectAuth({ provider: spec.id, action });
+		}, "");
 	const disabled = busy || !ready || !status;
-	return (
-		<section id={`credential-${spec.id}`} className="rounded-2xl border border-sakura-200 bg-surface p-5 shadow-soft">
-			<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-				<h2 className="text-base font-bold text-ink-900">{name}</h2>
-				<div className="flex flex-wrap items-center gap-2">
-					{enable && (
-						<label
-							className={`inline-flex items-center gap-1.5 rounded-full border border-sakura-200 px-3 py-1 text-xs ${
-								enable.locked ? "text-ink-500" : "cursor-pointer text-ink-700"
-							}`}
-						>
-							<input
-								type="checkbox"
-								checked={enable.enabled}
-								disabled={disabled || enable.locked}
-								aria-label={t("credential.enableAria", { name })}
-								onChange={(event) =>
-									void run(
-										() => enable.onChange(event.target.checked),
-										event.target.checked ? t("credential.enabledDone") : t("credential.disabledDone"),
-									)
-								}
-							/>
-							{enable.locked ? t("credential.alwaysOn") : t("credential.enable")}
-						</label>
-					)}
-					<span className="rounded-full bg-tianyi-50 px-3 py-1 text-xs text-tianyi-800">
-						{status ? t(credentialSources[status.source]) : t("common.loading")}
-					</span>
-				</div>
-			</div>
-			<p className="mb-3 text-xs text-ink-500">
+	const hasLogin = status?.mode !== undefined;
+	const keyConfigured = Boolean(status?.savedConfigured || status?.environmentConfigured);
+
+	const keySection = (
+		<div className="space-y-3">
+			<p className="text-xs text-ink-500">
 				{t("credential.envVar", {
 					state: status
 						? status.environmentConfigured
@@ -122,14 +103,10 @@ export function ProviderCredentialCard(props: {
 					disabled={disabled}
 					onChange={(event) => setKey(event.target.value)}
 					placeholder={status?.savedConfigured ? t("credential.placeholderReplace") : t("credential.placeholderNew")}
-					className="focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-base px-3 py-2.5 text-sm"
+					className={`focus-neko w-full min-w-0 rounded-xl border border-sakura-200 px-3 py-2.5 text-sm ${hasLogin ? "bg-surface" : "bg-base"}`}
 				/>
 				<div className="mt-3 flex flex-wrap items-center gap-3">
-					<button
-						type="submit"
-						disabled={disabled || !key.trim()}
-						className="focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800 disabled:opacity-50"
-					>
+					<button type="submit" disabled={disabled || !key.trim()} className={primaryButton}>
 						{busy ? t("credential.working") : t("credential.save")}
 					</button>
 					{status?.savedConfigured && (
@@ -152,6 +129,76 @@ export function ProviderCredentialCard(props: {
 					</a>
 				</div>
 			</form>
+		</div>
+	);
+
+	return (
+		<section id={`credential-${spec.id}`} className="rounded-2xl border border-sakura-200 bg-surface p-5 shadow-soft">
+			<div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+				<div className="min-w-0">
+					<h2 className="text-base font-bold text-ink-900">{name}</h2>
+					{enable && !enable.enabled && <p className="mt-1 text-xs text-ink-500">{t("credential.disabledHint")}</p>}
+				</div>
+				<div className="flex flex-wrap items-center gap-2">
+					{enable && (
+						<label
+							className={`inline-flex items-center gap-1.5 rounded-full border border-sakura-200 px-3 py-1 text-xs ${
+								enable.locked ? "text-ink-500" : "cursor-pointer text-ink-700"
+							}`}
+						>
+							<input
+								type="checkbox"
+								checked={enable.enabled}
+								disabled={disabled || enable.locked}
+								aria-label={t("credential.enableAria", { name })}
+								onChange={(event) =>
+									void run(
+										() => enable.onChange(event.target.checked),
+										event.target.checked ? t("credential.enabledDone") : t("credential.disabledDone"),
+									)
+								}
+							/>
+							{enable.locked ? t("credential.alwaysOn") : t("credential.enable")}
+						</label>
+					)}
+					<span
+						className={`rounded-full px-3 py-1 text-xs ${
+							status?.source === "none" ? "bg-sakura-50 text-sakura-800" : "bg-tianyi-50 text-tianyi-800"
+						}`}
+					>
+						{status ? t(credentialSources[status.source]) : t("common.loading")}
+					</span>
+				</div>
+			</div>
+			{status && hasLogin ? (
+				<div className="space-y-3">
+					<ModelLoginControls key={spec.id} provider={spec.id} status={status} disabled={disabled} onSelect={select} />
+					<CredentialSourceCard
+						title={t("credential.keyTitle")}
+						state={
+							status.savedConfigured
+								? t("credential.keyStateSaved")
+								: status.environmentConfigured
+									? t("credential.source.environment")
+									: t("credential.source.none")
+						}
+						tone={keyConfigured ? "on" : status.mode === "key" ? "warn" : "off"}
+						active={status.mode === "key"}
+						switchControl={
+							keyConfigured && (
+								<button type="button" className={sourceButton} disabled={disabled} onClick={() => void select("key")}>
+									{t("modelLogin.key")}
+								</button>
+							)
+						}
+					>
+						{keySection}
+					</CredentialSourceCard>
+					<p className="text-xs text-ink-500">{t("modelLogin.billing")}</p>
+				</div>
+			) : (
+				keySection
+			)}
 			<output className="mt-2 block min-h-4 text-xs text-tianyi-800">{message}</output>
 		</section>
 	);

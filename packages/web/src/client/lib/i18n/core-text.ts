@@ -36,8 +36,11 @@ const ERROR_RULES: Record<string, Rule> = {
 		render: (t, m) => t("core.error.providerDisabled", { provider: m[1] ?? "" }),
 	},
 	PROVIDER_KEY_REQUIRED: {
-		pattern: /^Configure an? (.+?) API key\b/,
-		render: (t, m) => t("core.error.providerKeyRequired", { provider: m[1] ?? "" }),
+		pattern: /^(?:Configure an? (.+?) API key\b|Sign in or select an API key for (.+?) in \/login or Web settings\.$)/,
+		render: (t, m) =>
+			m[2]
+				? t("core.error.providerLoginRequired", { provider: m[2] })
+				: t("core.error.providerKeyRequired", { provider: m[1] ?? "" }),
 	},
 	PROVIDER_NOT_FOUND: {
 		pattern: /^(.+?) is no longer configured\./,

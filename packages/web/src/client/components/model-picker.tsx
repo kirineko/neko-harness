@@ -9,6 +9,7 @@ import {
 	formatContextWindow,
 	groupModels,
 	isDefaultModel,
+	missingCredentialLabel,
 	type ProviderOption,
 	providerIssue,
 	providerName,
@@ -80,10 +81,14 @@ function ModelForm(props: {
 	const [error, setError] = useState("");
 	const allGroups = groupModels(models, "");
 	const providerId = resolveProviderId(allGroups, provider ?? undefined);
+	const canApply =
+		selected && models.some((m) => m.provider === selected.provider && m.modelId === selected.modelId && m.available);
 	const providerOptions: ProviderOption[] = allGroups.map((group) => ({
 		id: group.provider,
 		name: group.name,
-		detail: group.available ? t("picker.providerModels", { count: group.models.length }) : t("picker.keyMissing"),
+		detail: group.available
+			? t("picker.providerModels", { count: group.models.length })
+			: missingCredentialLabel(credentials?.statuses[group.provider], t("picker.keyMissing")),
 		tone: group.available ? "on" : "warn",
 	}));
 	const searching = query.trim().length > 0;
@@ -91,7 +96,7 @@ function ModelForm(props: {
 	const issue = providerIssue(credentials, props.currentRef.provider, customProviders, models);
 	const currentProviderName = providerName(props.currentRef.provider, customProviders);
 	async function apply() {
-		if (pending.current || !selected) return;
+		if (pending.current || !canApply || !selected) return;
 		pending.current = true;
 		setBusy(true);
 		setError("");
@@ -133,7 +138,10 @@ function ModelForm(props: {
 							? t("picker.issueDisabled", { provider: currentProviderName })
 							: issue === "missing-provider"
 								? t("picker.issueMissing", { provider: currentProviderName })
-								: t("picker.issueKey", { provider: currentProviderName })}{" "}
+								: missingCredentialLabel(
+										credentials?.statuses[props.currentRef.provider],
+										t("picker.issueKey", { provider: currentProviderName }),
+									)}{" "}
 						{issue !== "missing-provider" && (
 							<Link
 								to="/settings"
@@ -183,7 +191,7 @@ function ModelForm(props: {
 										{searching && <span className="truncate font-semibold text-ink-700">{group.name}</span>}
 										{!group.available && (
 											<span className="ml-auto shrink-0 text-sakura-800">
-												{t("picker.keyMissingDot")}{" "}
+												{missingCredentialLabel(credentials?.statuses[group.provider], t("picker.keyMissingDot"))}{" "}
 												<Link
 													to="/settings"
 													hash={`credential-${group.provider}`}
@@ -278,7 +286,7 @@ function ModelForm(props: {
 					</button>
 					<button
 						type="button"
-						disabled={busy || !selected}
+						disabled={busy || !canApply}
 						onClick={() => void apply()}
 						className="btn-primary rounded-full px-5 py-2 text-sm"
 					>

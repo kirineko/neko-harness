@@ -26,7 +26,7 @@
 
 - **Node.js 22.19 及以上**（推荐 24）与 npm，见 [Node.js 下载页](https://nodejs.org/zh-cn/download)。找不到 `neko` 命令时，将 npm 的全局 bin 目录加入 `PATH`（`npm prefix -g` 输出前缀目录，命令位于其中的 `bin` 目录，Windows 上就在前缀目录）。
 - macOS、Linux 或 Windows。**Windows 还需要 [Git for Windows](https://git-scm.com/download/win)**：bash 工具、后台任务与子 agent 经 Git Bash 运行，neko 会自动查找（可用 `shell.path` 覆盖）。
-- 一个模型 API Key。默认 DeepSeek 开箱可用，另有 31 个纯 API Key 服务可启用。
+- 模型 API Key 或受支持的模型登录。默认 DeepSeek 开箱可用，另有 33 个支持 API Key 的服务可启用。
 
 ## 快速开始
 
@@ -54,7 +54,11 @@ TUI 输入 `/login`，或打开 Web「设置 → 模型服务」，填入 [DeepS
 
 也可用环境变量提供 Key（`DEEPSEEK_API_KEY`、`OPENROUTER_API_KEY`、`OPENCODE_API_KEY`、`TAVILY_API_KEY` 等）。界面保存的 Key 优先于环境变量，且仅保存在本机。
 
-**其他模型服务。** 除 DeepSeek 外有 31 个纯 API Key 服务（OpenRouter、OpenCode Go / Zen、OpenAI、Google、Groq、Mistral、xAI、Together 等）。在 `/login`（空格勾选）或「设置 → 模型服务」中启用，再保存其 Key 或提供对应环境变量——Web 配置页的服务卡片会显示准确的变量名。启用后模型出现在 `/model` 与输入框的模型选择器里。取消启用不会删除已保存的 Key，但使用该服务的会话将无法发送新消息，直到重新启用或把会话切到其他模型。`--model` 的格式为 `provider/modelId`，例如 `openrouter/anthropic/claude-haiku-4.5`。
+**其他模型服务。** 除 DeepSeek 外有 33 个支持 API Key 的服务（OpenRouter、OpenCode Go / Zen、OpenAI、Google、Groq、Mistral、xAI、Together 等）。在 `/login`（空格勾选）或「设置 → 模型服务」中启用，再保存其 Key 或提供对应环境变量——Web 配置页的服务卡片会显示准确的变量名。启用后模型出现在 `/model` 与输入框的模型选择器里。取消启用不会删除已保存的 Key，但使用该服务的会话将无法发送新消息，直到重新启用或把会话切到其他模型。`--model` 的格式为 `provider/modelId`，例如 `openrouter/anthropic/claude-haiku-4.5`。
+
+**模型登录。** 在「模型服务」启用 OpenAI（ChatGPT）、OpenRouter（PKCE）或 Kimi Code（设备码），选择「登录并使用 OAuth」。终端在 `/login` 选中服务按 Enter，Ctrl+O 登录，Ctrl+Y 复制完整链接，也可用 ↑/↓ 滚动查看。在浏览器完成授权，或按提示粘贴回调地址，Esc 取消。Ctrl+T 切换方式，Ctrl+X 退出本机登录。Anthropic 直连仅接受保存的 Key 或 `ANTHROPIC_API_KEY`。
+
+每家服务可同时保留一份授权和一份 API Key，所有工作区共享。登录成功会选择 OAuth，保存 Key 不切换。退出登录或额度耗尽后需手动切换才会使用 API Key 计费。OpenRouter 登录获得长期密钥，使用时可能产生费用。订阅资格与限额以服务商为准。
 
 **自定义与本地模型。** 除了内置服务，还可在 Web「设置 → 模型服务 → 自定义服务」或 `~/.neko/providers.json` 中接入自定义代理与本地 HTTP 模型（Ollama、LM Studio、llama.cpp、vLLM 等），支持 OpenAI Completions / Responses、Anthropic Messages 与 Google Generative AI 四种协议，以及本地无密钥模式和一键拉取模型。配置后自动热重载，并在 TUI `/login` 中启停或配置密钥、在 `/model` 与 Web 模型选择器中选用。
 
@@ -219,6 +223,8 @@ Web 界面有中文（默认）与 English 两种语言，在「设置 → 语�
 对于需要 OAuth 2.1 认证的远程 HTTP MCP 服务器，省略静态 `Authorization` 头即可自动进入 OAuth 流程（可在 `oauth` 对象中选填 `clientId`、`scope`、`callbackPort` 等字段），在 Web `/settings/mcp` 或 TUI `/mcp` 中完成登录与登出。
 
 ### 自定义模型服务（`~/.neko/providers.json`）
+
+所有 Pi 内置 ID（含未开放服务）与 `tavily` 均已保留。自定义服务可用 `anthropic-proxy` 等别名，冲突项会被跳过，不自动迁移。
 
 自定义代理与本地模型服务配置存放在全局 `~/.neko/providers.json`（修改后自动热重载，也可在 Web `/settings` 的「自定义服务」中以表单或原始 JSON 管理）。支持 `openai-completions`、`openai-responses`、`anthropic-messages` 与 `google-generative-ai` 四种协议；本地服务支持 `http://` 与 `auth: "none"` 无密钥模式。为防止密钥泄露，`providers.json` 禁止明文 `apiKey` 字段，密钥统一保存在 `~/.neko/credentials.json`（`0600` 权限）或经 `apiKeyEnv` 从环境变量读取（请求头中的 `${ENV_VAR}` 在运行时展开，磁盘保留模板）：
 

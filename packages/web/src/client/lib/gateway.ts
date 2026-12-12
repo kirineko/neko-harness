@@ -185,6 +185,10 @@ export class GatewayConnection {
 	get managementReady() {
 		return this.#connected && !this.#operating;
 	}
+	modelLoginClient() {
+		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
+		return this.#credentials;
+	}
 	async saveCredential(provider: string, key: string): Promise<void> {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
 		await this.#credentials.save({ provider, key });

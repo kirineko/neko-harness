@@ -7,6 +7,7 @@ import {
 	renderFakeCursor,
 	truncateToWidth,
 	visibleWidth,
+	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {
 	CREDENTIAL_PROVIDERS,
@@ -15,6 +16,8 @@ import {
 	LOCKED_PROVIDERS,
 } from "@neko-harness/core";
 import type { NekoCredentialState, NekoCustomProvidersState } from "@neko-harness/gateway";
+import { type LoginClient, type LoginStep, startModelLogin } from "@neko-harness/gateway/client-session";
+import type { ClipboardWriteResult } from "../clipboard-write.ts";
 import { t } from "../i18n/index.ts";
 import { plainLine } from "../plain-text.ts";
 import { style, theme } from "../theme/index.ts";
@@ -97,7 +100,15 @@ export class LoginPanel implements Component {
 	readonly #remove: (provider: string) => Promise<void>;
 	readonly #toggle: (provider: string, enabled: boolean) => Promise<void>;
 	readonly #autoCloseMs: number;
+	readonly #client?: () => LoginClient;
+	readonly #copy?: (url: string) => Promise<ClipboardWriteResult>;
+	#flow?: ReturnType<typeof startModelLogin>;
+	#step?: LoginStep;
+	#urlOffset = 0;
+	#callback = new Input();
 	constructor(options: {
+		client?: () => LoginClient;
+		copy?: (url: string) => Promise<ClipboardWriteResult>;
 		changed: () => void;
 		closed: () => void;
 		save: (provider: string, key: string) => Promise<void>;
@@ -107,6 +118,8 @@ export class LoginPanel implements Component {
 		/** 成功后自动关闭延迟；测试可注入小值。 */
 		autoCloseMs?: number;
 	}) {
+		this.#client = options.client;
+		this.#copy = options.copy;
 		this.#changed = options.changed;
 		this.#closed = options.closed;
 		this.#save = options.save;
@@ -124,6 +137,7 @@ export class LoginPanel implements Component {
 			subscribe: (fn: (state: NekoCustomProvidersState) => void) => () => void;
 		},
 	) {
+		this.#cancelLogin();
 		this.#generation++;
 		this.#clearCloseTimer();
 		this.open = true;
@@ -177,6 +191,7 @@ export class LoginPanel implements Component {
 		this.#changed();
 	}
 	close() {
+		this.#cancelLogin();
 		this.#generation++;
 		this.#clearCloseTimer();
 		this.open = false;
@@ -255,7 +270,88 @@ export class LoginPanel implements Component {
 			}
 		}
 	}
+	#cancelLogin() {
+		this.#flow?.cancel();
+		this.#flow = undefined;
+		this.#step = undefined;
+		this.#urlOffset = 0;
+		this.#callback = new Input();
+		this.#message = "";
+	}
+	#startLogin(client: LoginClient) {
+		// A saved key schedules an auto-close; the flow started after it must not be cancelled by that timer.
+		this.#clearCloseTimer();
+		this.#message = "";
+		this.#confirmingRemove = false;
+		this.#step = { phase: "waiting", flowId: "" };
+		this.#flow = startModelLogin(client, this.#provider, (step) => {
+			if (step.phase !== "waiting") {
+				this.#cancelLogin();
+				this.#message = t(`modelLogin.${step.phase}`);
+			} else this.#step = step;
+			this.#changed();
+		});
+	}
+	async #selectAuth(action: "key" | "oauth" | "logout") {
+		this.#clearCloseTimer();
+		const generation = this.#generation;
+		this.#busy = true;
+		this.#message = "";
+		this.#confirmingRemove = false;
+		try {
+			await this.#client?.().selectAuth({ provider: this.#provider, action });
+		} catch {
+			if (generation === this.#generation) this.#message = t("modelLogin.switch");
+		} finally {
+			if (generation === this.#generation) {
+				this.#busy = false;
+				this.#changed();
+			}
+		}
+	}
 	#handleKey(data: string) {
+		if (this.#step) {
+			const url = this.#step.url;
+			if (matchesKey(data, "escape")) this.#cancelLogin();
+			else if (url && matchesKey(data, "down")) this.#urlOffset++;
+			else if (url && matchesKey(data, "up")) this.#urlOffset = Math.max(0, this.#urlOffset - 1);
+			else if (matchesKey(data, "ctrl+y") && url && this.#copy) {
+				const flow = this.#flow;
+				void this.#copy(url)
+					.then(
+						(result) => (result.osc52Sent ? t("modelLogin.osc52") : t("modelLogin.copied")),
+						() => t("modelLogin.copyFailed"),
+					)
+					.then((message) => {
+						if (this.#flow === flow) {
+							this.#message = message;
+							this.#changed();
+						}
+					});
+			} else if (this.#step.manual) {
+				if (matchesKey(data, "enter")) {
+					const value = this.#callback.getValue().trim();
+					if (value) this.#flow?.answer(value);
+					this.#callback = new Input();
+				} else this.#callback.handleInput(data);
+			}
+			return;
+		}
+		if (!this.#busy && this.#client && this.#status?.mode) {
+			if (matchesKey(data, "ctrl+o")) {
+				if (this.#status.loginPending) this.#message = t("modelLogin.other");
+				else this.#startLogin(this.#client());
+				return;
+			}
+			if (matchesKey(data, "ctrl+t")) {
+				void this.#selectAuth(this.#status.mode === "key" ? "oauth" : "key");
+				return;
+			}
+			if (matchesKey(data, "ctrl+x") && this.#status.oauthConfigured) {
+				void this.#selectAuth("logout");
+				return;
+			}
+		}
 		if (matchesKey(data, "escape")) {
 			// Saving, or a pending auto-close, means the panel is finished: Esc closes it instead of going back.
 			if (this.#busy || this.#closeTimer !== undefined) this.close();
@@ -476,6 +572,22 @@ export class LoginPanel implements Component {
 			return this.#renderList(width);
 		}
 		const spec = found;
+		if (this.#step) {
+			const step = this.#step;
+			const rows = [`${spec.name} · ${t("modelLogin.wait")}`];
+			if (step.code) rows.push(theme.accent(plainLine(step.code)));
+			if (step.manual) rows.push(this.#callback.getValue() ? "******** ↵" : t("modelLogin.paste"));
+			if (this.#message) rows.push(this.#message);
+			if (step.url) {
+				// Leave a scrollable line for the URL even when the terminal is short.
+				const lines = wrapTextWithAnsi(plainLine(step.url, Infinity), Math.max(1, width - 2));
+				if (rows.length >= this.height - 1) rows.shift();
+				const count = Math.max(1, this.height - 1 - rows.length);
+				this.#urlOffset = Math.min(this.#urlOffset, Math.max(0, lines.length - count));
+				rows.push(...lines.slice(this.#urlOffset, this.#urlOffset + count));
+			}
+			return this.#frame(rows, t("modelLogin.copy"), width);
+		}
 		const source = state?.source === "keyless" ? t("login.sourceKeyless") : (state?.source ?? t("common.loading"));
 		const keyLength = this.#input.getValue().length;
 		// 与 Input 组件同一习语：聚焦时发射零宽硬件光标标记 + fake cursor（无硬件光标时解析为反色块）。
@@ -516,10 +628,21 @@ export class LoginPanel implements Component {
 			: t("login.environmentNone");
 		const sourceRow = t("login.activeSource", { source });
 		// 小窗口先保住提供方、密钥行与状态消息。
-		const rows =
-			this.height - 1 >= 6
-				? [provider, environment, sourceRow, keyRow, message, spec.signupUrl]
-				: [provider, keyRow, message, environment, sourceRow, spec.signupUrl];
+		const rows = [provider, keyRow, message];
+		if (state?.mode && this.#client) {
+			rows.push(
+				t("modelLogin.hint"),
+				[
+					state.mode === "oauth" ? "OAuth" : t("modelLogin.apiKey"),
+					state.oauthConfigured ? t("modelLogin.saved") : t("modelLogin.missing"),
+					state.savedConfigured ? t("modelLogin.keySaved") : "",
+				]
+					.filter(Boolean)
+					.join(" · "),
+			);
+			if (state.mode === "oauth") rows.push(t("modelLogin.key"));
+		}
+		rows.push(environment, sourceRow, spec.signupUrl);
 		const help = this.#busy
 			? shortcutHints(["Esc", t("action.close")])
 			: this.#confirmingRemove

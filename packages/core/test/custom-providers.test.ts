@@ -18,7 +18,7 @@ describe("custom-providers pure module", () => {
 	it("validates custom provider IDs and rejects built-in conflicts", () => {
 		expect(validateCustomProviderId("ollama")).toBeNull();
 		expect(validateCustomProviderId("my.local_llm-1")).toBeNull();
-		expect(validateCustomProviderId("anthropic")).toBeNull();
+		expect(validateCustomProviderId("anthropic-proxy")).toBeNull();
 		expect(validateCustomProviderId("deepseek")).toContain("conflicts");
 		expect(validateCustomProviderId("openai")).toContain("conflicts");
 		expect(validateCustomProviderId("tavily")).toContain("conflicts");

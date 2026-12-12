@@ -124,6 +124,13 @@ void main() {
               ).firstWhere((e) => e['code'] == 'PROVIDER_KEY_REQUIRED')['text']
               as String;
       expect(localizeCoreError(zh, key), contains('DeepSeek'));
+      final login = _list(fixture, 'errors')
+          .map((e) => e['text'] as String)
+          .firstWhere(
+            (text) => text.startsWith('PROVIDER_KEY_REQUIRED: Sign in'),
+          );
+      expect(localizeCoreError(zh, login), contains('OpenRouter'));
+      expect(localizeCoreError(en, login), contains('OpenRouter'));
     });
 
     test('未知错误与措辞漂移的错误回退原文', () {

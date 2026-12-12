@@ -1,11 +1,13 @@
 import { chmod, mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import type { Credential, CredentialStore, OAuthCredential } from "@earendil-works/pi-ai";
+import { type ModelLoginId, supportsModelLogin } from "./credential-providers.ts";
 import { type RenameWithRetryDeps, renameWithRetry } from "./rename-with-retry.ts";
 
 const STALE_LOCK_MS = 30_000;
-const LOCK_ATTEMPTS = 100;
+// Pi may hold the write lock for a bounded 15 s token refresh.
+const LOCK_ATTEMPTS = 720;
 const LOCK_RETRY_MS = 25;
 
 /** Lock-wait overrides; production uses the defaults, tests shrink them to avoid real waiting. */
@@ -30,9 +32,85 @@ export {
 export type CredentialStatus = {
 	savedConfigured: boolean;
 	environmentConfigured: boolean;
-	source: "saved" | "environment" | "runtime" | "keyless" | "none";
+	mode?: "key" | "oauth";
+	oauthConfigured?: boolean;
+	loginPending?: boolean;
+	source: "oauth" | "saved" | "environment" | "runtime" | "keyless" | "none";
 };
 export const DEFAULT_CREDENTIALS_PATH = join(homedir(), ".neko", "credentials.json");
+
+export type LoginRecord = {
+	type: "model_login";
+	mode: "key" | "oauth";
+	deviceId: string;
+	revision: number;
+	credential?: OAuthCredential;
+};
+type LoginUpdate = (record: LoginRecord) => Promise<LoginRecord>;
+export interface LoginStore {
+	readLogin(id: ModelLoginId): Promise<LoginRecord | undefined>;
+	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal): Promise<LoginRecord>;
+}
+function initial(): LoginRecord {
+	return { type: "model_login", mode: "key", deviceId: crypto.randomUUID(), revision: 0 };
+}
+const prefix = "neko:login:";
+type Data = Record<string, Credential | LoginRecord>;
+function loginEntry(data: Data, id: ModelLoginId) {
+	const v = data[prefix + id];
+	return v?.type === "model_login" ? v : undefined;
+}
+function entry(data: Data, id: string) {
+	const v = Object.hasOwn(data, id) ? data[id] : undefined;
+	return v?.type === "model_login" ? undefined : v;
+}
+function validLogin(r: LoginRecord) {
+	const c = r.credential;
+	return (
+		r.type === "model_login" &&
+		(r.mode === "key" || r.mode === "oauth") &&
+		typeof r.deviceId === "string" &&
+		Number.isSafeInteger(r.revision) &&
+		r.revision >= 0 &&
+		(c === undefined ||
+			(c?.type === "oauth" &&
+				typeof c.access === "string" &&
+				c.access.length > 0 &&
+				typeof c.refresh === "string" &&
+				Number.isFinite(c.expires)))
+	);
+}
+class MemoryLogins implements LoginStore {
+	#records = new Map<ModelLoginId, LoginRecord>();
+	#tail = Promise.resolve();
+	async readLogin(id: ModelLoginId) {
+		return structuredClone(this.#records.get(id));
+	}
+	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal) {
+		const result = this.#tail.then(async () => {
+			const next = await update((await this.readLogin(id)) ?? initial());
+			if (!validLogin(next)) throw new Error("Invalid login record");
+			signal?.throwIfAborted();
+			this.#records.set(id, structuredClone(next));
+			return next;
+		});
+		this.#tail = result.then(
+			() => {},
+			() => {},
+		);
+		return result;
+	}
+}
+const memory = new WeakMap<CredentialStore, LoginStore>();
+export function loginStore(store: CredentialStore): LoginStore {
+	if (store instanceof FileCredentialStore) return store;
+	let logins = memory.get(store);
+	if (!logins) {
+		logins = new MemoryLogins();
+		memory.set(store, logins);
+	}
+	return logins;
+}
 
 /** Atomic file replacement plus an exclusive lock shared by all processes. */
 export class FileCredentialStore implements CredentialStore {
@@ -46,15 +124,19 @@ export class FileCredentialStore implements CredentialStore {
 		this.#lockAttempts = lock.lockAttempts ?? LOCK_ATTEMPTS;
 		this.#lockRetryMs = lock.lockRetryMs ?? LOCK_RETRY_MS;
 	}
-	async #read(): Promise<Record<string, Credential>> {
+	async #read(): Promise<Data> {
 		try {
 			const data: unknown = JSON.parse(await readFile(this.path, "utf8"));
 			if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();
-			for (const item of Object.values(data)) {
+			for (const [id, item] of Object.entries(data)) {
+				if (id.startsWith(prefix)) {
+					if (!supportsModelLogin(id.slice(prefix.length)) || !item || !validLogin(item)) throw new Error();
+					continue;
+				}
 				if (!item || typeof item !== "object" || !["api_key", "oauth"].includes(item.type)) throw new Error();
 			}
 			await chmod(this.path, 0o600);
-			return data as Record<string, Credential>;
+			return data as Data;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
 			throw new Error("Cannot read credential storage.");
@@ -62,24 +144,38 @@ export class FileCredentialStore implements CredentialStore {
 	}
 	async read(id: string) {
 		const data = await this.#read();
-		return Object.hasOwn(data, id) ? data[id] : undefined;
+		return entry(data, id);
+	}
+	async readLogin(id: ModelLoginId) {
+		return loginEntry(await this.#read(), id);
+	}
+	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal) {
+		return this.#write(async (data) => {
+			const next = await update(loginEntry(data, id) ?? initial());
+			if (!validLogin(next)) throw new Error("Invalid login record");
+			data[prefix + id] = next;
+			return next;
+		}, signal);
 	}
 	async list() {
-		return Object.entries(await this.#read()).map(([providerId, value]) => ({ providerId, type: value.type }));
+		return Object.entries(await this.#read()).flatMap(([providerId, value]) =>
+			value.type === "model_login" ? [] : [{ providerId, type: value.type }],
+		);
 	}
-	async #write<T>(operation: (data: Record<string, Credential>) => Promise<T>): Promise<T> {
+	async #write<T>(operation: (data: Data) => Promise<T>, signal?: AbortSignal): Promise<T> {
 		await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
 		const lockPath = `${this.path}.lock`;
 		let lock: Awaited<ReturnType<typeof open>>;
 		let reclaimed = false;
 		for (let attempt = 0; ; attempt++) {
+			signal?.throwIfAborted();
 			try {
 				lock = await open(lockPath, "wx", 0o600);
 				break;
 			} catch (error) {
 				if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= this.#lockAttempts)
 					throw new Error("Credential storage is busy or unavailable.");
-				// A holder that died mid-write leaves the lock behind; a live write finishes in milliseconds.
+				// A holder that died mid-write leaves the lock behind; a refresh is bounded below the stale threshold.
 				if (!reclaimed) {
 					const info = await stat(lockPath).catch(() => undefined);
 					if (info && Date.now() - info.mtimeMs > STALE_LOCK_MS) {
@@ -109,7 +205,9 @@ export class FileCredentialStore implements CredentialStore {
 			} finally {
 				await file.close();
 			}
-			await renameWithRetry(temporary, this.path, this.#renameDeps);
+			// An abort during the rename retries must also stop the replacement, not only one before the first attempt.
+			signal?.throwIfAborted();
+			await renameWithRetry(temporary, this.path, signal ? { ...this.#renameDeps, signal } : this.#renameDeps);
 			return result;
 		} catch (error) {
 			if (callbackFailed) throw error;
@@ -122,15 +220,16 @@ export class FileCredentialStore implements CredentialStore {
 	}
 	modify(id: string, fn: (value: Credential | undefined) => Promise<Credential | undefined>) {
 		return this.#write(async (data) => {
-			const next = await fn(Object.hasOwn(data, id) ? data[id] : undefined);
+			if (id.startsWith(prefix)) throw new Error("Reserved credential ID");
+			const next = await fn(entry(data, id));
 			if (next !== undefined)
 				Object.defineProperty(data, id, { value: next, enumerable: true, configurable: true, writable: true });
-			return Object.hasOwn(data, id) ? data[id] : undefined;
+			return entry(data, id);
 		});
 	}
 	delete(id: string) {
 		return this.#write(async (data) => {
-			delete data[id];
+			if (!id.startsWith(prefix)) delete data[id];
 		});
 	}
 }

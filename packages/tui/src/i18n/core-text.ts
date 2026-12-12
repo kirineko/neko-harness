@@ -44,6 +44,10 @@ const ERRORS: readonly { pattern: RegExp; show: (match: RegExpMatchArray) => str
 		show: (m) => t("core.error.providerDisabledShort", { name: m[1] ?? "" }),
 	},
 	{
+		pattern: /^PROVIDER_KEY_REQUIRED: Sign in or select an API key for (.+) in \/login or Web settings\.$/,
+		show: (m) => t("core.error.providerLoginRequired", { name: m[1] ?? "" }),
+	},
+	{
 		pattern: /^PROVIDER_KEY_REQUIRED: Configure (an?) (.+) API key in \/login or Web settings\.$/,
 		show: (m) =>
 			t(m[1] === "an" ? "core.error.providerKeyRequiredAn" : "core.error.providerKeyRequired", { name: m[2] ?? "" }),

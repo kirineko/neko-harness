@@ -22,12 +22,15 @@ dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
+const login = vi.fn().mockResolvedValue({});
+const selectAuth = vi.fn();
 const configured: unknown[][] = [];
 const savedCredentials: unknown[][] = [];
 const enabledCalls: unknown[][] = [];
 const defaultCalls: { set: unknown[]; clear: number } = { set: [], clear: 0 };
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
+		modelLoginClient: () => ({ login, selectAuth }),
 		configure: async (...args: unknown[]) => void configured.push(args),
 		setProviderEnabled: async (...args: unknown[]) => void enabledCalls.push(args),
 		setDefaultModel: async (model: unknown) => void defaultCalls.set.push(model),
@@ -121,6 +124,7 @@ beforeEach(() => {
 	configured.length = 0;
 	savedCredentials.length = 0;
 	enabledCalls.length = 0;
+	selectAuth.mockClear();
 	defaultCalls.set.length = 0;
 	defaultCalls.clear = 0;
 	document.body.innerHTML = "";
@@ -445,4 +449,198 @@ it("marks a cli-sourced default and keeps the toggle driven by the subscribed st
 	expect(star("DeepSeek Flash", "取消默认")).not.toBeNull();
 	expect(star("DeepSeek Pro", "设为默认")).not.toBeNull();
 	await picker.unmount();
+});
+
+it("keeps the active method when viewing credentials and clears temporary device and callback inputs", async () => {
+	const { ModelLoginControls } = await import("../src/client/components/model-login-controls.tsx");
+	const copy = vi.fn();
+	Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+	const page = await mount(
+		React.createElement(ModelLoginControls, {
+			provider: "kimi-coding",
+			disabled: false,
+			status: { ...status("saved"), mode: "key" },
+			onSelect: async () => {},
+		}),
+	);
+	const button = () => page.host.querySelector("button");
+	try {
+		expect(selectAuth).not.toHaveBeenCalled();
+		login
+			.mockResolvedValueOnce({ phase: "waiting", flowId: "id", url: "https://example.org", code: "DEVICE" })
+			.mockResolvedValueOnce({})
+			.mockResolvedValueOnce({ phase: "expired" })
+			.mockResolvedValueOnce({ phase: "waiting", manual: true, flowId: "id2" });
+		await click(button());
+		expect(page.host.textContent).toContain("DEVICE");
+		await click(button());
+		expect(copy).toHaveBeenCalledWith("DEVICE");
+		await click(page.host.querySelectorAll("button")[1]!);
+		expect(page.host.textContent).not.toContain("DEVICE");
+		await click(button());
+		expect(page.host.textContent).toMatch(/过期|expired/);
+		await click(button());
+		expect(page.host.querySelector("input[type=password]")).toBeTruthy();
+		expect(page.host.querySelector("button[type=submit]")?.hasAttribute("disabled")).toBe(true);
+		await click(button());
+		expect(page.host.querySelector("input")).toBeNull();
+		expect(selectAuth).not.toHaveBeenCalled();
+	} finally {
+		await page.unmount();
+	}
+});
+
+const nameOf = (row: Element) => row.querySelector("[title]")?.getAttribute("title");
+const providerRows = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>("ul li button")];
+const providerRow = (root: ParentNode, name: string) => providerRows(root).find((row) => nameOf(row) === name)!;
+const typeInto = (input: HTMLInputElement, value: string) =>
+	act(async () => {
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+const press = (element: Element, key: string) =>
+	act(
+		async () =>
+			void element.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
+	);
+
+it("lists every provider with its status and switches the detail card from the list", async () => {
+	const page = await mount(React.createElement(SettingsPage));
+	expect(providerRows(page.host)).toHaveLength(34);
+	expect(providerRow(page.host, "DeepSeek").getAttribute("aria-current")).toBe("true");
+	expect(providerRow(page.host, "DeepSeek").textContent).toContain("已配置");
+	expect(providerRow(page.host, "OpenRouter").textContent).toContain("未配置 Key");
+	expect(providerRow(page.host, "OpenAI").textContent).toContain("未启用");
+	expect(providerRow(page.host, "DeepSeek").tabIndex).toBe(0);
+	expect(providerRow(page.host, "OpenRouter").tabIndex).toBe(-1);
+
+	await click(providerRow(page.host, "OpenRouter"));
+	expect(providerRow(page.host, "OpenRouter").getAttribute("aria-current")).toBe("true");
+	expect(providerRow(page.host, "DeepSeek").getAttribute("aria-current")).toBeNull();
+	expect(page.host.querySelector("#credential-openrouter")).not.toBeNull();
+	// 只有 Key 的服务不显示来源卡片。
+	expect(page.host.querySelector("section[aria-labelledby]")).toBeNull();
+	await page.unmount();
+});
+
+it("filters the list by environment variable, moves focus with arrow keys and picks the first match with Enter", async () => {
+	const page = await mount(React.createElement(SettingsPage));
+	const search = page.host.querySelector<HTMLInputElement>('input[type="search"]')!;
+	await typeInto(search, "OPENROUTER_API");
+	expect(providerRows(page.host).map(nameOf)).toEqual(["OpenRouter"]);
+	await press(search, "Enter");
+	expect(providerRow(page.host, "OpenRouter").getAttribute("aria-current")).toBe("true");
+	expect(page.host.querySelector("#credential-openrouter")).not.toBeNull();
+
+	await typeInto(search, "zzz");
+	expect(providerRows(page.host)).toHaveLength(0);
+	expect(page.host.textContent).toContain("没有匹配的服务商");
+	await press(search, "Escape");
+	expect(search.value).toBe("");
+
+	await press(search, "ArrowDown");
+	const rows = providerRows(page.host);
+	expect(document.activeElement).toBe(rows[0]);
+	await press(rows[0]!, "ArrowDown");
+	expect(document.activeElement).toBe(rows[1]);
+	await press(rows[1]!, "End");
+	expect(document.activeElement).toBe(rows.at(-1));
+	await press(rows.at(-1)!, "ArrowDown");
+	expect(document.activeElement).toBe(rows.at(-1));
+	await press(rows.at(-1)!, "Home");
+	expect(document.activeElement).toBe(rows[0]);
+	await page.unmount();
+});
+
+it("shows OAuth and API key as separate sources, marks the one in use and switches in one click", async () => {
+	storeActions.setCredentials({
+		revision: 101,
+		statuses: {
+			...credentials().statuses,
+			openai: {
+				savedConfigured: true,
+				environmentConfigured: false,
+				source: "saved",
+				enabled: true,
+				mode: "key",
+				oauthConfigured: true,
+			},
+		},
+	});
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	const [oauth, key, ...rest] = [...page.host.querySelectorAll<HTMLElement>("section[aria-labelledby]")];
+	expect(rest).toHaveLength(0);
+	expect(oauth?.textContent).toContain("ChatGPT");
+	expect(oauth?.textContent).toContain("已保存授权");
+	expect(key?.textContent).toContain("API Key");
+	expect(key?.dataset.active).toBe("true");
+	expect(key?.textContent).toContain("当前使用");
+	expect(oauth?.dataset.active).toBeUndefined();
+	expect(oauth?.textContent).not.toContain("当前使用");
+	expect(key?.textContent).not.toContain("使用 API Key");
+
+	const useOauth = [...oauth!.querySelectorAll("button")].find((b) => b.textContent === "使用已保存的授权")!;
+	await click(useOauth);
+	expect(selectAuth).toHaveBeenCalledWith({ provider: "openai", action: "oauth" });
+	dom.window.history.replaceState(null, "", "/");
+	await page.unmount();
+});
+
+it("offers no switch for a source that is not set up, and flags a missing sign-in in the OAuth source", async () => {
+	storeActions.setCredentials({
+		revision: 102,
+		statuses: {
+			...credentials().statuses,
+			openai: { savedConfigured: false, environmentConfigured: false, source: "none", enabled: true, mode: "oauth" },
+		},
+	});
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	const [oauth, key] = [...page.host.querySelectorAll<HTMLElement>("section[aria-labelledby]")];
+	expect(oauth?.dataset.active).toBe("true");
+	expect(oauth?.textContent).toContain("需要登录");
+	expect(key?.dataset.active).toBeUndefined();
+	expect([...key!.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("使用 API Key");
+	dom.window.history.replaceState(null, "", "/");
+	await page.unmount();
+});
+
+it("keeps cancel, copy and paste usable while the rest of the card is busy", async () => {
+	const { ModelLoginControls } = await import("../src/client/components/model-login-controls.tsx");
+	Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn() } });
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const render = (disabled: boolean) =>
+		act(async () =>
+			root.render(
+				React.createElement(ModelLoginControls, {
+					provider: "kimi-coding",
+					disabled,
+					status: { ...status("saved"), mode: "key" },
+					onSelect: async () => {},
+				}),
+			),
+		);
+	const byText = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
+	try {
+		login.mockResolvedValueOnce({
+			phase: "waiting",
+			flowId: "busy",
+			url: "https://example.org",
+			code: "CODE",
+			manual: true,
+		});
+		await render(false);
+		await click(byText("登录并使用 OAuth"));
+		await render(true);
+		expect(byText("复制设备码").disabled).toBe(false);
+		expect(byText("取消登录").disabled).toBe(false);
+		expect(host.querySelector<HTMLInputElement>("input[type=password]")!.disabled).toBe(false);
+		await click(byText("取消登录"));
+		expect(byText("登录并使用 OAuth").disabled).toBe(true);
+	} finally {
+		await act(async () => root.unmount());
+	}
 });

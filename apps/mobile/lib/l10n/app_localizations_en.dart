@@ -78,6 +78,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String errorProviderLoginRequired(String provider) {
+    return 'PROVIDER_KEY_REQUIRED: Sign in or select an API key for $provider in /login or Web settings';
+  }
+
+  @override
   String errorProviderNotFound(String provider) {
     return 'PROVIDER_NOT_FOUND: $provider is no longer configured. Switch model in /model or Web settings';
   }

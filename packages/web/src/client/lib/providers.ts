@@ -41,6 +41,11 @@ export function providerIssue(
 	return null;
 }
 
+/** Wording for a missing credential: providers whose active mode is OAuth ask for a sign-in, others use `keyText`. */
+export function missingCredentialLabel(status: { mode?: string } | null | undefined, keyText: string): string {
+	return status?.mode === "oauth" ? getT()("modelLogin.missing") : keyText;
+}
+
 export type ModelGroup = {
 	provider: string;
 	name: string;

@@ -83,6 +83,8 @@ it("maps every error code of the core fixture, keeping the code prefix and the p
 		}
 	}
 	const disabled = fixture.errors.find((e) => e.code === "PROVIDER_DISABLED")?.text ?? "";
+	const loginRequired = fixture.errors.find((e) => e.text.startsWith("PROVIDER_KEY_REQUIRED: Sign in"))?.text ?? "";
+	expect(localizeError(loginRequired)).toBe(t("core.error.providerLoginRequired", { name: "OpenRouter" }));
 	const keyRequired = fixture.errors.find((e) => e.code === "PROVIDER_KEY_REQUIRED")?.text ?? "";
 	const busy = fixture.errors.find((e) => e.code === "PLAN_BUSY")?.text ?? "";
 	expect(localizeError(disabled)).toContain("OpenRouter");

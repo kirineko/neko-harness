@@ -64,6 +64,8 @@ it("maps every error code of the core fixture and keeps the code prefix", () => 
 	).text;
 	expect(localizeCoreError(disabled, en)).toBe(en("core.error.providerDisabled", { provider: "OpenRouter" }));
 	expect(localizeCoreError(disabled, zh)).toContain("OpenRouter");
+	const loginRequired = fixture.errors.find((e) => e.text.startsWith("PROVIDER_KEY_REQUIRED: Sign in"))?.text ?? "";
+	expect(localizeCoreError(loginRequired, zh)).toBe(zh("core.error.providerLoginRequired", { provider: "OpenRouter" }));
 	const keyRequired = fixture.errors.find((e) => e.code === "PROVIDER_KEY_REQUIRED")?.text ?? "";
 	expect(localizeCoreError(keyRequired, zh)).toBe(zh("core.error.providerKeyRequired", { provider: "DeepSeek" }));
 	const busy = fixture.errors.find((e) => e.code === "PLAN_BUSY")?.text ?? "";

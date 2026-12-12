@@ -45,13 +45,13 @@ it("synchronizes provider enablement across clients and rejects invalid changes"
 		await expect(web.credentials.setEnabled({ provider: "deepseek", enabled: false })).rejects.toThrow(
 			"always enabled",
 		);
-		await expect(web.credentials.setEnabled({ provider: "anthropic", enabled: true })).rejects.toThrow(
+		await expect(web.credentials.setEnabled({ provider: "azure", enabled: true })).rejects.toThrow(
 			"Unknown model provider",
 		);
 		await expect(web.credentials.setEnabled({ provider: "tavily", enabled: true })).rejects.toThrow(
 			"Unknown model provider",
 		);
-		await expect(web.credentials.save({ provider: "anthropic", key: "test-x" })).rejects.toThrow(
+		await expect(web.credentials.save({ provider: "azure", key: "test-x" })).rejects.toThrow(
 			"Unknown credential provider",
 		);
 		expect(web.credentials.snapshot.value!.revision).toBe(revision);

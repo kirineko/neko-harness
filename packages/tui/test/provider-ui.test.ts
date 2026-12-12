@@ -399,3 +399,56 @@ it("keeps custom provider prefixes in modelDisplayName and groups custom models 
 	expect(malicious[1]?.label).toBe("ollama/qwen-evil");
 	expect(malicious[1]?.description).toContain("QwenEvil");
 });
+
+it("refreshes an open model picker on login, logout and explicit Key selection", async () => {
+	const current = { provider: "openai", modelId: "gpt-5" };
+	const fake = fakeModelClient(defaultState(current, "saved"));
+	const state = (revision: number, source: "none" | "oauth" | "saved"): NekoCredentialState => ({
+		revision,
+		statuses: {
+			openai: {
+				source,
+				enabled: true,
+				savedConfigured: true,
+				environmentConfigured: false,
+				mode: source === "saved" ? "key" : "oauth",
+			},
+		},
+	});
+	const creds = createFakeWatchable(state(1, "oauth"));
+	const panel = new PickerPanel(
+		() => {},
+		() => {},
+	);
+	panel.height = 10;
+	const stop = openModelPanel(
+		panel,
+		{
+			...fake.client,
+			credentials: { snapshot: creds.watchable },
+			models: {
+				list: async () => [
+					model("openai", "gpt-5", { available: creds.watchable.value.statuses.openai?.source !== "none" }),
+				],
+			},
+		},
+		current,
+		async () => {},
+		() => {},
+	);
+	try {
+		await tick();
+		expect(text(panel)).not.toContain("Sign-in required");
+		creds.publish(state(2, "none"));
+		await tick();
+		expect(text(panel)).toContain("Sign-in required");
+		panel.handleInput("d");
+		expect(fake.calls.clear).toBe(0);
+		creds.publish(state(3, "saved"));
+		await tick();
+		panel.handleInput("d");
+		expect(fake.calls.clear).toBe(1);
+	} finally {
+		stop();
+	}
+});

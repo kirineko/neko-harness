@@ -32,7 +32,7 @@ const model = (id: string, name: string, envVar: string, signupUrl: string, fall
 	}) as const;
 
 /**
- * Closed catalog of pure API-key providers from the pinned pi-ai build. Environment variables are
+ * Closed catalog of providers supporting API keys from the pinned pi-ai build. Environment variables are
  * reconciled against pi-ai by a test, so a Pi upgrade that changes them fails loudly.
  */
 export const MODEL_PROVIDERS = [
@@ -40,6 +40,7 @@ export const MODEL_PROVIDERS = [
 	model("openrouter", "OpenRouter", "OPENROUTER_API_KEY", "https://openrouter.ai/keys"),
 	model("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "https://opencode.ai/auth"),
 	model("opencode", "OpenCode Zen", "OPENCODE_API_KEY", "https://opencode.ai/auth"),
+	model("anthropic", "Anthropic", "ANTHROPIC_API_KEY", "https://platform.claude.com/settings/keys"),
 	model("openai", "OpenAI", "OPENAI_API_KEY", "https://platform.openai.com/api-keys"),
 	model("google", "Google", "GEMINI_API_KEY", "https://aistudio.google.com/apikey"),
 	model("groq", "Groq", "GROQ_API_KEY", "https://console.groq.com/keys"),
@@ -124,6 +125,12 @@ export const SEARCH_CREDENTIAL_PROVIDERS = [
 	},
 ] as const satisfies readonly CredentialProviderSpec[];
 
+/** Built-in model providers with an interactive sign-in option. */
+export const MODEL_LOGIN_IDS = ["openai", "openrouter", "kimi-coding"] as const satisfies readonly ModelProviderId[];
+export type ModelLoginId = (typeof MODEL_LOGIN_IDS)[number];
+export function supportsModelLogin(id: string): id is ModelLoginId {
+	return MODEL_LOGIN_IDS.some((item) => item === id);
+}
 /** Every credential-bearing provider the runtime knows about; the set is deliberately closed. */
 export type CredentialProviderId = ModelProviderId | (typeof SEARCH_CREDENTIAL_PROVIDERS)[number]["id"];
 

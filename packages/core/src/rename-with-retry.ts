@@ -7,6 +7,8 @@ const MAX_TOTAL_MS = 1000;
 export type RenameWithRetryDeps = {
 	rename?: (from: string, to: string) => Promise<void>;
 	sleep?: (ms: number) => Promise<void>;
+	/** Checked before every attempt, so an abort during a retry wait stops the replacement instead of committing it. */
+	signal?: AbortSignal;
 };
 
 /**
@@ -19,6 +21,7 @@ export async function renameWithRetry(from: string, to: string, deps: RenameWith
 	let delay = FIRST_DELAY_MS;
 	let waited = 0;
 	for (;;) {
+		deps.signal?.throwIfAborted();
 		try {
 			await doRename(from, to);
 			return;

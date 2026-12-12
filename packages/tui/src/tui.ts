@@ -37,7 +37,7 @@ import {
 } from "@neko-harness/gateway/client-session";
 import type { NekoChat } from "@neko-harness/gateway/contract";
 import { ApprovalDock } from "./approval-dock.ts";
-import { copyLastAnswer } from "./clipboard-write.ts";
+import { copyLastAnswer, copyToClipboard } from "./clipboard-write.ts";
 import { openCodemodePanel } from "./codemode-ui.ts";
 import { compactionStatus } from "./compaction-status.ts";
 import { AssistantMessageComponent } from "./components/assistant-message.ts";
@@ -302,6 +302,8 @@ class NekoTuiApp {
 			scrollMain(lines);
 		};
 		this.#login = new LoginPanel({
+			client: () => this.#gateway.client.credentials,
+			copy: (url) => copyToClipboard(url, { osc52: (sequence) => this.#terminal.write(sequence) }),
 			changed: () => this.#ui.requestRender(),
 			closed: () => this.#ui.setFocus(this.#editor),
 			save: async (provider, key) => {

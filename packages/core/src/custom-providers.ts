@@ -177,7 +177,7 @@ export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
 	},
 	{
 		key: "anthropic-compat",
-		suggestedId: "anthropic",
+		suggestedId: "anthropic-proxy",
 		name: "Anthropic",
 		api: "anthropic-messages",
 		baseUrl: ANTHROPIC_OFFICIAL_BASE_URL,
@@ -214,12 +214,25 @@ export function isValidEnvVarName(value: string): boolean {
 	return ENV_VAR_PATTERN.test(value);
 }
 
+/** Built-ins not exposed by Neko, including the separately constructed Google AI Ultra. */
+export const RESERVED_PI_IDS: readonly string[] = [
+	"amazon-bedrock",
+	"azure",
+	"cloudflare-ai-gateway",
+	"cloudflare-workers-ai",
+	"github-copilot",
+	"google-ai-ultra",
+	"google-vertex",
+	"openai-codex",
+	"radius",
+	"typesafe",
+];
 /** Validate a custom provider id; returns an error message or `null` when valid. */
 export function validateCustomProviderId(id: string): string | null {
 	if (!PROVIDER_ID_PATTERN.test(id)) {
 		return `invalid provider id "${id}" (use lowercase letters, digits, ".", "_" and "-", 1-64 chars)`;
 	}
-	if (isCredentialProvider(id)) {
+	if (isCredentialProvider(id) || RESERVED_PI_IDS.includes(id)) {
 		return `provider id "${id}" conflicts with a built-in provider`;
 	}
 	return null;

@@ -37,9 +37,18 @@ export function providerSendBlock(
 	return undefined;
 }
 
+const usesLogin = (credentials: NekoCredentialState | undefined, provider: string): boolean =>
+	credentials?.statuses[provider]?.mode === "oauth";
+
+/** Short tag for a row without credentials: OAuth providers need a sign-in, the rest a key. */
+const missingLabel = (credentials: NekoCredentialState | undefined, provider: string): string =>
+	usesLogin(credentials, provider) ? t("modelLogin.missing") : t("provider.needsKey");
+
 /** Why a model row cannot be picked or set as default; shown when Enter/`d` lands on it. */
-const needsKeyHint = (provider: string, displayName?: string): string =>
-	t("provider.needsKeyHint", { name: providerName(provider, displayName) });
+const blockedReason = (credentials: NekoCredentialState | undefined, provider: string, displayName?: string): string =>
+	usesLogin(credentials, provider)
+		? `${t("modelLogin.auth")} · /login`
+		: t("provider.needsKeyHint", { name: providerName(provider, displayName) });
 
 /**
  * Grouped /model rows: current provider first, then built-in catalog order, then custom providers alphabetically;
@@ -50,6 +59,7 @@ export function modelItems(
 	models: readonly NekoSelectableModel[],
 	current: { provider: string; modelId: string } | null | undefined,
 	defaultModel?: { provider: string; modelId: string } | null,
+	credentials?: NekoCredentialState,
 ) {
 	const currentKey = current ? modelKey(current) : undefined;
 	const defaultKey = defaultModel ? modelKey(defaultModel) : undefined;
@@ -74,10 +84,11 @@ export function modelItems(
 					Number(modelKey(b) === currentKey) - Number(modelKey(a) === currentKey) || a.name.localeCompare(b.name),
 			);
 		const name = displayNames.get(provider) ?? providerName(provider);
+		const missing = missingLabel(credentials, provider);
 		const available = group.some((model) => model.available);
 		items.push({
 			value: `header:${provider}`,
-			label: `${name}${available ? "" : ` · ${t("provider.needsKey")}`}`,
+			label: `${name}${available ? "" : ` · ${missing}`}`,
 			header: true,
 		});
 		for (const model of group) {
@@ -87,7 +98,7 @@ export function modelItems(
 			const image = model.input.includes("image");
 			const tags = [
 				...(key === defaultKey ? [t("provider.default")] : []),
-				...(model.available ? [] : [t("provider.needsKey")]),
+				...(model.available ? [] : [missing]),
 				formatTokens(model.contextWindow),
 				...(model.reasoning ? [t("provider.thinking")] : []),
 				...(image ? [t("provider.images")] : []),
@@ -98,7 +109,7 @@ export function modelItems(
 				rightLabel: tags.join(" · "),
 				searchText: `${safeModelName} ${name} ${plainLine(provider)}`,
 				description: `${safeModelName} | ${t("provider.context", { tokens: formatTokens(model.contextWindow) })}${model.reasoning ? ` | ${t("provider.thinking")}` : ""} | ${image ? t("provider.images") : t("provider.textOnly")}`,
-				...(model.available ? {} : { blockedHint: needsKeyHint(provider, name) }),
+				...(model.available ? {} : { blockedHint: blockedReason(credentials, provider, name) }),
 			});
 		}
 	}
@@ -106,6 +117,7 @@ export function modelItems(
 }
 
 export type ModelPanelClient = {
+	readonly credentials?: { readonly snapshot: Watchable<NekoCredentialState> };
 	readonly models: {
 		list(): Promise<readonly NekoSelectableModel[]>;
 	};
@@ -132,7 +144,15 @@ export function openModelPanel(
 	let models: readonly NekoSelectableModel[] = [];
 	const currentKey = current ? modelKey(current) : null;
 	const effectiveDefault = () => safeValue(client.defaultModel.snapshot)?.effective ?? null;
-	const items = () => modelItems(models, current, effectiveDefault());
+	const credentials = () => (client.credentials ? safeValue(client.credentials.snapshot) : undefined);
+	const items = () => modelItems(models, current, effectiveDefault(), credentials());
+	let version = 0;
+	async function reload() {
+		const request = ++version;
+		const result = await client.models.list();
+		if (request === version) models = result;
+		return items();
+	}
 	const stop = subscribeState(client.defaultModel.snapshot, () => panel.update(items()));
 	panel.groupedFilter = true;
 	panel.help = shortcutHints(
@@ -146,7 +166,7 @@ export function openModelPanel(
 		const model = models.find((m) => modelKey(m) === value);
 		if (!model) return false;
 		if (!model.available) {
-			panel.hint = needsKeyHint(model.provider, model.providerName);
+			panel.hint = blockedReason(credentials(), model.provider, model.providerName);
 			return true;
 		}
 		const effective = effectiveDefault();
@@ -157,16 +177,28 @@ export function openModelPanel(
 		void toggle.catch((error) => notify(error instanceof Error ? error.message : String(error)));
 		return true;
 	};
-	void panel.show(
-		t("provider.title"),
-		async () => {
-			models = await client.models.list();
-			return items();
-		},
-		async (value) => {
-			const selected = models.find((m) => modelKey(m) === value);
-			if (selected?.available && value !== currentKey) await applyModel(selected);
-		},
-	);
-	return stop;
+	void panel.show(t("provider.title"), reload, async (value) => {
+		const selected = models.find((m) => modelKey(m) === value);
+		if (selected?.available && value !== currentKey) await applyModel(selected);
+	});
+	let revision = credentials()?.revision;
+	let active = true;
+	const stopCredentials = client.credentials
+		? subscribeState(client.credentials.snapshot, (next) => {
+				if (next.revision === revision) return;
+				revision = next.revision;
+				void reload()
+					.then((rows) => {
+						if (active) panel.update(rows);
+					})
+					.catch(() => {
+						if (active) panel.update([]);
+					});
+			})
+		: undefined;
+	return () => {
+		active = false;
+		stopCredentials?.();
+		stop();
+	};
 }

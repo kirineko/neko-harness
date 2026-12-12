@@ -70,6 +70,7 @@ import {
 	sanitizeSavedContextSettings,
 } from "./context-settings.ts";
 import { type ConversationFollower, followConversation } from "./conversation-follow.ts";
+import { supportsModelLogin } from "./credential-providers.ts";
 import {
 	type CredentialProviderId,
 	type CredentialStatus,
@@ -113,6 +114,8 @@ import { type JobOutputRead, type JobSummary, JobsDoc, summarizeJobRecord } from
 import { McpManager, type McpTransportFactory } from "./mcp-manager.ts";
 import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts";
 import type { McpBeginSignInResult, McpServerConfigInput, McpSnapshot } from "./mcp-types.ts";
+import { ModelAuth, modelProvider } from "./model-auth.ts";
+import { ModelLogin } from "./model-login.ts";
 import { installedNetworkDispatcher, RoutingDispatcher } from "./network-dispatcher.ts";
 import {
 	NetworkProxyDoc,
@@ -662,6 +665,7 @@ export type NekoRuntime = {
 	defaultModel(): Promise<NekoDefaultModelState>;
 	/** Validate and persist the user's default model (`null` clears it); applies from the next conversation creation. */
 	setDefaultModel(ref: NekoModelRef | null): Promise<void>;
+	readonly modelLogin: ModelLogin;
 	credentialStatus(provider: string): Promise<CredentialStatus>;
 	/** Current global custom model providers snapshot (sensitive headers redacted; never contains API keys). */
 	customProvidersSnapshot(): CustomProvidersSnapshot;
@@ -778,9 +782,14 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				delete: (id) => credentials.delete(id),
 			}
 		: credentials;
-	const models = createModels({ credentials: effectiveCredentials });
+	const modelAuth = new ModelAuth(credentials, effectiveCredentials);
+	const modelLogin = new ModelLogin(modelAuth);
+	const models = createModels({ credentials: modelAuth.credentials });
 	const unmanagedProviderIds = new Set(providers.map((p) => p.id));
-	for (const provider of builtinProviders()) if (isModelProvider(provider.id)) models.setProvider(provider);
+	for (const provider of builtinProviders())
+		if (isModelProvider(provider.id)) {
+			models.setProvider(modelProvider(provider));
+		}
 	for (const provider of providers) models.setProvider(provider);
 	let enabled = new Set<string>(normalizeEnabledProviders(null));
 	const storagePath = options.storagePath ?? DEFAULT_STORAGE_PATH;
@@ -803,7 +812,11 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 					`PROVIDER_DISABLED: ${spec.name} is not enabled. Enable it in /login or Web settings, or switch model.`,
 				);
 			if (!(await models.checkAuth(ref.provider)))
-				throw new Error(`PROVIDER_KEY_REQUIRED: Configure a ${spec.name} API key in /login or Web settings.`);
+				throw new Error(
+					supportsModelLogin(ref.provider)
+						? `PROVIDER_KEY_REQUIRED: Sign in or select an API key for ${spec.name} in /login or Web settings.`
+						: `PROVIDER_KEY_REQUIRED: Configure a ${spec.name} API key in /login or Web settings.`,
+				);
 			return;
 		}
 		if (unmanagedProviderIds.has(ref.provider)) return;
@@ -2047,26 +2060,40 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				return true;
 			});
 		},
+		modelLogin,
 		async credentialStatus(provider) {
 			if (customProviders.has(provider)) {
 				return customProviders.credentialStatus(provider);
 			}
 			const spec = credentialProvider(provider);
+			const login = supportsModelLogin(provider) ? await modelAuth.records.readLogin(provider) : undefined;
 			const saved = await credentials.read(spec.id);
 			const savedConfigured = saved?.type === "api_key" && Boolean(saved.key);
 			const environmentConfigured = providerEnvVars(spec).some((name) => Boolean(process.env[name]));
 			return {
 				savedConfigured,
 				environmentConfigured,
-				source: runtimeKeys.has(spec.id)
-					? "runtime"
-					: savedConfigured
-						? "saved"
-						: environmentConfigured
-							? "environment"
-							: spec.keyless
-								? "keyless"
-								: "none",
+				...(supportsModelLogin(provider)
+					? {
+							mode: login?.mode ?? "key",
+							oauthConfigured: Boolean(login?.credential),
+							loginPending: modelLogin.busy(provider),
+						}
+					: {}),
+				source:
+					login?.mode === "oauth"
+						? login.credential
+							? "oauth"
+							: "none"
+						: runtimeKeys.has(spec.id)
+							? "runtime"
+							: savedConfigured
+								? "saved"
+								: environmentConfigured
+									? "environment"
+									: spec.keyless
+										? "keyless"
+										: "none",
 			};
 		},
 		customProvidersSnapshot: () => customProviders.snapshot(),
@@ -2250,6 +2277,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		async close() {
 			// Stop MCP servers & loopback listeners, custom provider watcher and codemode workers before closing the Harness.
 			stopCustomProvidersCache();
+			modelLogin.close();
 			customProviders.close();
 			networkProxy.close();
 			if (!sharedDispatcher) await networkDispatcher.destroy();

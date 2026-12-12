@@ -391,6 +391,44 @@ it("does not auto-close when Escape wins the race", async () => {
 	}
 });
 
+it.each([
+	["a sign-in", "\x0f"],
+	["an auth switch", "\x14"],
+])("keeps the panel open when %s starts before the auto-close of a saved key fires", async (_name, key) => {
+	vi.useFakeTimers();
+	try {
+		let closed = 0;
+		const login = vi.fn().mockResolvedValue({ phase: "waiting", flowId: "flow", url: "https://example.org/auth" });
+		const selectAuth = vi.fn().mockResolvedValue(null);
+		const panel = new LoginPanel(
+			options({
+				closed: () => {
+					closed++;
+				},
+				client: () => ({ login, selectAuth }),
+				autoCloseMs: 50,
+			}),
+		);
+		panel.show(stateWith({ openai: { mode: "key", oauthConfigured: true } }), () => () => {}, {
+			provider: "openai",
+			group: "model",
+		});
+		panel.handleInput("\x1b[200~sk-anything\x1b[201~");
+		panel.handleInput("\r");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(text(panel)).toContain("Saved. Used");
+		panel.handleInput(key);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(panel.open).toBe(true);
+		expect(closed).toBe(0);
+		expect(login).not.toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+		if (key === "\x0f") expect(text(panel)).toContain("https://example.org/auth");
+		else expect(selectAuth).toHaveBeenCalledWith({ provider: "openai", action: "oauth" });
+		panel.close();
+	} finally {
+		vi.useRealTimers();
+	}
+});
 it("emits a hardware cursor marker at the insertion point only when focused", () => {
 	const panel = new LoginPanel(options());
 	panel.show(emptyState(), () => () => {});
@@ -683,4 +721,101 @@ it("sanitizes terminal sequences in custom provider fields and exits key view wh
 	const afterRemoval = text(panel, 100);
 	expect(afterRemoval).not.toContain("Provider: DeepSeek");
 	expect(afterRemoval).toContain("Custom provider my-proxy was removed.");
+});
+
+it("isolates OAuth prompts from key input, copies full links and cancels late replies", async () => {
+	const url = `https://example.org/${"a".repeat(300)}`;
+	const login = vi.fn().mockResolvedValue({ phase: "waiting", flowId: "flow", manual: true, url });
+	const selectAuth = vi.fn().mockResolvedValue(null);
+	const copy = vi.fn().mockResolvedValue({ method: "native", osc52Sent: false });
+	const save = vi.fn();
+	const closed = vi.fn();
+	const panel = new LoginPanel(options({ client: () => ({ login, selectAuth }), copy, closed, save }));
+	panel.show(
+		stateWith({ openai: { mode: "key", source: "saved", savedConfigured: true, oauthConfigured: true } }),
+		() => () => {},
+		{ group: "model", provider: "openai" },
+	);
+	panel.height = 6;
+	expect(text(panel, 60)).toContain("Ctrl+O");
+	panel.handleInput("\x0f");
+	await sleep(1);
+	panel.handleInput("\x19");
+	expect(copy).toHaveBeenCalledWith(url);
+	panel.handleInput("callback-private");
+	expect(text(panel, 60)).not.toContain("callback-private");
+	panel.handleInput("\r");
+	expect(login).toHaveBeenCalledWith({
+		provider: "openai",
+		action: "answer",
+		flowId: "flow",
+		value: "callback-private",
+	});
+	expect(save).not.toHaveBeenCalled();
+	expect(panel.render(60).every((row) => visibleWidth(row) <= 60)).toBe(true);
+	panel.handleInput(ESC);
+	expect(login).toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+	panel.handleInput("\r");
+	expect(save).not.toHaveBeenCalled();
+	panel.handleInput("\x14");
+	await sleep(1);
+	expect(selectAuth).toHaveBeenCalledWith({ provider: "openai", action: "oauth" });
+	panel.handleInput("\x0f");
+	panel.close();
+	await sleep(1);
+	expect(closed).toHaveBeenCalledOnce();
+	expect(panel.open).toBe(false);
+	expect(login).toHaveBeenLastCalledWith(expect.objectContaining({ action: "cancel" }));
+});
+
+it.each([4, 6, 7, 8, 9])("keeps OAuth feedback next to the key at height %i", async (height) => {
+	const selectAuth = vi.fn().mockRejectedValue(new Error("missing"));
+	const login = vi.fn().mockResolvedValue({ phase: "failed", flowId: "flow" });
+	const panel = new LoginPanel(options({ client: () => ({ login, selectAuth }) }));
+	panel.show(stateWith({ openai: { mode: "oauth", oauthConfigured: true } }), () => () => {}, {
+		provider: "openai",
+		group: "model",
+	});
+	panel.height = height;
+	try {
+		panel.handleInput("\x14");
+		await sleep(0);
+		expect(text(panel, 60)).toContain("Switch failed");
+		panel.handleInput("\x0f");
+		await sleep(0);
+		expect(text(panel, 60)).toContain("Sign-in failed");
+		expect(panel.render(60)).toHaveLength(height);
+	} finally {
+		panel.close();
+	}
+});
+
+it("lets the user read a long authorization link when clipboard delivery is uncertain", async () => {
+	const url = `https://example.org/${"a".repeat(350)}END-OF-LINK`;
+	const login = vi.fn().mockResolvedValue({ phase: "waiting", flowId: "flow", url, manual: true });
+	const copy = vi
+		.fn()
+		.mockResolvedValueOnce({ method: "osc52", osc52Sent: true })
+		.mockRejectedValueOnce(new Error("unavailable"));
+	const panel = new LoginPanel(options({ client: () => ({ login, selectAuth: vi.fn() }), copy }));
+	panel.show(stateWith({ openai: { mode: "key" } }), () => () => {}, { provider: "openai", group: "model" });
+	panel.height = 6;
+	try {
+		panel.handleInput("\x0f");
+		await sleep(0);
+		panel.handleInput("\x19");
+		await sleep(0);
+		expect(text(panel, 60)).toContain("OSC 52");
+		panel.handleInput("\x19");
+		await sleep(0);
+		expect(text(panel, 60)).toContain("Copy failed");
+		expect(text(panel, 60)).not.toContain("Sign-in failed");
+		for (let i = 0; i < 12; i++) panel.handleInput("\x1b[B");
+		expect(text(panel, 60)).toContain("END-OF-LINK");
+		for (let i = 0; i < 12; i++) panel.handleInput("\x1b[A");
+		expect(text(panel, 60)).toContain("https://example.org/");
+		expect(login).not.toHaveBeenCalledWith(expect.objectContaining({ action: "cancel" }));
+	} finally {
+		panel.close();
+	}
 });

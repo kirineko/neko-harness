@@ -203,6 +203,7 @@ export const appActions = {
 	checkUpdates() {
 		return requireConnection().checkUpdates();
 	},
+	modelLoginClient: () => requireConnection().modelLoginClient(),
 	saveCredential(provider: string, key: string) {
 		return requireConnection().saveCredential(provider, key);
 	},

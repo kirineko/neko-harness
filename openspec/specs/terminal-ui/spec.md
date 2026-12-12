@@ -128,7 +128,7 @@ TUI `/sessions` 与 `/session` SHALL 使用相同的当前工作区会话列表�
 
 ### Requirement: 登录配置
 
-TUI SHALL 提供 `/login` 面板，以两级结构管理凭据：第一级为 provider 列表，覆盖内置模型 provider 目录、已配置的自定义模型 provider（独立分组展示，并标注配置路径或 Web 编辑指引）与单独分组的联网搜索凭据（Tavily 与 DeepSeek），显示每项的启用状态、生效来源（含无密钥自定义 provider 与 keyless 等来源）与环境变量配置状态，支持过滤；第二级为所选需密钥 provider 的遮罩密钥输入、保存、移除保存值及对应引导入口（自定义无密钥 provider 在列表中可切换启用但无需进入密钥输入）。密钥 MUST 通过独立输入收集，不作为命令参数或聊天内容。面板 SHALL 保留输入和状态栏，取消后恢复聊天草稿与焦点。
+TUI SHALL 提供 `/login` 面板，以两级结构管理凭据：第一级为 provider 列表，覆盖内置模型 provider 目录、已配置的自定义模型 provider（独立分组展示，并标注配置路径或 Web 编辑指引）与单独分组的联网搜索凭据（Tavily 与 DeepSeek），显示每项的启用状态、生效来源（含无密钥自定义 provider 与 keyless 等来源）与环境变量配置状态，支持过滤；第二级为所选服务的认证管理，支持登录的服务可选择认证方式，Key 方式提供遮罩密钥输入、保存、移除保存值及对应引导入口（自定义无密钥 provider 在列表中可切换启用但无需进入密钥输入）。密钥 MUST 通过独立输入收集，不作为命令参数或聊天内容。面板 SHALL 保留输入和状态栏，取消后恢复聊天草稿与焦点。
 
 #### Scenario: 首次配置
 
@@ -1032,7 +1032,7 @@ TUI SHALL 在编辑器上方显示当前会话排队输入（最新的靠近编�
 
 ### Requirement: TUI 模型选择列表
 
-TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，列出所有已启用内置与自定义 provider 的模型。列表 SHALL 按 provider 分组并以各自显示名展示分组头，输入即过滤（匹配模型名、模型 id 与 provider 显示名/id），每项显示 `provider/modelId`、上下文窗口、是否支持 Thinking 与图片，并标出当前模型。已启用但缺少 Key 的内置或自定义 provider 项 SHALL 标注 needs key 且不可选，提示通过 `/login` 配置；无密钥本地自定义 provider 的模型 SHALL 直接可选。Enter 确认、Esc 取消，取消不改变会话与草稿。状态栏与页脚的模型名 SHALL 保留厂商前缀以区分不同厂商的同名模型（如 `anthropic/claude-haiku-4.5` 或 `ollama/qwen2.5-coder:32b`）。当会话引用的自定义 provider 已被删除且用户提交输入时，TUI SHALL 保留草稿并提示使用 `/model` 切换模型。
+TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，列出所有已启用内置与自定义 provider 的模型。列表 SHALL 按 provider 分组并以各自显示名展示分组头，输入即过滤（匹配模型名、模型 id 与 provider 显示名/id），每项显示 `provider/modelId`、上下文窗口、是否支持 Thinking 与图片，并标出当前模型。已启用但当前方式缺少凭据的内置或自定义 provider 项 SHALL 按当前方式标注需登录或需配置 Key 且不可选，提示通过 `/login` 配置；无密钥本地自定义 provider 的模型 SHALL 直接可选。Enter 确认、Esc 取消，取消不改变会话与草稿。状态栏与页脚的模型名 SHALL 保留厂商前缀以区分不同厂商的同名模型（如 `anthropic/claude-haiku-4.5` 或 `ollama/qwen2.5-coder:32b`）。当会话引用的自定义 provider 已被删除且用户提交输入时，TUI SHALL 保留草稿并提示使用 `/model` 切换模型。
 
 #### Scenario: 过滤与选择
 
@@ -1041,8 +1041,8 @@ TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，列�
 
 #### Scenario: 缺 Key 的 provider
 
-- **WHEN** OpenRouter 或需密钥自定义 provider 已启用但未配置 Key
-- **THEN** 其模型项标注 needs key 且无法被确认，并提示使用 `/login` 配置
+- **WHEN** OpenRouter 或需密钥自定义 provider 已启用但当前方式未配置凭据
+- **THEN** 其模型项按当前方式标注需登录或需配置 Key 且无法被确认，并提示使用 `/login` 配置
 
 #### Scenario: 已删除自定义 provider 的发送拦截
 
@@ -1061,7 +1061,7 @@ TUI SHALL 提供按 provider 分组、可过滤的 `/model` 选择列表，列�
 
 ### Requirement: TUI 默认模型设置
 
-TUI `/model` 列表 SHALL 标识当前默认模型，并对高亮的可选模型提供「设为默认」按键；已是默认的模型可用同一按键取消默认。未配置 Key 而不可选的模型 MUST NOT 响应该操作。操作结果 SHALL 即时反映在列表标识上；默认模型 SHALL 只影响新建会话，不改变当前会话模型。
+TUI `/model` 列表 SHALL 标识当前默认模型，并对高亮的可选模型提供「设为默认」按键；已是默认的模型可用同一按键取消默认。当前方式未配置凭据而不可选的模型 MUST NOT 响应该操作。操作结果 SHALL 即时反映在列表标识上；默认模型 SHALL 只影响新建会话，不改变当前会话模型。
 
 #### Scenario: 设为默认与取消
 
@@ -1070,7 +1070,7 @@ TUI `/model` 列表 SHALL 标识当前默认模型，并对高亮的可选模型
 
 #### Scenario: 无 Key 模型
 
-- **WHEN** 高亮停在已启用但未配置 Key 的模型上按设为默认键
+- **WHEN** 高亮停在已启用但当前方式未配置凭据的模型上按设为默认键
 - **THEN** 不产生任何更改，默认模型保持不变
 
 #### Scenario: 跨端一致
@@ -1354,3 +1354,19 @@ TUI `/sessions` 与 `/session` 面板 SHALL 对带分叉来源的会话在行内
 
 - **WHEN** 用户输入 `/re`，或打开 `/help`
 - **THEN** 补全候选包含 `/rewind` 与 `/rename` 及其说明，`/help` 的命令列表同样列出它们，且语言切换后命令名保持不变
+
+### Requirement: 终端模型授权操作
+
+TUI SHALL 在 /login 内提供当前来源、各方式保存状态和键盘可操作的登录并使用、重新登录、取消、退出及显式切换。浏览方式不改变选择。授权输入 MUST 独立于命令、聊天草稿和输入历史。
+
+#### Scenario: 浏览器授权与手动输入
+- **WHEN** 用户在 /login 选择 ChatGPT 或 OpenRouter 登录
+- **THEN** 显示授权链接和等待状态，支持手动输入时提供独立输入框，完成后刷新 /model，无需重启
+
+#### Scenario: 设备码与取消
+- **WHEN** Kimi Code 显示验证地址和设备码时用户按 Esc 取消并关闭面板
+- **THEN** 停止等待并清除临时信息，恢复聊天草稿和焦点，迟到响应不重开面板
+
+#### Scenario: 仅有 OAuth
+- **WHEN** 已启用服务通过 OAuth 登录且没有 API Key
+- **THEN** /model 允许选择可用模型及设为默认，退出后同步显示需登录或手动切换的提示

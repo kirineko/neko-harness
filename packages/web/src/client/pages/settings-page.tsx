@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import { CustomProvidersPanel } from "../components/custom-providers-panel";
 import { ProviderCombobox } from "../components/provider-combobox";
 import { ProviderCredentialCard } from "../components/provider-credential-card";
+import { ProviderList } from "../components/provider-list";
 import { SettingsShell } from "../components/settings-shell";
 import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
-import type { ProviderOption } from "../lib/providers";
+import { missingCredentialLabel, type ProviderOption } from "../lib/providers";
 import { useNekoState } from "../lib/store";
 
 type ProviderSpec = (typeof MODEL_PROVIDERS)[number];
@@ -97,11 +98,15 @@ export function SettingsPage() {
 				? t("settings.credentials.disabled")
 				: status && status.source !== "none"
 					? t("settings.credentials.configured")
-					: t("settings.credentials.keyMissing"),
+					: missingCredentialLabel(status, t("settings.credentials.keyMissing")),
 			tone: !enabled ? "off" : status && status.source !== "none" ? "on" : "warn",
 		};
 	});
 	const enabledCount = MODEL_PROVIDERS.filter(enabledOf).length;
+	const enabledSummary = t("settings.credentials.enabledCount", {
+		enabled: enabledCount,
+		total: MODEL_PROVIDERS.length,
+	});
 	const customCount = customProviders?.providers.length ?? 0;
 	const hasCredentials = credentials !== null;
 	useEffect(() => {
@@ -112,7 +117,7 @@ export function SettingsPage() {
 
 	return (
 		<SettingsShell active="credentials">
-			<div className="mx-auto w-full max-w-4xl px-5 pt-6 pb-3">
+			<div className="mx-auto w-full max-w-5xl px-5 pt-6 pb-3">
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
 					<h1 className="text-xl font-bold text-ink-900">{t("settings.credentials.title")}</h1>
 					<span className="ml-auto text-xs text-ink-500">
@@ -149,10 +154,10 @@ export function SettingsPage() {
 					</button>
 				</div>
 			</div>
-			<main className="mx-auto w-full max-w-4xl px-5 pb-8">
+			<main className="mx-auto w-full max-w-5xl px-5 pb-8">
 				{tab === "builtin" ? (
-					<div className="flex flex-col gap-4">
-						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+					<div className="md:grid md:grid-cols-[16rem_minmax(0,1fr)] md:items-start md:gap-5">
+						<div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 md:hidden">
 							<div className="w-full min-w-0 sm:w-80">
 								<ProviderCombobox
 									label={t("settings.credentials.providerLabel")}
@@ -161,10 +166,16 @@ export function SettingsPage() {
 									onChange={setSelected}
 								/>
 							</div>
-							<span className="text-xs text-ink-500">
-								{t("settings.credentials.enabledCount", { enabled: enabledCount, total: MODEL_PROVIDERS.length })}
-							</span>
+							<span className="text-xs text-ink-500">{enabledSummary}</span>
 						</div>
+						<ProviderList
+							className="hidden md:flex"
+							label={t("settings.credentials.providerLabel")}
+							summary={enabledSummary}
+							options={options}
+							value={spec.id}
+							onChange={setSelected}
+						/>
 						<ProviderCredentialCard
 							key={spec.id}
 							spec={spec}
@@ -178,12 +189,14 @@ export function SettingsPage() {
 						/>
 					</div>
 				) : (
-					<CustomProvidersPanel
-						state={customProviders}
-						credentials={credentials}
-						ready={ready}
-						highlightId={highlightCustom}
-					/>
+					<div className="max-w-4xl">
+						<CustomProvidersPanel
+							state={customProviders}
+							credentials={credentials}
+							ready={ready}
+							highlightId={highlightCustom}
+						/>
+					</div>
 				)}
 			</main>
 		</SettingsShell>

@@ -569,3 +569,5 @@ export function createGatewayConnection(
 }
 
 const READY_TIMEOUT_MS = 5000;
+
+export { type LoginClient, type LoginStep, startModelLogin } from "./login-client.ts";

@@ -31,7 +31,7 @@ import {
 	planState,
 	planUnsupportedText,
 } from "../lib/plan-ui";
-import { providerIssue, providerName } from "../lib/providers";
+import { missingCredentialLabel, providerIssue, providerName } from "../lib/providers";
 import { filterPendingQuestions, questionUi, useQuestionUi } from "../lib/question-ui";
 import { getState, storeActions, useNekoState } from "../lib/store";
 import {
@@ -802,7 +802,10 @@ function SessionComposer(props: Props & { sessionId: string }) {
 									? t("composer.provider.disabled", { provider: currentProviderName })
 									: issue === "missing-provider"
 										? t("composer.provider.missing", { provider: currentProviderName })
-										: t("composer.provider.keyMissing", { provider: currentProviderName })}
+										: missingCredentialLabel(
+												credentials?.statuses[view?.agent.model?.provider ?? ""],
+												t("composer.provider.keyMissing", { provider: currentProviderName }),
+											)}
 								{issue !== "missing-provider" && (
 									<Link
 										to="/settings"

@@ -35,6 +35,9 @@ final RegExp _providerDisabledPattern = RegExp(
 final RegExp _providerKeyPattern = RegExp(
   r'^PROVIDER_KEY_REQUIRED: Configure an? (.+) API key in /login or Web settings\.$',
 );
+final RegExp _providerLoginPattern = RegExp(
+  r'^PROVIDER_KEY_REQUIRED: Sign in or select an API key for (.+) in /login or Web settings\.$',
+);
 final RegExp _providerNotFoundPattern = RegExp(
   r'^PROVIDER_NOT_FOUND: (.+) is no longer configured\. Switch model in /model or Web settings\.$',
 );
@@ -45,6 +48,8 @@ String localizeCoreError(AppLocalizations l10n, String text) {
     final match = _providerDisabledPattern.firstMatch(text);
     if (match != null) return l10n.errorProviderDisabled(match.group(1)!);
   } else if (text.startsWith('PROVIDER_KEY_REQUIRED:')) {
+    final login = _providerLoginPattern.firstMatch(text);
+    if (login != null) return l10n.errorProviderLoginRequired(login.group(1)!);
     final match = _providerKeyPattern.firstMatch(text);
     if (match != null) return l10n.errorProviderKeyRequired(match.group(1)!);
   } else if (text.startsWith('PROVIDER_NOT_FOUND:')) {

@@ -34,7 +34,7 @@ describe("custom-provider-config", () => {
 						auth: "none",
 						models: [{ id: "qwen2.5-coder:7b" }],
 					},
-					deepseek: {
+					anthropic: {
 						name: "Bad Conflict",
 						api: "openai-completions",
 						baseUrl: "https://example.com/v1",
@@ -49,6 +49,30 @@ describe("custom-provider-config", () => {
 		expect(parsed.entryErrors[0]).toContain("conflicts");
 	});
 
+	it("loads an upgraded file whose legacy anthropic entry now collides, keeping the renamed entry and the file untouched", async () => {
+		const filePath = await makeTempPath();
+		const entry = {
+			api: "anthropic-messages",
+			baseUrl: "https://proxy.example.com",
+			auth: "api-key",
+			models: [{ id: "claude-sonnet-4-5" }],
+		};
+		const text = JSON.stringify({
+			providers: { anthropic: { name: "Legacy", ...entry }, "anthropic-proxy": { name: "Renamed", ...entry } },
+		});
+		await writeFile(filePath, text, "utf8");
+		const store = new CustomProviderConfigStore(filePath);
+		try {
+			const state = await store.reload();
+			expect(state.providers.map((p) => p.id)).toEqual(["anthropic-proxy"]);
+			expect(state.entryErrors).toHaveLength(1);
+			expect(state.entryErrors[0]).toContain("anthropic");
+			expect(state.entryErrors[0]).toContain("conflicts");
+			expect(await readFile(filePath, "utf8")).toBe(text);
+		} finally {
+			store.close();
+		}
+	});
 	it("writes atomically, preserves env templates, masks sensitive headers on read, and restores masked values on save", async () => {
 		const filePath = await makeTempPath();
 		const store = new CustomProviderConfigStore(filePath, { debounceMs: 20 });
@@ -141,6 +165,25 @@ describe("custom-provider-config", () => {
 		}
 	});
 
+	it("rejects reserved IDs on form and raw saves", async () => {
+		const store = new CustomProviderConfigStore(await makeTempPath());
+		try {
+			const input = {
+				name: "Proxy",
+				api: "anthropic-messages",
+				baseUrl: "https://example.org",
+				auth: "api-key",
+				models: [{ id: "m" }],
+			} as const;
+			await expect(store.upsertProvider("azure", input)).rejects.toThrow("conflicts");
+			await expect(store.saveRawJson(JSON.stringify({ providers: { "openai-codex": input } }))).rejects.toThrow(
+				"conflicts",
+			);
+			await store.upsertProvider("anthropic-proxy", input);
+		} finally {
+			store.close();
+		}
+	});
 	it("rejects rawJson containing plaintext apiKey without clobbering existing config", async () => {
 		const filePath = await makeTempPath();
 		const store = new CustomProviderConfigStore(filePath);
