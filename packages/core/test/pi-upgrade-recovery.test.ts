@@ -1,6 +1,8 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import { fauxAssistantMessage, fauxText, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import {
@@ -19,7 +21,6 @@ import { rm } from "../../../test/temp-dir.ts";
 import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 import { TodosDoc } from "../src/todos.ts";
-import * as workspace from "../src/workspace.ts";
 
 it("resumes generation, compaction and approval state from a Pi 1.8 SQLite backup", async () => {
 	// Created by a real 1.8.0 runtime at a fixed clock. Sessions 1, 12 and 21 hold separate pending states.
@@ -107,6 +108,31 @@ const parked = [
 	{ session: 22, submission: 44, id: 53, version: "1584b464-e1f8-40dc-a948-b8b6dbfd4f3d", viaCodemode: true },
 ] as const;
 
+// Only relocate the decompressed 1.9.1 copy. The original macOS path is unavailable on
+// Linux and resolves to a different drive-qualified path on Windows. Both pending
+// approvals bind the physical cwd into their digest, which we verify before replacing.
+function relocateParkedWorkspace(storagePath: string, cwd: string) {
+	const original = "/private/tmp";
+	const db = new DatabaseSync(storagePath);
+	try {
+		const update = db.prepare(
+			"UPDATE document_revisions SET content = replace(content, ?, ?) WHERE instr(content, ?) > 0",
+		);
+		const replace = (from: string, to: string) =>
+			update.run(JSON.stringify(from), JSON.stringify(to), JSON.stringify(from)).changes;
+		expect(replace(original, cwd)).toBe(6);
+		for (const command of ["node -p 2", "node -p 3"]) {
+			const digest = (path: string) =>
+				createHash("sha256")
+					.update(JSON.stringify(["bash", command, path, null]))
+					.digest("hex");
+			expect(replace(digest(original), digest(cwd))).toBe(1);
+		}
+	} finally {
+		db.close();
+	}
+}
+
 it.each(["allow_once", "deny"] as const)(
 	"restores Pi 1.9.1 parked tools and settles once (%s)",
 	async (decision) => {
@@ -116,12 +142,6 @@ it.each(["allow_once", "deny"] as const)(
 		faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("resumed")));
 		const commands: string[] = [];
 		const probe = executionProbe(commands);
-		// The probe never launches a shell. Simulate the original macOS workspace being
-		// available on every host, preserving the cwd bound to the pending approvals.
-		const execute = workspace.executionWorkspace;
-		const execution = vi
-			.spyOn(workspace, "executionWorkspace")
-			.mockImplementation((cwd) => (cwd === "/private/tmp" ? cwd : execute(cwd)));
 		const open = () =>
 			createNekoRuntime({
 				storagePath,
@@ -137,6 +157,7 @@ it.each(["allow_once", "deny"] as const)(
 				storagePath,
 				gunzipSync(await readFile(new URL("fixtures/pi-1.9.1-tools.sqlite.gz", import.meta.url))),
 			);
+			relocateParkedWorkspace(storagePath, await realpath(dir));
 			const runtime = await open();
 			try {
 				for (const { session, submission, id, version, viaCodemode } of parked) {
@@ -184,9 +205,7 @@ it.each(["allow_once", "deny"] as const)(
 				await restarted.close();
 			}
 			expect(commands).toEqual(expected);
-			expect(execution).toHaveBeenCalledWith("/private/tmp");
 		} finally {
-			execution.mockRestore();
 			await rm(dir, { recursive: true, force: true });
 		}
 	},
