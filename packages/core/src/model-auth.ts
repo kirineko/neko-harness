@@ -44,6 +44,27 @@ export class ModelAuth {
 			},
 		};
 	}
+	/** Host-only snapshot. Neither deriving it nor checking its generation takes the refresh lock. */
+	async quotaAuthorization(id: ModelLoginId, now = Date.now()) {
+		const record = await this.records.readLogin(id);
+		if (record?.mode !== "oauth" || !record.credential || record.credential.expires <= now + 60_000) return;
+		const { deviceId, revision } = record;
+		const { access, accountId } = record.credential;
+		return {
+			id,
+			access,
+			accountId: typeof accountId === "string" ? accountId : undefined,
+			isCurrent: async () => {
+				const current = await this.records.readLogin(id);
+				return (
+					current?.mode === "oauth" &&
+					!!current.credential &&
+					current.deviceId === deviceId &&
+					current.revision === revision
+				);
+			},
+		};
+	}
 	private async key(id: ModelLoginId) {
 		const saved = await this.#keys.read(id);
 		if (saved?.type === "api_key" && saved.key) return saved;

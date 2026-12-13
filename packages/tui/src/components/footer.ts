@@ -1,12 +1,15 @@
 import { basename } from "node:path";
 import { type Component, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { PermissionMode } from "@neko-harness/core/permissions";
+import type { QuotaEntry } from "@neko-harness/gateway/client-session";
 import { formatTokens, modelDisplayName } from "../format.ts";
 import { t } from "../i18n/index.ts";
 import { labels } from "../labels.ts";
+import { quotaSummaries } from "../quota-ui.ts";
 import { theme } from "../theme/index.ts";
 
 export type FooterStats = {
+	readonly quota?: QuotaEntry | undefined;
 	readonly contextUsage?: { tokens: number | null; window: number; percent: number | null };
 	readonly subagentCount?: number;
 	readonly approvalCount?: number;
@@ -109,9 +112,20 @@ export class StatusFooter implements Component {
 		let leftWidth = 0;
 		for (let count = identity.length; count >= 1 && left === ""; count--) {
 			const parts = identity.slice(0, count).map((p) => p.text);
-			if (parts.join(" · ").length <= leftBudget) {
+			const identityWidth = visibleWidth(parts.join(" · "));
+			if (identityWidth <= leftBudget) {
 				left = parts.map((text, i) => identity[i]!.slot(text)).join(theme.dim(" · "));
-				leftWidth = parts.join(" · ").length;
+				leftWidth = identityWidth;
+				// Only use spare columns after all identity segments fit; never displace usage or shortcuts.
+				if (s.quota && count === identity.length) {
+					for (const summary of quotaSummaries(s.quota)) {
+						const suffix = ` · ${summary}`;
+						if (identityWidth + visibleWidth(suffix) > leftBudget) continue;
+						left += theme.muted(suffix);
+						leftWidth += visibleWidth(suffix);
+						break;
+					}
+				}
 			}
 		}
 		if (left === "") {

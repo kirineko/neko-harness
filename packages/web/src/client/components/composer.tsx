@@ -1,4 +1,4 @@
-import type { NekoSkillInfo } from "@neko-harness/core";
+import type { ChatView, NekoSkillInfo } from "@neko-harness/core";
 import { replaceMention } from "@neko-harness/core/file-mentions";
 import { compactInstructions, type ImageFile } from "@neko-harness/core/image-transfer";
 import { promptHistory } from "@neko-harness/core/input-history";
@@ -43,6 +43,7 @@ import {
 import { ComposerSuggestions } from "./composer-suggestions";
 import { useFileMentions } from "./file-mentions";
 import { ModelPicker } from "./model-picker";
+import { SpareSummary, useTurnQuota, useUsageQuota } from "./model-quota.tsx";
 import { Icon, Popover } from "./primitives";
 import { QueueBar } from "./queue-bar";
 import { RunFailureBar } from "./run-failure-bar";
@@ -170,6 +171,45 @@ function formatTokens(tokens: number): string {
 function formatCost(cost: number): string {
 	return `$${cost.toFixed(cost >= 1 ? 2 : 4)}`;
 }
+function Telemetry({ usage, provider }: { usage: ChatView["usage"]; provider: string | undefined }) {
+	const t = useT();
+	const id = useId();
+	const quota = useUsageQuota(provider);
+	const [open, setOpen] = useState(false);
+	const stats = { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cost: formatCost(usage.cost) };
+	return (
+		<>
+			<SpareSummary text={quota.warning} className="-mr-1 text-sakura-800 @max-[32rem]:hidden" />
+			<button
+				type="button"
+				className="telemetry focus-neko shrink-0 rounded-full px-1.5 py-1 font-mono text-xs text-ink-500"
+				aria-label={t("composer.usage.aria", stats)}
+				aria-describedby={quota.detail ? id : undefined}
+				aria-expanded={open}
+				onFocus={() => setOpen(true)}
+				onBlur={() => setOpen(false)}
+				onClick={(event) => {
+					event.currentTarget.focus();
+					setOpen(true);
+				}}
+				onKeyDown={(event) => {
+					if (event.key === "Escape") setOpen(false);
+				}}
+			>
+				↑{formatTokens(usage.input)} ↓{formatTokens(usage.output)}
+				<span className="telemetry-detail">
+					<span aria-hidden>{t("composer.usage.detail", stats)}</span>
+					{quota.detail && (
+						<span id={id} className="mt-1 block border-t border-sakura-200 pt-1">
+							{quota.detail}
+						</span>
+					)}
+				</span>
+			</button>
+		</>
+	);
+}
+
 export function Composer(props: Props) {
 	const { currentSessionId, workspaceRoot } = useNekoState();
 	return (
@@ -192,6 +232,7 @@ function Thumbnail({ file }: { file: File }) {
 function SessionComposer(props: Props & { sessionId: string }) {
 	const { credentials, customProviders, view, models, workspaceRoot, phase, operating } = useNekoState();
 	const t = useT();
+	useTurnQuota(view);
 	const active = view?.compaction?.active ?? [];
 	if (!drafts.has(props.sessionId))
 		drafts.set(props.sessionId, { text: "", files: [], requestId: crypto.randomUUID() });
@@ -929,7 +970,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						}}
 					/>
 					{/* 工具行：附件/命令菜单/模型入口 + 瞬态状态 + 遥测 + 发送/停止 */}
-					<div className="composer-toolbar flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-sakura-100 px-2 py-1.5">
+					<div className="composer-toolbar @container relative flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-sakura-100 px-2 py-1.5">
 						<input
 							ref={picker}
 							type="file"
@@ -1025,7 +1066,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 								</span>
 							)}
 						</output>
-						<div className="ml-auto flex items-center gap-1">
+						<div className="ml-auto flex grow items-center justify-end gap-1">
 							{props.busy && props.status !== null && (
 								<span
 									className="inline-flex min-w-0 max-w-64 items-center gap-1.5 text-xs font-medium text-sakura-700"
@@ -1039,28 +1080,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 									<span className="truncate">{localizeCoreText(props.status, t).replace(/(\.\.\.|…)$/, "")}</span>
 								</span>
 							)}
-							{usage !== null && (
-								<button
-									type="button"
-									className="telemetry focus-neko shrink-0 rounded-full px-1.5 py-1 font-mono text-xs text-ink-500"
-									aria-label={t("composer.usage.aria", {
-										input: usage.input,
-										output: usage.output,
-										cacheRead: usage.cacheRead,
-										cost: formatCost(usage.cost),
-									})}
-								>
-									↑{formatTokens(usage.input)} ↓{formatTokens(usage.output)}
-									<span className="telemetry-detail" aria-hidden>
-										{t("composer.usage.detail", {
-											input: usage.input,
-											output: usage.output,
-											cacheRead: usage.cacheRead,
-											cost: formatCost(usage.cost),
-										})}
-									</span>
-								</button>
-							)}
+							{usage !== null && <Telemetry usage={usage} provider={view?.agent.model?.provider} />}
 							<button
 								type="button"
 								disabled={

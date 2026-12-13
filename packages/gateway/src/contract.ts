@@ -18,6 +18,7 @@ import {
 	union,
 } from "@earendil-works/pi-schema";
 import { CODEMODE_MODES } from "@neko-harness/core/codemode-mode";
+import { MODEL_LOGIN_IDS } from "@neko-harness/core/credential-providers";
 import { CUSTOM_PROVIDER_APIS, CUSTOM_PROVIDER_AUTH_MODES } from "@neko-harness/core/custom-providers";
 import { PLAN_LIMITS, QUESTION_LIMITS, TODO_LIMITS } from "@neko-harness/core/interactions";
 import {
@@ -27,6 +28,7 @@ import {
 	MCP_SIGN_IN_STATUSES,
 	MCP_TRANSPORTS,
 } from "@neko-harness/core/mcp";
+import { QUOTA_FAILURES, QUOTA_LIMITS, QUOTA_PLANS } from "@neko-harness/core/model-quota-limits";
 import { NETWORK_PROXY_LIMITS, NETWORK_PROXY_MODES, PROXY_ERROR_CODES } from "@neko-harness/core/network-proxy-mode";
 import {
 	APPROVAL_DECISIONS,
@@ -943,6 +945,53 @@ export const NekoWorkspaces = remote("neko.workspaces", {
 	},
 });
 
+const quotaAmount = num({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+const quotaPlan: Schema<string> = oneOf(QUOTA_PLANS);
+const quotaWindow = obj({
+	durationMs: union([int({ minimum: 1, maximum: QUOTA_LIMITS.maxWindowMs }), nil]),
+	remainingPercent: num({ minimum: 0, maximum: 100 }),
+	resetAt: opt(int({ minimum: QUOTA_LIMITS.minResetAt, maximum: QUOTA_LIMITS.maxResetAt })),
+});
+const quotaEntry = obj({
+	quota: opt(
+		union([
+			obj({
+				kind: lit("subscription"),
+				windows: arr(quotaWindow, { minItems: 1, maxItems: QUOTA_LIMITS.maxWindows }),
+				plan: opt(quotaPlan),
+			}),
+			obj({
+				kind: lit("usd"),
+				limit: union([quotaAmount, nil]),
+				remaining: union([quotaAmount, nil]),
+				used: opt(quotaAmount),
+			}),
+		]),
+	),
+	updatedAt: opt(integer),
+	failed: opt(boolean),
+	reason: opt(oneOf(QUOTA_FAILURES)),
+	refreshing: opt(boolean),
+	busy: opt(boolean),
+});
+const quotaItems = Object.fromEntries(MODEL_LOGIN_IDS.map((id) => [id, opt(quotaEntry)])) as {
+	[K in (typeof MODEL_LOGIN_IDS)[number]]: ReturnType<typeof opt<typeof quotaEntry>>;
+};
+export const NekoModelQuota = remote("neko.model-quota", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: {
+		snapshot: obj({
+			revision: integer,
+			items: obj(quotaItems),
+		}),
+	},
+	methods: {
+		request: method(obj({ provider: oneOf(MODEL_LOGIN_IDS), manual: boolean }), nil),
+	},
+});
+
 const provider = str({ minLength: 1, maxLength: 64 });
 export const NekoCredentials = remote("neko.credentials", {
 	version: 3,
@@ -1543,6 +1592,7 @@ export const NekoSkillMarket = remote("neko.skill-market", {
 
 export type NekoSessionDirectory = ClientRef<typeof NekoSessionDirectory>;
 export type NekoSessionManagement = ClientRef<typeof NekoSessionManagement>;
+export type NekoModelQuota = ClientRef<typeof NekoModelQuota>;
 export type NekoModels = ClientRef<typeof NekoModels>;
 export type NekoChat = ClientRef<typeof NekoChat>;
 export type WireJobSummary = Static<typeof JobSummarySchema>;

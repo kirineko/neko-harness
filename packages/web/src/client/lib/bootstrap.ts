@@ -144,6 +144,7 @@ export function startNekoApp(options: StartOptions = {}): void {
 				onUpdates: storeActions.setUpdates,
 				onShell: storeActions.setShell,
 				onCredentials: storeActions.setCredentials,
+				onQuota: storeActions.setQuota,
 				onSearchSettings: storeActions.setSearchSettings,
 				onContextSettings: storeActions.setContextSettings,
 				onCodemodeSettings: storeActions.setCodemodeSettings,
@@ -203,6 +204,7 @@ export const appActions = {
 	checkUpdates() {
 		return requireConnection().checkUpdates();
 	},
+	requestQuota: (provider: string, manual = false) => connection?.requestQuota(provider, manual),
 	modelLoginClient: () => requireConnection().modelLoginClient(),
 	saveCredential(provider: string, key: string) {
 		return requireConnection().saveCredential(provider, key);

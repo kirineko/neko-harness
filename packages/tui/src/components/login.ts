@@ -20,6 +20,7 @@ import { type LoginClient, type LoginStep, startModelLogin } from "@neko-harness
 import type { ClipboardWriteResult } from "../clipboard-write.ts";
 import { t } from "../i18n/index.ts";
 import { plainLine } from "../plain-text.ts";
+import { type QuotaView, quotaDetails } from "../quota-ui.ts";
 import { style, theme } from "../theme/index.ts";
 import { shortcutHints } from "./shortcut-hints.ts";
 
@@ -105,9 +106,12 @@ export class LoginPanel implements Component {
 	#flow?: ReturnType<typeof startModelLogin>;
 	#step?: LoginStep;
 	#urlOffset = 0;
+	#detailsOffset = 0;
+	readonly #quota?: QuotaView;
 	#callback = new Input();
 	constructor(options: {
 		client?: () => LoginClient;
+		quota?: QuotaView;
 		copy?: (url: string) => Promise<ClipboardWriteResult>;
 		changed: () => void;
 		closed: () => void;
@@ -119,6 +123,7 @@ export class LoginPanel implements Component {
 		autoCloseMs?: number;
 	}) {
 		this.#client = options.client;
+		this.#quota = options.quota;
 		this.#copy = options.copy;
 		this.#changed = options.changed;
 		this.#closed = options.closed;
@@ -152,6 +157,7 @@ export class LoginPanel implements Component {
 		this.#group = "model";
 		this.#state = state;
 		this.#custom = custom?.state;
+		this.#detailsOffset = 0;
 		if (initial) {
 			this.#provider = initial.provider;
 			this.#group = initial.group;
@@ -189,6 +195,12 @@ export class LoginPanel implements Component {
 			this.#changed();
 		});
 		this.#changed();
+		if (initial) this.#quota?.request(this.#quotaProvider);
+	}
+	get #quotaProvider() {
+		return this.#group === "model" && this.#client && this.#status?.mode === "oauth" && this.#status.oauthConfigured
+			? this.#provider
+			: undefined;
 	}
 	close() {
 		this.#cancelLogin();
@@ -260,6 +272,8 @@ export class LoginPanel implements Component {
 			this.#provider = row.spec.id;
 			this.#group = row.group;
 			this.#level = "key";
+			this.#detailsOffset = 0;
+			this.#quota?.request(this.#quotaProvider);
 			this.#message = "";
 		} else {
 			const before = this.#filter.getValue();
@@ -300,6 +314,7 @@ export class LoginPanel implements Component {
 		this.#confirmingRemove = false;
 		try {
 			await this.#client?.().selectAuth({ provider: this.#provider, action });
+			if (generation === this.#generation && action === "oauth") this.#quota?.request(this.#quotaProvider);
 		} catch {
 			if (generation === this.#generation) this.#message = t("modelLogin.switch");
 		} finally {
@@ -338,6 +353,16 @@ export class LoginPanel implements Component {
 			return;
 		}
 		if (!this.#busy && this.#client && this.#status?.mode) {
+			if (!this.#confirmingRemove && this.#quota?.entry(this.#quotaProvider)) {
+				if (matchesKey(data, "ctrl+g")) {
+					this.#quota.request(this.#provider, true);
+					return;
+				}
+				if (matchesKey(data, "up") || matchesKey(data, "down")) {
+					this.#detailsOffset = Math.max(0, this.#detailsOffset + (matchesKey(data, "down") ? 1 : -1));
+					return;
+				}
+			}
 			if (matchesKey(data, "ctrl+o")) {
 				if (this.#status.loginPending) this.#message = t("modelLogin.other");
 				else this.#startLogin(this.#client());
@@ -642,7 +667,23 @@ export class LoginPanel implements Component {
 			);
 			if (state.mode === "oauth") rows.push(t("modelLogin.key"));
 		}
-		rows.push(environment, sourceRow, spec.signupUrl);
+		const entry = this.#quota?.entry(this.#quotaProvider);
+		if (entry) {
+			// Keep the masked input, feedback and actions pinned. Scroll even the last window on short terminals.
+			const details = [
+				...rows.splice(Math.min(3, Math.max(1, this.height - 2))),
+				...quotaDetails(entry, Date.now(), this.#quotaProvider),
+				environment,
+				sourceRow,
+				spec.signupUrl,
+			].flatMap((line) => wrapTextWithAnsi(line, Math.max(1, width - 2)));
+			const count = Math.max(1, this.height - rows.length - 1);
+			if (details.length > count) {
+				rows[0] = `${t("quota.scroll")} · ${provider}`;
+			}
+			this.#detailsOffset = Math.min(this.#detailsOffset, Math.max(0, details.length - count));
+			rows.push(...details.slice(this.#detailsOffset, this.#detailsOffset + count));
+		} else rows.push(environment, sourceRow, spec.signupUrl);
 		const help = this.#busy
 			? shortcutHints(["Esc", t("action.close")])
 			: this.#confirmingRemove

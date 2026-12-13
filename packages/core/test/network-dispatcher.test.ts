@@ -3,6 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import * as undici from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createQuotaReader } from "../src/model-quota.ts";
 import { RoutingDispatcher } from "../src/network-dispatcher.ts";
 import type { NetworkProxyProblem } from "../src/network-proxy-mode.ts";
 import { type ProxyAuth, type ProxyPlan, resolveProxyPlan } from "../src/network-proxy-plan.ts";
@@ -548,6 +549,22 @@ describe("process-wide installation", () => {
 
 		expect(await response.text()).toBe("origin");
 		expect(proxy.seen[0]?.line).toBe(`CONNECT ${HOST}:${origin.port} HTTP/1.1`);
+	});
+
+	it("sends quota reads through the installed proxy and never falls back to a direct connection", async () => {
+		const { installNetworkDispatcher, uninstallNetworkDispatcher } = await freshModule();
+		const proxy = await startProxy("407");
+		installNetworkDispatcher(planFor(proxy.url));
+		closers.push(() => uninstallNetworkDispatcher());
+
+		const read = createQuotaReader({ openrouter: () => undefined });
+		const result = await read(
+			{ id: "openrouter", access: "fixture", accountId: undefined, isCurrent: async () => true },
+			new AbortController().signal,
+		);
+
+		expect(result).toEqual({ status: "unavailable", reason: "proxy" });
+		expect(proxy.seen.map((request) => request.line)).toEqual(["CONNECT openrouter.ai:443 HTTP/1.1"]);
 	});
 
 	it("keeps one dispatcher when installed again and only replaces its plan", async () => {

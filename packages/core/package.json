@@ -44,6 +44,11 @@
 			"types": "./dist/credential-providers.d.ts",
 			"import": "./dist/credential-providers.js"
 		},
+		"./model-quota-limits": {
+			"neko-source": "./src/model-quota-limits.ts",
+			"types": "./dist/model-quota-limits.d.ts",
+			"import": "./dist/model-quota-limits.js"
+		},
 		"./custom-providers": {
 			"neko-source": "./src/custom-providers.ts",
 			"types": "./dist/custom-providers.d.ts",

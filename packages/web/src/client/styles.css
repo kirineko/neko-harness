@@ -815,17 +815,21 @@ body.is-resizing-panel * {
 	}
 }
 
-/* 稳态遥测：默认收起，悬停/聚焦展开详情（纯 CSS，触屏可点焦） */
+/* 稳态遥测：默认收起，悬停、聚焦或触屏点按展开详情 */
 .telemetry {
-	position: relative;
-	cursor: default;
+	cursor: pointer;
 }
 
 .telemetry-detail {
 	position: absolute;
-	bottom: calc(100% + 8px);
-	right: 0;
-	white-space: nowrap;
+	bottom: 100%;
+	right: 8px;
+	z-index: 5;
+	width: max-content;
+	max-width: calc(100% - 16px);
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+	text-align: left;
 	padding: 6px 10px;
 	border: 1px solid var(--color-sakura-200);
 	border-radius: var(--radius-control);
@@ -843,7 +847,7 @@ body.is-resizing-panel * {
 }
 
 .telemetry:hover .telemetry-detail,
-.telemetry:focus-within .telemetry-detail {
+.telemetry[aria-expanded="true"] .telemetry-detail {
 	opacity: 1;
 	visibility: visible;
 	transform: none;

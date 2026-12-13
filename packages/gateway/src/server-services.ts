@@ -33,6 +33,7 @@ import {
 	type NekoMarketSkill,
 	NekoMcp,
 	type NekoMcpState,
+	NekoModelQuota,
 	NekoModels,
 	NekoNetworkProxy,
 	type NekoNetworkProxyState,
@@ -438,6 +439,23 @@ export async function createNekoServerServices<
 					return null;
 				}),
 		}));
+
+		facetHost.serve(NekoModelQuota, (_input, principal, self) => {
+			if (principal.kind !== "local") throw invalid("args", "Local connection required");
+			const quota = runtime.modelQuota;
+			return {
+				snapshot: watchHub(self, {
+					get value() {
+						return quota.snapshot();
+					},
+					subscribe: (fn) => quota.subscribe(fn),
+				}),
+				request: async ({ provider, manual }) => {
+					quota.request(provider, manual);
+					return null;
+				},
+			};
+		});
 
 		facetHost.serve(NekoCredentials, (_input, principal, self) => {
 			const owner = principal.kind === "local" ? principal.connectionId : undefined;

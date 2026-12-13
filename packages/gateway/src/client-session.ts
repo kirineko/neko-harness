@@ -1,7 +1,9 @@
 /** Shared browser-safe connection and first-snapshot orchestration. Native handles pass through unchanged. */
 import type { Contract, Ctx, Host, Link } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
+import type { QuotaState } from "@neko-harness/core";
 import { APPLICATION_PROTOCOL, ApplicationProtocolError } from "@neko-harness/core/application-version";
+import { supportsModelLogin } from "@neko-harness/core/credential-providers";
 import {
 	encodeSubagentTarget,
 	NekoApplicationInfo,
@@ -13,6 +15,7 @@ import {
 	NekoCustomProviders,
 	NekoDefaultModel,
 	NekoMcp,
+	NekoModelQuota,
 	NekoModels,
 	NekoNetworkProxy,
 	NekoPermissions,
@@ -49,6 +52,16 @@ import { createClientHost, type GatewayLink, observableLink } from "./link.ts";
 import { type SubagentClient, subagentClient } from "./subagent-client.ts";
 import { safeValue, subscribeNative, subscribeState, waitForLive } from "./watch.ts";
 
+export type { QuotaEntry, QuotaState } from "@neko-harness/core";
+export {
+	type QuotaRow,
+	type QuotaScope,
+	type QuotaUnit,
+	quotaCountdown,
+	quotaDisplay,
+	quotaDuration,
+	quotaSpan,
+} from "./quota-display.ts";
 export { safeValue, subscribeNative, subscribeState, waitForLive };
 
 /** The gateway behind the link is not the one the caller discovered (its server id differs). */
@@ -280,6 +293,75 @@ export function workspaceClient(chat: NekoChat, host?: Host): WorkspaceClient {
 		},
 	};
 }
+
+type ModelQuotaClient = {
+	subscribe(fn: (state: QuotaState) => void): () => void;
+	request(provider: string, manual?: boolean): void;
+};
+
+// Probe once per connection, never as part of ready(). A protocol-20 peer may not serve quota.
+function modelQuotaClient(hold: () => NekoModelQuota, keep: (() => void)[]): ModelQuotaClient {
+	const listeners = new Set<(state: QuotaState) => void>();
+	let current: QuotaState = { revision: 0, items: {} };
+	let closed = false;
+	let binding: Promise<NekoModelQuota | undefined> | undefined;
+	function publish(next: QuotaState) {
+		current = next;
+		for (const fn of listeners) {
+			try {
+				fn(next);
+			} catch {
+				// A faulty optional view must not interrupt delivery or closing the connection.
+			}
+		}
+	}
+	keep.push(() => {
+		closed = true;
+		publish({ revision: 0, items: {} });
+		listeners.clear();
+	});
+	async function bind() {
+		const ref = hold();
+		try {
+			await waitForLive(ref);
+		} catch {
+			ref.release();
+			return;
+		}
+		if (closed) return;
+		keep.push(
+			subscribeState(ref.snapshot, (state) => {
+				if (!closed && state.revision >= current.revision) publish(state);
+			}),
+			subscribeNative(ref.state, (state) => {
+				if (!closed && state.kind !== "live") publish({ revision: 0, items: {} });
+			}),
+		);
+		return ref;
+	}
+	function connect() {
+		binding ??= bind().catch(() => undefined);
+		return binding;
+	}
+	return {
+		subscribe(fn) {
+			fn(current);
+			if (closed) return () => {};
+			listeners.add(fn);
+			void connect();
+			return () => listeners.delete(fn);
+		},
+		request(provider, manual = false) {
+			if (closed || !supportsModelLogin(provider)) return;
+			void connect()
+				.then((ref) => {
+					if (!closed) return ref?.request({ provider, manual });
+				})
+				.catch(() => {});
+		},
+	};
+}
+
 export type NekoGatewayConnection = {
 	readonly application: NekoApplicationInfo;
 	readonly host: Host;
@@ -290,6 +372,7 @@ export type NekoGatewayConnection = {
 	readonly workspaces: NekoWorkspaces;
 	readonly workspaceFiles: NekoWorkspaceFiles;
 	readonly credentials: NekoCredentials;
+	readonly modelQuota?: ModelQuotaClient;
 	readonly searchSettings: NekoSearchSettings;
 	readonly contextSettings: NekoContextSettings;
 	readonly codemodeSettings: NekoCodemodeSettings;
@@ -371,6 +454,7 @@ export function createGatewayConnection(
 			workspaces,
 			workspaceFiles,
 			credentials,
+			modelQuota: modelQuotaClient(() => get(NekoModelQuota), keep),
 			searchSettings,
 			contextSettings,
 			codemodeSettings,
@@ -467,6 +551,9 @@ export function createGatewayConnection(
 		},
 		get credentials() {
 			return services().credentials;
+		},
+		get modelQuota() {
+			return services().modelQuota;
 		},
 		get searchSettings() {
 			return services().searchSettings;

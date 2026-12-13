@@ -1,14 +1,6 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import {
-	Container,
-	Loader,
-	matchesKey,
-	ProcessTerminal,
-	ScrollView,
-	type Text,
-	TuiAltScreen,
-} from "@earendil-works/pi-tui";
+import { Container, Loader, matchesKey, ScrollView, type Text, TuiAltScreen } from "@earendil-works/pi-tui";
 import type {
 	ChatItem,
 	ChatView,
@@ -76,6 +68,7 @@ import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
 import { canAutoOpen, QuestionDock } from "./question-dock.ts";
 import { QueueRow, queueKeyAction, restoreText, steerNotice, withdrawNotice } from "./queue-ui.ts";
+import { FocusTerminal, QuotaView } from "./quota-ui.ts";
 import { renameSession } from "./rename-ui.ts";
 import { applyRewind, openRewindPanel, type RewindPanelState } from "./rewind-ui.ts";
 import { continueCommand, RunFailureRow } from "./run-failure-ui.ts";
@@ -143,7 +136,8 @@ class NekoTuiApp {
 	#versionStop?: () => void;
 	#shellStop?: () => void;
 	#versionTimer?: ReturnType<typeof setInterval>;
-	readonly #terminal = new ProcessTerminal();
+	readonly #terminal = new FocusTerminal();
+	readonly #quota: QuotaView;
 	readonly #panel: PickerPanel;
 	readonly #approval: ApprovalDock;
 	readonly #question: QuestionDock;
@@ -301,7 +295,18 @@ class NekoTuiApp {
 			}
 			scrollMain(lines);
 		};
+		const credentials = gateway.client.credentials.snapshot;
+		this.#quota = new QuotaView(
+			gateway.client.modelQuota,
+			() => safeValue(credentials),
+			() =>
+				!this.#exitStarted &&
+				!!this.#chat &&
+				this.#terminal.foreground &&
+				usableSize(this.#terminal.columns, this.#terminal.rows),
+		);
 		this.#login = new LoginPanel({
+			quota: this.#quota,
 			client: () => this.#gateway.client.credentials,
 			copy: (url) => copyToClipboard(url, { osc52: (sequence) => this.#terminal.write(sequence) }),
 			changed: () => this.#ui.requestRender(),
@@ -486,16 +491,25 @@ class NekoTuiApp {
 		const notifyShell = createShellNotifier((text) => this.addNotice(text, "warning", { wrap: true, ttlMs: 20_000 }));
 		const checkShell = () => notifyShell(safeValue(this.#gateway.client.application.info)?.shell);
 		this.#shellStop = subscribeState(this.#gateway.client.application.info, checkShell);
+		// This existing 30s repaint also advances local quota countdowns without a refresh request.
 		this.#versionTimer = setInterval(() => void refreshVersion(), 30000);
 		void refreshVersion();
 		await this.switchSession(initialSessionId);
 		this.#ui.start();
+		const redrawQuota = () => {
+			if (this.#lastView) this.#syncFooter(this.#lastView);
+			this.#ui.requestRender();
+		};
+		const stopQuota = this.#quota.subscribe(redrawQuota);
+		const stopCredentials = subscribeState(this.#gateway.client.credentials.snapshot, redrawQuota);
 		this.#ui.requestRender(true);
 		checkShell();
 		// 首帧后注册剩余高亮语言(不阻塞启动;失败容忍)。
 		void loadAllHighlightLanguages();
 		this.#startThemeDetection();
 		await this.#exited;
+		stopQuota();
+		stopCredentials();
 		this.#versionStop?.();
 		this.#shellStop?.();
 		this.#languageStop?.();
@@ -878,6 +892,7 @@ class NekoTuiApp {
 		this.#historyItems = undefined;
 		this.#resetTranscript();
 		const view = handle.view;
+		const previousProvider = this.#lastView?.agent.model?.provider;
 		// A question already waiting here may open once the sessions picker that led here has closed.
 		this.#switching = true;
 		try {
@@ -886,8 +901,13 @@ class NekoTuiApp {
 			this.#switching = false;
 		}
 		setImmediate(() => this.#autoOpenQuestion());
-		this.#viewUnsubscribe = subscribeState(view, () => {
+		let previous = view.value;
+		if (previousProvider && previousProvider !== previous.agent.model?.provider)
+			this.#quota.request(previous.agent.model?.provider);
+		this.#viewUnsubscribe = subscribeState(view, (next) => {
 			this.scheduleApply();
+			if (this.#chat === handle) this.#quota.activity(previous, next);
+			previous = next;
 		});
 		this.#syncEditorBorder();
 		this.#ui.requestRender(true);
@@ -1038,6 +1058,7 @@ class NekoTuiApp {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		const chat = this.#chat;
 		const current = this.#lastView?.agent.model;
+		this.#quota.request(current?.provider);
 		this.#modelStop = openModelPanel(
 			this.#panel,
 			this.#gateway.client,
@@ -1750,6 +1771,7 @@ class NekoTuiApp {
 				? view.approvals.filter((a) => a.status === "pending").length
 				: (view.subagents?.reduce((n, d) => n + (d.approvalCount ?? 0), 0) ?? 0);
 		this.#footer.setStats({
+			quota: this.#quota.entry(view.agent.model?.provider),
 			subagentCount: view.agents?.length ?? 0,
 			jobCount: view.jobs?.filter((job) => job.status === "running").length ?? 0,
 			approvalCount: pendingApprovals,

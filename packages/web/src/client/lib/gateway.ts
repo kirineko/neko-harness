@@ -18,6 +18,7 @@ import {
 	jobsClient,
 	type NekoGatewayConnection,
 	planClient,
+	type QuotaState,
 	questionsClient,
 	queueClient,
 	safeValue,
@@ -84,6 +85,7 @@ export type GatewayEvents = {
 	onPhase(phase: ConnPhase): void;
 	onUpdates?(state: UpdateState | null): void;
 	onShell?(shell: NekoShellStatus | null): void;
+	onQuota?(state: QuotaState | null): void;
 	onCredentials?(state: NekoCredentialState | null): void;
 	onSearchSettings?(state: NekoSearchSettingsState | null): void;
 	onContextSettings?(state: NekoContextSettingsState | null): void;
@@ -184,6 +186,9 @@ export class GatewayConnection {
 	}
 	get managementReady() {
 		return this.#connected && !this.#operating;
+	}
+	requestQuota(provider: string, manual = false) {
+		if (this.#connected) this.#client?.modelQuota?.request(provider, manual);
 	}
 	modelLoginClient() {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
@@ -753,6 +758,13 @@ export class GatewayConnection {
 		this.#defaultModel = client.defaultModel;
 		this.#skillMarket = client.skillMarket;
 
+		if (client.modelQuota) {
+			this.#unsub.push(
+				client.modelQuota.subscribe((value) => {
+					if (epoch === this.#epoch) this.#options.events.onQuota?.(value);
+				}),
+			);
+		}
 		let credentialRevision = safeValue(this.#credentials.snapshot)?.revision;
 		this.#unsub.push(
 			subscribeState(this.#credentials.snapshot, (value) => {
@@ -867,6 +879,7 @@ export class GatewayConnection {
 		++this.#epoch;
 		this.#connected = false;
 		this.#dropView();
+		this.#options.events.onQuota?.(null);
 		this.#options.events.onPhase("reconnecting");
 		this.#options.events.onUpdates?.(null);
 		this.#options.events.onShell?.(null);
@@ -901,6 +914,7 @@ export class GatewayConnection {
 		this.#workspaces = undefined;
 		this.#workspaceFiles = undefined;
 		this.#credentials = undefined;
+		this.#options.events.onQuota?.(null);
 		this.#options.events.onCredentials?.(null);
 		this.#searchSettings = undefined;
 		this.#options.events.onSearchSettings?.(null);

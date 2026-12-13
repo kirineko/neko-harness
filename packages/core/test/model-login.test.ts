@@ -79,6 +79,46 @@ it("never resolves a stored or ambient key on logout, even for compaction", asyn
 		await runtime.close();
 	}
 });
+it("reads only selected, sufficiently long-lived quota authorizations without entering a transaction", async () => {
+	const store = new InMemoryCredentialStore();
+	const auth = new ModelAuth(store);
+	const now = 10_000;
+	const login = (expires: number, access = "fixture") =>
+		auth.records.updateLogin("openai", async (r) => ({
+			...r,
+			mode: "oauth",
+			revision: r.revision + 1,
+			credential: { ...token, expires, access },
+		}));
+	const update = vi.spyOn(auth.records, "updateLogin");
+	for (const expires of [now - 1, now + 60_000]) {
+		await login(expires);
+		update.mockClear();
+		expect(await auth.quotaAuthorization("openai", now)).toBeUndefined();
+		expect(update).not.toHaveBeenCalled();
+	}
+	await login(now + 60_001);
+	update.mockClear();
+	const first = await auth.quotaAuthorization("openai", now);
+	expect(await first?.isCurrent()).toBe(true);
+	expect(update).not.toHaveBeenCalled();
+	await login(token.expires, "another");
+	expect(await first?.isCurrent()).toBe(false);
+	const second = await auth.quotaAuthorization("openai", now);
+	expect(second?.access).toBe("another");
+	await store.modify("openai", async () => ({ type: "api_key", key: "fixture" }));
+	await auth.select("openai", "key");
+	expect(await second?.isCurrent()).toBe(false);
+	expect(await auth.quotaAuthorization("openai", now)).toBeUndefined();
+	await auth.select("openai", "oauth");
+	const third = await auth.quotaAuthorization("openai", now);
+	await auth.logout("openai");
+	expect(await third?.isCurrent()).toBe(false);
+	expect(await auth.quotaAuthorization("openai", now)).toBeUndefined();
+	await auth.records.updateLogin("openrouter", async (r) => ({ ...r, mode: "oauth", credential: token }));
+	expect(await auth.quotaAuthorization("openrouter")).toMatchObject({ id: "openrouter", access: token.access });
+});
+
 it("serializes refresh and never restores a logged out credential", async () => {
 	const keys = new InMemoryCredentialStore();
 	const auth = new ModelAuth(keys);

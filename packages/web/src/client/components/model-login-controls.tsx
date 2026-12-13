@@ -5,6 +5,7 @@ import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
 import { missingCredentialLabel } from "../lib/providers";
 import { CredentialSourceCard, primaryButton, sourceButton } from "./credential-source-card";
+import { QuotaCard, usePanelQuota } from "./model-quota.tsx";
 
 export type ModelAuthAction = "key" | "oauth" | "logout";
 
@@ -30,6 +31,7 @@ export function ModelLoginControls({
 	const [value, setValue] = useState("");
 	const [message, setMessage] = useState("");
 	useEffect(() => () => flow.current?.cancel(), []);
+	usePanelQuota(provider);
 	function cancel() {
 		flow.current?.cancel();
 		flow.current = null;
@@ -147,6 +149,7 @@ export function ModelLoginControls({
 					)}
 				</div>
 			)}
+			{configured && status.mode === "oauth" && <QuotaCard provider={provider} />}
 			{message && (
 				<p aria-live="polite" className="text-xs text-ink-700">
 					{message}

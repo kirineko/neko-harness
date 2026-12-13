@@ -5,6 +5,7 @@ import { appActions } from "../lib/bootstrap";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
 import { CredentialSourceCard, primaryButton, sourceButton } from "./credential-source-card";
 import { type ModelAuthAction, ModelLoginControls } from "./model-login-controls";
+import { requestQuota } from "./model-quota.tsx";
 
 export const credentialSources: Record<CredentialStatus["source"], PlainKey> = {
 	oauth: "credential.source.oauth",
@@ -65,6 +66,7 @@ export function ProviderCredentialCard(props: {
 	const select = (action: ModelAuthAction) =>
 		run(async () => {
 			await appActions.modelLoginClient().selectAuth({ provider: spec.id, action });
+			if (action === "oauth") requestQuota(spec.id);
 		}, "");
 	const disabled = busy || !ready || !status;
 	const hasLogin = status?.mode !== undefined;

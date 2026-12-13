@@ -39,7 +39,9 @@ export class ModelLogin {
 	#listeners = new Set<() => void>();
 	#auth: ModelAuth;
 	#login: Login;
-	constructor(auth: ModelAuth, login: Login = piLogin) {
+	#committed?: (id: ModelLoginId, oauth: boolean) => void;
+	constructor(auth: ModelAuth, login: Login = piLogin, committed?: (id: ModelLoginId, oauth: boolean) => void) {
+		this.#committed = committed;
 		this.#auth = auth;
 		this.#login = login;
 	}
@@ -76,6 +78,7 @@ export class ModelLogin {
 		try {
 			if (action === "logout") await this.#auth.logout(provider);
 			else await this.#auth.select(provider, action);
+			this.#committed?.(provider, action === "oauth");
 		} catch (error) {
 			// Even a rejected selection invalidates an in-flight login.
 			if (cancelled) this.#changed();
@@ -193,5 +196,6 @@ export class ModelLogin {
 			},
 			signal,
 		);
+		this.#committed?.(id, true);
 	}
 }

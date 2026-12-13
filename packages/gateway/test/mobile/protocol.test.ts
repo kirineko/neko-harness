@@ -250,6 +250,13 @@ describe("mobile server.hello", () => {
 			const second = (await client.nextMessage()) as { id: number; error: { data: { code: string } } };
 			expect(second.id).toBe(3);
 			expect(second.error.data.code).toBe("not_found");
+			client.send({
+				jsonrpc: "2.0",
+				id: 4,
+				method: "modelQuota.request",
+				params: { provider: "openai", manual: true },
+			});
+			expect(await client.nextMessage()).toMatchObject({ id: 4, error: { data: { code: "not_found" } } });
 			client.close(1000, "done");
 			await client.waitForClose();
 		} finally {

@@ -116,6 +116,7 @@ import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts
 import type { McpBeginSignInResult, McpServerConfigInput, McpSnapshot } from "./mcp-types.ts";
 import { ModelAuth, modelProvider } from "./model-auth.ts";
 import { ModelLogin } from "./model-login.ts";
+import { createModelQuota, type ModelQuotaService } from "./model-quota-service.ts";
 import { installedNetworkDispatcher, RoutingDispatcher } from "./network-dispatcher.ts";
 import {
 	NetworkProxyDoc,
@@ -666,6 +667,7 @@ export type NekoRuntime = {
 	/** Validate and persist the user's default model (`null` clears it); applies from the next conversation creation. */
 	setDefaultModel(ref: NekoModelRef | null): Promise<void>;
 	readonly modelLogin: ModelLogin;
+	readonly modelQuota: ModelQuotaService;
 	credentialStatus(provider: string): Promise<CredentialStatus>;
 	/** Current global custom model providers snapshot (sensitive headers redacted; never contains API keys). */
 	customProvidersSnapshot(): CustomProvidersSnapshot;
@@ -783,7 +785,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			}
 		: credentials;
 	const modelAuth = new ModelAuth(credentials, effectiveCredentials);
-	const modelLogin = new ModelLogin(modelAuth);
+	const modelQuota = createModelQuota(modelAuth);
+	const modelLogin = new ModelLogin(modelAuth, undefined, modelQuota.authorizationChanged);
 	const models = createModels({ credentials: modelAuth.credentials });
 	const unmanagedProviderIds = new Set(providers.map((p) => p.id));
 	for (const provider of builtinProviders())
@@ -2061,6 +2064,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			});
 		},
 		modelLogin,
+		modelQuota,
 		async credentialStatus(provider) {
 			if (customProviders.has(provider)) {
 				return customProviders.credentialStatus(provider);
@@ -2278,6 +2282,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			// Stop MCP servers & loopback listeners, custom provider watcher and codemode workers before closing the Harness.
 			stopCustomProvidersCache();
 			modelLogin.close();
+			modelQuota.close();
 			customProviders.close();
 			networkProxy.close();
 			if (!sharedDispatcher) await networkDispatcher.destroy();

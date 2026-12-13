@@ -194,6 +194,7 @@ export {
 	parseMcpToolName,
 	SECRET_MASK_SENTINEL,
 } from "./mcp-types.ts";
+export type { ModelQuotaService, QuotaEntry, QuotaState } from "./model-quota-service.ts";
 export {
 	followSystemPlan,
 	installedNetworkDispatcher,

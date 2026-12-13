@@ -1,15 +1,25 @@
 import type { NekoSelectableModel } from "@neko-harness/core";
+import type { QuotaEntry } from "@neko-harness/gateway/client-session";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { NekoCredentialState } from "../src/client/lib/contract.ts";
 
-const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/",
+	pretendToBeVisual: true,
+});
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	localStorage: dom.window.localStorage,
+	sessionStorage: dom.window.sessionStorage,
+	HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+	Node: dom.window.Node,
+	Element: dom.window.Element,
+	ShadowRoot: dom.window.ShadowRoot,
+	getComputedStyle: dom.window.getComputedStyle,
 	HTMLElement: dom.window.HTMLElement,
 	HTMLDialogElement: dom.window.HTMLDialogElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
@@ -22,6 +32,8 @@ dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
+const requestQuota = vi.fn();
+const submit = vi.fn();
 const login = vi.fn().mockResolvedValue({});
 const selectAuth = vi.fn();
 const configured: unknown[][] = [];
@@ -30,6 +42,9 @@ const enabledCalls: unknown[][] = [];
 const defaultCalls: { set: unknown[]; clear: number } = { set: [], clear: 0 };
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
+		requestQuota,
+		submit,
+		listSkills: async () => [],
 		modelLoginClient: () => ({ login, selectAuth }),
 		configure: async (...args: unknown[]) => void configured.push(args),
 		setProviderEnabled: async (...args: unknown[]) => void enabledCalls.push(args),
@@ -42,6 +57,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 }));
 vi.doMock("@tanstack/react-router", () => ({
 	Link: ({
+		activeOptions: _activeOptions,
 		to,
 		hash,
 		children,
@@ -52,7 +68,9 @@ vi.doMock("@tanstack/react-router", () => ({
 
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
-const { storeActions } = await import("../src/client/lib/store.ts");
+const { Composer } = await import("../src/client/components/composer.tsx");
+const { languageStore } = await import("../src/client/lib/language.ts");
+const { getState, storeActions } = await import("../src/client/lib/store.ts");
 const { ModelPicker } = await import("../src/client/components/model-picker.tsx");
 const { SettingsPage } = await import("../src/client/pages/settings-page.tsx");
 const { SettingsSearchPage } = await import("../src/client/pages/settings-search-page.tsx");
@@ -122,6 +140,8 @@ async function chooseProvider(name: string) {
 
 beforeEach(() => {
 	configured.length = 0;
+	requestQuota.mockClear();
+	storeActions.setQuota(null);
 	savedCredentials.length = 0;
 	enabledCalls.length = 0;
 	selectAuth.mockClear();
@@ -139,6 +159,268 @@ beforeEach(() => {
 		model("openrouter", "anthropic/claude-haiku-4.5", "Claude Haiku", false),
 		model("openrouter", "openai/gpt-x", "GPT X", false),
 	]);
+});
+
+const oauth = { ...status("saved", true), source: "oauth", mode: "oauth", oauthConfigured: true } as const;
+function subscription(remainingPercent: number): QuotaEntry {
+	return {
+		updatedAt: Date.now(),
+		quota: {
+			kind: "subscription",
+			plan: "plus",
+			windows: [
+				{ durationMs: 18000000, remainingPercent, resetAt: Date.now() + 120000 },
+				{ durationMs: 604800000, remainingPercent: 72 },
+			],
+		},
+	};
+}
+
+function withQuota(remainingPercent: number) {
+	storeActions.setCredentials({
+		revision: 101,
+		statuses: { ...credentials().statuses, openai: oauth, openrouter: oauth },
+	});
+	storeActions.setQuota({
+		revision: 1,
+		items: {
+			openai: subscription(remainingPercent),
+			openrouter: { updatedAt: Date.now(), quota: { kind: "usd", limit: 20, remaining: 15, used: 5 } },
+		},
+	});
+	storeActions.setModels([
+		model("openai", "a", "GPT A", true),
+		model("openai", "b", "GPT B", true),
+		model("openrouter", "c", "GPT C", true),
+	]);
+	storeActions.setView(view("openai", "a"));
+}
+
+it("keeps OAuth windows on refresh, counts down locally and drops the card on Key selection", async () => {
+	vi.useFakeTimers();
+	withQuota(12);
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	try {
+		expect(requestQuota.mock.calls).toEqual([["openai", false]]);
+		expect(page.host.textContent).toContain("2分钟后重置");
+		await act(async () => {
+			vi.advanceTimersByTime(60000);
+		});
+		expect(page.host.textContent).toContain("1分钟后重置");
+		await click(page.host.querySelector('[aria-label="刷新额度"]'));
+		expect(requestQuota.mock.calls).toEqual([
+			["openai", false],
+			["openai", true],
+		]);
+		const entry = subscription(12);
+		await act(async () => storeActions.setQuota({ revision: 2, items: { openai: { ...entry, refreshing: true } } }));
+		const card = page.host.querySelector("section[aria-label='授权额度']")!.textContent!;
+		expect(card).toMatch(/5小时.*12%.*每周.*72%/);
+		expect(card).not.toContain("5h");
+		expect(card).not.toContain("7d");
+		expect(page.host.querySelector("button[aria-busy=true]:disabled")).not.toBeNull();
+		await act(async () => storeActions.setQuota({ revision: 3, items: { openai: { ...entry, failed: true } } }));
+		expect(page.host.textContent).toContain("旧数据");
+		expect(page.host.textContent).toContain("更新于");
+		expect(page.host.textContent).toContain("额度暂不可用");
+		await act(async () =>
+			storeActions.setQuota({ revision: 4, items: { openai: { ...entry, failed: true, reason: "proxy" } } }),
+		);
+		expect(page.host.textContent).toContain("无法连接网络代理");
+		expect(getState().notice).toBeNull();
+		await act(async () =>
+			storeActions.setCredentials({ revision: 102, statuses: { openai: { ...oauth, mode: "key", source: "saved" } } }),
+		);
+		expect(page.host.textContent).not.toContain("刷新额度");
+		expect(page.host.textContent).not.toContain("12%");
+	} finally {
+		await page.unmount();
+		dom.window.history.replaceState(null, "", "/");
+		vi.useRealTimers();
+	}
+});
+
+it("explains why a Sign in with ChatGPT login has no quota and links to where to read it", async () => {
+	withQuota(12);
+	storeActions.setQuota({ revision: 5, items: { openai: { failed: true, reason: "unsupported" } } });
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	try {
+		expect(page.host.textContent).toContain("暂未对「使用 ChatGPT 登录」开放额度 API");
+		expect(page.host.querySelector('a[href="https://chatgpt.com/settings/usage"]')).not.toBeNull();
+		expect(page.host.querySelector('[aria-label="刷新额度"]')).toBeNull();
+	} finally {
+		await page.unmount();
+		dom.window.history.replaceState(null, "", "/");
+	}
+});
+
+it("waits for a ready connection before the panel hint and does not repeat it after a reconnect", async () => {
+	withQuota(12);
+	storeActions.setPhase("connecting");
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	try {
+		expect(requestQuota).not.toHaveBeenCalled();
+		await act(async () => storeActions.setPhase("ready"));
+		expect(requestQuota.mock.calls).toEqual([["openai", false]]);
+		await act(async () => storeActions.setPhase("reconnecting"));
+		await act(async () => storeActions.setPhase("ready"));
+		expect(requestQuota).toHaveBeenCalledTimes(1);
+	} finally {
+		await page.unmount();
+		dom.window.history.replaceState(null, "", "/");
+	}
+});
+
+it("holds the panel hint while the page is hidden and sends it once it becomes visible", async () => {
+	withQuota(12);
+	let visibility: DocumentVisibilityState = "hidden";
+	Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+	dom.window.history.replaceState(null, "", "/settings#credential-openai");
+	const page = await mount(React.createElement(SettingsPage));
+	try {
+		expect(requestQuota).not.toHaveBeenCalled();
+		visibility = "visible";
+		await act(async () => void document.dispatchEvent(new dom.window.Event("visibilitychange")));
+		expect(requestQuota.mock.calls).toEqual([["openai", false]]);
+		await act(async () => void document.dispatchEvent(new dom.window.Event("visibilitychange")));
+		expect(requestQuota).toHaveBeenCalledTimes(1);
+	} finally {
+		await page.unmount();
+		Reflect.deleteProperty(document, "visibilityState");
+		dom.window.history.replaceState(null, "", "/");
+	}
+});
+
+it("keeps quota out of the model picker and never queries from it", async () => {
+	withQuota(12);
+	const picker = await mount(
+		React.createElement(ModelPicker, { current: { provider: "openai", modelId: "a" }, fallbackLabel: "x" }),
+	);
+	await click(picker.host.querySelector("button"));
+	await click(combobox());
+	const options = document.querySelector('[role="listbox"]')!;
+	expect(options.textContent).toContain("2 个模型");
+	expect(options.textContent).not.toMatch(/12%|\$15|剩余/);
+	await click(combobox());
+	const search = document.querySelector<HTMLInputElement>("#model-search")!;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(search, "GPT");
+		search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	expect(document.querySelector("#models-openai")?.textContent).not.toMatch(/12%|剩余/);
+	await chooseProvider("OpenRouter");
+	await click(document.querySelector("#models-openrouter li button"));
+	expect(requestQuota).not.toHaveBeenCalled();
+	await picker.unmount();
+});
+
+it("hides the entire summary before it would crowd other controls", async () => {
+	let resize = () => {};
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			constructor(check: () => void) {
+				resize = check;
+			}
+			observe() {}
+			disconnect() {}
+		},
+	);
+	const { SpareSummary } = await import("../src/client/components/model-quota.tsx");
+	const page = await mount(React.createElement(SpareSummary, { text: "5h 12%" }));
+	try {
+		const slot = page.host.firstElementChild as HTMLElement;
+		let width = 80;
+		Object.defineProperty(slot, "clientWidth", { get: () => width });
+		Object.defineProperty(slot.firstElementChild, "offsetWidth", { value: 80 });
+		resize();
+		expect(slot.style.visibility).toBe("visible");
+		width = 79;
+		resize();
+		expect(slot.style.visibility).toBe("hidden");
+	} finally {
+		await page.unmount();
+		vi.unstubAllGlobals();
+	}
+});
+
+it("makes telemetry accessible on focus and tap; warns below 20% only while fresh", async () => {
+	withQuota(20);
+	languageStore().set("en");
+	const page = await mount(React.createElement(Composer, { busy: false, status: null }));
+	try {
+		const usage = page.host.querySelector<HTMLButtonElement>(".telemetry")!;
+		const description = () => document.getElementById(usage.getAttribute("aria-describedby")!)?.textContent;
+		const hint = () => usage.previousElementSibling?.textContent ?? "";
+		expect(description()).toMatch(/5h\s+20%\s+Resets in 2m\s+Weekly\s+72%/);
+		expect(description()).not.toMatch(/Updated|Quota unavailable/);
+		expect(hint()).not.toContain("20%");
+		await act(async () => usage.focus());
+		expect(usage.getAttribute("aria-expanded")).toBe("true");
+		await act(async () => usage.blur());
+		expect(usage.getAttribute("aria-expanded")).toBe("false");
+		await click(usage);
+		expect(usage.getAttribute("aria-expanded")).toBe("true");
+		await act(async () => storeActions.setQuota({ revision: 2, items: { openai: subscription(0) } }));
+		expect(hint()).toContain("5h 0%");
+		await act(async () =>
+			storeActions.setQuota({ revision: 3, items: { openai: { ...subscription(0), updatedAt: Date.now() - 301000 } } }),
+		);
+		expect(description()).toContain("Outdated");
+		expect(hint()).not.toContain("0%");
+		expect(requestQuota).not.toHaveBeenCalled();
+		await act(async () => storeActions.setView(view("openrouter", "c")));
+		expect(requestQuota.mock.calls).toEqual([["openrouter", false]]);
+		await act(async () =>
+			storeActions.setQuota({
+				revision: 4,
+				items: { openrouter: { updatedAt: Date.now(), quota: { kind: "usd", limit: null, remaining: null } } },
+			}),
+		);
+		expect(description()).toContain("No Key limit set");
+		await act(async () => storeActions.setQuota(null));
+		expect(usage.hasAttribute("aria-describedby")).toBe(false);
+	} finally {
+		await page.unmount();
+		languageStore().reset();
+	}
+});
+
+it("hints only on foreground main run completion, not startup, tool, subagent, title or compaction updates", async () => {
+	withQuota(0);
+	const page = await mount(React.createElement(Composer, { busy: false, status: null }));
+	const initial = view("openai", "a");
+	const run = { ...initial, busy: true };
+	const update = (value: typeof initial) => act(async () => storeActions.setView(value));
+	await update({ ...initial, compaction: { active: [], latest: null } });
+	await update(run);
+	await update({ ...run, status: "tool", subagents: [] });
+	expect(requestQuota).not.toHaveBeenCalled();
+	requestQuota.mockReturnValueOnce(new Promise(() => {}));
+	await update(initial);
+	const area = page.host.querySelector("textarea")!;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(
+			area,
+			"still available",
+		);
+		area.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+	await click(page.host.querySelector(".btn-primary"));
+	expect(submit).toHaveBeenCalledWith("still available", [], expect.any(String), "s1");
+	expect(selectAuth).not.toHaveBeenCalled();
+	await update(run);
+	Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+	try {
+		await update(initial);
+		expect(requestQuota.mock.calls).toEqual([["openai", false]]);
+	} finally {
+		Reflect.deleteProperty(document, "visibilityState");
+		await page.unmount();
+	}
 });
 
 it("shows one provider's models, blocks keyless ones and applies a choice", async () => {

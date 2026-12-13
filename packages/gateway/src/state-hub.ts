@@ -35,7 +35,10 @@ export function createStateHub<T>(initial: T): StateHub<T> {
 }
 
 /** Exposes a shared `StateHub<T>` as a Chord JSON `Watchable<T>` on an object attempt via `self.writable` + `self.derive`. */
-export function watchHub<T extends JsonValue>(self: Self<GatewayPrincipal>, hub: StateHub<T>): Watchable<T> {
+export function watchHub<T extends JsonValue>(
+	self: Self<GatewayPrincipal>,
+	hub: Pick<StateHub<T>, "value" | "subscribe">,
+): Watchable<T> {
 	const writable = self.writable<T>(hub.value);
 	self.open(
 		async () => {
