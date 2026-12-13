@@ -106,7 +106,7 @@
 - [ ] **Web / Desktop**：暴露全局用量与费用统计看板（后端 [`runtime.globalUsage()`](../packages/core/src/runtime.ts) 已就绪）；支持会话重命名；让 Electron 主进程更新检查遵循 `/settings/network` 配置的代理策略。
 - [ ] **TUI**：支持 `!cmd`（执行并注入上下文）与 `!!cmd`（仅执行不注入）内联 Shell；补齐工作区/改动视图、自定义模型服务与 MCP 的增删改；评估启用 `pi-tui` 1.8.0 的 `TuiAltScreen`、鼠标滚轮与视口内搜索（`Ctrl+Shift+F`）。
 - [ ] **Mobile**：补齐 `runFailure` 后的 `chat.continue`、图片上传与后台任务状态查看。
-- [ ] **i18n 收尾**：清理英文模式下网关硬编码中文错误与顶级 `neko --help` 中文输出（见 [`AGENTS.md`](../AGENTS.md) 已知遗留）。
+- [ ] **i18n 收尾**：清理英文模式下网关硬编码中文错误与顶级 `neko --help` 中文输出（见[客户端开发约定](dev/clients.md#界面语言)）。
 
 ---
 

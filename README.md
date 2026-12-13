@@ -354,7 +354,7 @@ Conventions: Biome (tabs, double quotes, 120 columns); relative imports carry th
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — architecture, modules and development conventions (Chinese only)
+- [AGENTS.md](AGENTS.md) — development commands, conventions and topic guides (Chinese only)
 - [docs/README.md](docs/README.md) — documentation index
 - [docs/README.zh-CN.md](docs/README.zh-CN.md) — this documentation in Chinese
 - [docs/mobile/api-v1.md](docs/mobile/api-v1.md) — mobile JSON-RPC protocol (Chinese only)

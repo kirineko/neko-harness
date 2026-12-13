@@ -1,0 +1,57 @@
+---
+title: 模型、会话与工作区约定
+type: reference
+audience: [A2, A3]
+runs: no
+verified_on: 2026-12-13
+sources:
+  - packages/core/src/runtime.ts
+  - packages/core/src/credential-providers.ts
+  - packages/core/src/prompt/snapshots.ts
+  - packages/core/src/queued.ts
+  - packages/core/src/fork-point.ts
+  - packages/core/src/session-metadata.ts
+  - packages/core/src/workspace.ts
+  - packages/core/src/file-changes.ts
+---
+
+# 模型、会话与工作区约定
+
+文件名默认相对 `packages/core/src/`。事务、watch 与可选网关能力见 [Pi 运行时](pi-runtime.md)。
+
+## 模型与凭据
+
+- **目录**：`credential-providers.ts` 为浏览器安全的共享模块。内置 ID 全部保留。改 `envVar` / `fallbackEnvVars` 时用 `provider-settings.test.ts` 与 Pi `checkAuth` 对账。DeepSeek 默认启用且不可关闭。
+- **选择**：`listModels()` 查全量模型与能力；`listSelectableModels()` 只列已启用服务，`available` 表示可用性。凭据或自定义服务变化后刷新列表。
+- **新会话**：会话显式指定 > CLI `--model` > UI 保存值 > 配置 `defaultModel` > `DEFAULT_MODEL`。设默认时校验模型和服务启用状态；已保存的服务停用后不静默回退。
+- **准入**：输入、压缩、子 agent 启动、命名统一走 `guardProvider`。区分 `PROVIDER_DISABLED`、`PROVIDER_KEY_REQUIRED` 与 `PROVIDER_NOT_FOUND`，网关保留错误前缀。
+- **自定义服务**：`~/.neko/providers.json` 只存结构和环境变量名，禁止明文 `apiKey`。`WatchedJsonConfigFile` 负责原子写盘与热重载，损坏保留上次有效配置。显式删除服务也清理已保存的密钥。授权切换、ID 冲突与回退见[模型服务登录](model-login.md)。
+
+## 提示词、技能与排队
+
+- `prompt/` 按 `preamble`、`rules`、`project_context`、`skills`、`cwd` 组装。只读 `~/.agents/AGENTS.md` 和工作区根 `AGENTS.md`，不向上遍历。
+- 同名技能以工作区 `.agents/skills/<name>/SKILL.md` 优先于用户目录。常驻提示只放元数据。`/skill:<name>` 在 core 准入时展开，未知名称透传；前端只用 `chat.skills()` 补全。
+- 提交时准备资源快照，输入进入 transcript 后才激活。排队、拒绝、撤回不影响当前轮。同批以最后一个输入快照为准；工具轮复用会话快照，重启按磁盘重建。
+- `pi.inbox` 是排队依据。`projectQueued` 只投影用户输入，排除内部写入、任务报告、子 agent 轮次和计划决定。预览限长，不含图片数据或技能正文。
+- 忙时默认 `followUp`（回答后）；`steer` 在当前工具轮后放入。改单条引导是撤回再受理，使用 `steer:<原 requestId>` 并迁移快照；失败返回已撤回原文。列表以新投影为准。
+- `withdraw` 只在 `withdrawn` 时恢复文字草稿，不恢复图片。`abort` 撤回全部排队并中止运行。Web、TUI、移动端都在排队后操作单条引导或撤回。
+
+## 分叉与命名
+
+| 操作 | 必须保持的行为 |
+| --- | --- |
+| 用户消息分叉 | `before`，不含子 agent 轮次。原文回填草稿，不发送；图片不恢复，返回 `imagesDropped` |
+| 助手回答分叉 | 仅 `stopReason === "stop"`，`after` 保留回答，无草稿 |
+| 锚点校验 | 客户端共用 `forkAnchorOf`；服务端在复制事务内用 `resolveForkPoint` 重验，非法报 `FORK_POINT_INVALID` |
+| 状态继承 | 按锚点取模型、思考强度与子 agent 历史，不取最新值。仅保留源会话首条用户消息时继承当前标题 |
+| 重命名 | `normalizeManualTitle` 去控制字符、折叠空白，长度按 `MANUAL_TITLE_MAX_CHARS`。拒绝子 agent 与已归档会话；不改消息或排序 |
+| 自动命名 | 生成前和提交结果时都查 `titleLocked`。手动标题优先，已发生的 `namingUsage` 仍记账；前端规范化用 `rename.test.ts` 对拍 |
+
+Web 与 TUI 分叉入口须明确「只回退对话，不还原磁盘文件」。原会话不变，来源显示名称，不展示内部 ID。
+
+## 工作区
+
+- **登记**：统一走 `registerWorkspace(path, explicit)`。启动扫描已有会话与分叉跳过墓碑；显式添加、指定 cwd 新建和启动 `defaultCwd` 清除墓碑。目录与墓碑同次提交。
+- **移除**：按 `WORKSPACE_UNKNOWN` → `WORKSPACE_LAST` → `WORKSPACE_BUSY` 校验。只移除登记，不删文件、不归档会话。目录过滤墓碑路径，显式加回后恢复。Web 移除成功后才切换，启动目录和最后一个工作区不可移除。
+- **浏览**：根目录取会话 cwd，只收相对路径。复用 `WorkspaceFiles`、`relativeQuery` 和 `workspaceTarget`，保留 realpath 越界检查。遵循 gitignore，不列 `.git`，不跟随符号链接；受保护文件只见不读。目录子项超 `BROWSE_LIMITS.children` 标记 `limited`；底层枚举截断标记 `incomplete`。
+- **本次改动**：`ChangeTracker` 按 callId 配对成功的 `edit` / `write`，含子 agent 与 [Codemode 嵌套调用](tools.md)。不含 bash；`write` 缺旧内容时按整文件新增。revision 按成功次数累计，超 `CHANGE_LIMITS` 标记截断。

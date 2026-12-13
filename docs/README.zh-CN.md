@@ -357,7 +357,7 @@ pnpm neko serve      # 仅启动网关
 ## 更多文档
 
 - [docs/README.md](README.md)：文档索引
-- [AGENTS.md](../AGENTS.md)：架构、模块与开发约定
+- [AGENTS.md](../AGENTS.md)：开发命令、改动约束与专题导航
 - [README.md](../README.md)：英文版文档
 - [docs/mobile/api-v1.md](mobile/api-v1.md)：手机端 JSON-RPC 协议
 - [apps/mobile/README.md](../apps/mobile/README.md)：Flutter 测试版的开发与发版
