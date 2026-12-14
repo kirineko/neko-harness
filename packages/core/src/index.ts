@@ -389,6 +389,8 @@ export {
 } from "./workspace-files.ts";
 export {
 	GIT_LIMITS,
+	type GitBaseDiffResult,
+	type GitBaseStatus,
 	type GitCommitPromptCompleter,
 	type GitCommitResult,
 	type GitDiffResult,
@@ -401,3 +403,30 @@ export {
 	parsePorcelainV2Z,
 	WorkspaceGitService,
 } from "./workspace-git.ts";
+export {
+	toSubagentWorktreeView,
+	WorktreeError,
+	WorktreeManager,
+	type WorktreeManagerOptions,
+	WorktreesDoc,
+} from "./worktree-manager.ts";
+export {
+	isSubagentIsolation,
+	SUBAGENT_ISOLATIONS,
+	type SubagentIsolation,
+	type SubagentWorktreeView,
+	WORKTREE_ERROR_CODES,
+	WORKTREE_FALLBACK_REASONS,
+	WORKTREE_LIMITS,
+	WORKTREE_OUTCOMES,
+	WORKTREE_STATUSES,
+	type WorktreeApplyResult,
+	type WorktreeChangeSummary,
+	type WorktreeErrorCode,
+	type WorktreeFallbackReason,
+	type WorktreeMergeIntent,
+	type WorktreeOutcome,
+	type WorktreePreflightResult,
+	type WorktreeRecord,
+	type WorktreeStatus,
+} from "./worktree-types.ts";

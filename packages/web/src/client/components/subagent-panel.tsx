@@ -23,7 +23,8 @@ import { ImageReaderContext } from "./image-gallery";
 import { MessageList } from "./message-list";
 import { Icon } from "./primitives";
 import { ResizeHandle } from "./resize-handle";
-import { RoleBadge, RoundStatusPill } from "./subagent-cards";
+import { RoleBadge, RoundStatusPill, WorktreeBadge } from "./subagent-cards";
+import { SubagentWorktreeSection } from "./subagent-worktree-section";
 
 const OUTPUT_POLL_MS = 1500;
 
@@ -370,7 +371,27 @@ function Detail({
 						))}
 					</p>
 				)}
+				{!statusCollapsed &&
+					entry.worktree &&
+					entry.worktree.status !== "active" &&
+					entry.worktree.outcome !== "fallback_shared" && (
+						<div className="mt-1.5 pl-6.5">
+							<WorktreeBadge worktree={entry.worktree} />
+						</div>
+					)}
 			</header>
+			{entry.worktree && currentSessionId && (
+				<SubagentWorktreeSection
+					sessionId={currentSessionId}
+					agentId={entry.agentId}
+					worktree={entry.worktree}
+					active={active}
+					running={entry.activeRoundId !== null}
+					interactive={interactive}
+					planMode={parentView?.plan?.mode === "plan"}
+					reloadKey={`${entry.lastRoundId}:${entry.status}:${entry.roundCount}`}
+				/>
+			)}
 			{hasActivity && currentRound && (
 				<section className="max-h-[45vh] shrink-0 space-y-2.5 overflow-auto border-b border-sakura-100 bg-ink-50/60 px-4 py-2.5 text-xs">
 					{undelivered && (
@@ -639,6 +660,17 @@ export function SubagentPanel({
 								<span className="text-ink-400"> · </span>
 								{entry.title}
 							</span>
+							{entry.worktree?.status === "active" && (
+								<span
+									className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+										entry.worktree.outcome === "conflict" || entry.worktree.outcome === "branch_changed"
+											? "bg-sakura-100 text-sakura-900"
+											: "bg-tianyi-50 text-tianyi-800"
+									}`}
+								>
+									{t(`subagent.worktree.outcome.${entry.worktree.outcome}`)}
+								</span>
+							)}
 							{entry.approvalCount > 0 && (
 								<span className="shrink-0 rounded-full bg-sakura-100 px-1.5 text-xs font-medium text-sakura-900">
 									{t("subagent.approvals", { count: entry.approvalCount })}

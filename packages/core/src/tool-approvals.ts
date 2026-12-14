@@ -1297,7 +1297,9 @@ export class ToolApprovals {
 		const agent = conv ? await conv.agent(context) : undefined;
 		const parentConv = isSub ? await this.harness.conversation(parentId, context) : conv;
 		const parentAgent = parentConv ? await parentConv.agent(context) : agent;
-		const workspaceCwd = parentAgent?.cwd || agent?.cwd || "";
+		// Isolated subagents (e.g. Git worktree copies) must enforce workspace boundaries against their own `agent.cwd`
+		// rather than the parent's `cwd`, so in-copy edits follow normal rules while writes to the parent are `outside_workspace`.
+		const workspaceCwd = agent?.cwd || parentAgent?.cwd || "";
 
 		if (!isSub) {
 			return {

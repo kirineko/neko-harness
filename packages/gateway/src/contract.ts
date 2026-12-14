@@ -36,6 +36,12 @@ import {
 	PERMISSION_LIMITS,
 	PERMISSION_MODES,
 } from "@neko-harness/core/permissions";
+import {
+	SUBAGENT_ISOLATIONS,
+	WORKTREE_FALLBACK_REASONS,
+	WORKTREE_OUTCOMES,
+	WORKTREE_STATUSES,
+} from "@neko-harness/core/worktree-types";
 
 /** Every gateway service lives on the one host kind that serves it; the server id is verified through application info. */
 export const GatewayKind = hostKind("neko");
@@ -117,6 +123,25 @@ const usage = obj(
 	{ open: true },
 );
 
+export const SubagentWorktreeViewSchema = obj(
+	{
+		isolation: lit("worktree"),
+		worktreeId: opt(text),
+		branch: opt(text),
+		baseBranch: opt(nullableString),
+		baseCommit: opt(text),
+		status: opt(oneOf([...WORKTREE_STATUSES])),
+		outcome: oneOf([...WORKTREE_OUTCOMES]),
+		fallbackReason: opt(oneOf([...WORKTREE_FALLBACK_REASONS])),
+		files: opt(integer),
+		added: opt(integer),
+		removed: opt(integer),
+		conflictFiles: opt(arr(text)),
+		currentParentBranch: opt(nullableString),
+	},
+	{ open: true },
+);
+
 const SubagentReportSchema = obj(
 	{
 		kind: oneOf(["final", "progress", "blocked"]),
@@ -128,6 +153,7 @@ const SubagentReportSchema = obj(
 		status: oneOf(["running", "completed", "failed", "cancelled"]),
 		report: text,
 		truncated: opt(boolean),
+		worktree: opt(SubagentWorktreeViewSchema),
 	},
 	{ open: true },
 );
@@ -212,6 +238,7 @@ export const DelegationSchema = obj(
 		approvalCount: opt(integer),
 		historyThrough: opt(integer),
 		historyUsage: opt(usage),
+		worktree: opt(SubagentWorktreeViewSchema),
 	},
 	{ open: true },
 );
@@ -234,6 +261,7 @@ export const SubagentSummarySchema = obj(
 		createdAt: number,
 		historyThrough: opt(integer),
 		historyUsage: opt(usage),
+		worktree: opt(SubagentWorktreeViewSchema),
 	},
 	{ open: true },
 );
@@ -1010,6 +1038,73 @@ export const NekoSubagent = remote("neko.subagent", {
 
 export type NekoSubagent = ClientRef<typeof NekoSubagent>;
 
+export const GitBaseStatusSchema = obj(
+	{
+		baseCommit: text,
+		headOid: nullableString,
+		branch: nullableString,
+		detached: boolean,
+		files: arr(GitFileEntrySchema),
+		fileCount: integer,
+		added: integer,
+		removed: integer,
+		truncated: boolean,
+	},
+	{ open: true },
+);
+
+export const GitBaseDiffSchema = obj(
+	{
+		path: text,
+		scope: lit("base"),
+		kind: oneOf(["diff", "binary", "protected", "empty"]),
+		diff: text,
+		added: integer,
+		removed: integer,
+		truncated: boolean,
+		size: opt(integer),
+	},
+	{ open: true },
+);
+
+export const WorktreePreflightSchema = obj(
+	{
+		ok: boolean,
+		reason: opt(oneOf(["conflict", "branch_changed", "no_changes", "missing"])),
+		conflictFiles: arr(text),
+		currentBranch: nullableString,
+		baseBranch: nullableString,
+		files: integer,
+		added: integer,
+		removed: integer,
+	},
+	{ open: true },
+);
+
+export const WorktreeApplyResultSchema = obj(
+	{
+		applied: boolean,
+		alreadyApplied: opt(boolean),
+		outcome: oneOf([...WORKTREE_OUTCOMES]),
+		conflictFiles: arr(text),
+		files: integer,
+		added: integer,
+		removed: integer,
+		currentBranch: opt(nullableString),
+		baseBranch: opt(nullableString),
+	},
+	{ open: true },
+);
+
+export const WorktreeDiscardResultSchema = obj(
+	{
+		id: text,
+		status: oneOf([...WORKTREE_STATUSES]),
+		outcome: oneOf([...WORKTREE_OUTCOMES]),
+	},
+	{ open: true },
+);
+
 export const NekoChat = remote("neko.chat", {
 	version: 1,
 	params: { sessionId: paramStr, attachmentId: paramStr },
@@ -1069,6 +1164,11 @@ export const NekoChat = remote("neko.chat", {
 		),
 		gitCommit: method(obj({ message: str({ maxLength: 4096 }) }), GitCommitResultSchema),
 		gitGenerateCommitMessage: method(undefined, GitCommitMessageResultSchema),
+		subagentWorktreeStatus: method(obj({ agentId: text }), GitBaseStatusSchema),
+		subagentWorktreeDiff: method(obj({ agentId: text, path: text }), GitBaseDiffSchema),
+		subagentWorktreePreflight: method(obj({ agentId: text }), WorktreePreflightSchema),
+		subagentWorktreeApply: method(obj({ agentId: text }), WorktreeApplyResultSchema),
+		subagentWorktreeDiscard: method(obj({ agentId: text, force: opt(boolean) }), WorktreeDiscardResultSchema),
 		skills: method(undefined, arr(obj({ name: text, description: text, location: text, level }, { open: true }))),
 		jobOutput: method(obj({ jobId: text, since: opt(integer) }), JobOutputSchema),
 		sendRound: method(obj({ roundId: integer, message: text, key: text }), nil),
@@ -1304,6 +1404,7 @@ const profileFields = {
 	maxTurns: opt(integer),
 	model: opt(modelInput),
 	thinking: opt(thinking),
+	isolation: opt(oneOf([...SUBAGENT_ISOLATIONS])),
 };
 
 const policyFields = {
@@ -1884,6 +1985,12 @@ export type WireGitStatus = Static<typeof GitStatusSchema>;
 export type WireGitDiff = Static<typeof GitDiffSchema>;
 export type WireGitCommitResult = Static<typeof GitCommitResultSchema>;
 export type WireGitCommitMessageResult = Static<typeof GitCommitMessageResultSchema>;
+export type WireSubagentWorktreeView = Static<typeof SubagentWorktreeViewSchema>;
+export type WireGitBaseStatus = Static<typeof GitBaseStatusSchema>;
+export type WireGitBaseDiff = Static<typeof GitBaseDiffSchema>;
+export type WireWorktreePreflight = Static<typeof WorktreePreflightSchema>;
+export type WireWorktreeApplyResult = Static<typeof WorktreeApplyResultSchema>;
+export type WireWorktreeDiscardResult = Static<typeof WorktreeDiscardResultSchema>;
 export type NekoWorkspaces = ClientRef<typeof NekoWorkspaces>;
 export type NekoWorkspaceFiles = ClientRef<typeof NekoWorkspaceFiles>;
 export type NekoCredentials = ClientRef<typeof NekoCredentials>;

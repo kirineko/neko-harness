@@ -1,9 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionError, err, ok } from "@earendil-works/pi-durable/env";
 import { afterEach, describe, expect, it } from "vitest";
-import { type GitEnvProvider, GitExecError, GitRunner, resolveGitBinary } from "../src/git-ops.ts";
+import {
+	type GitEnvProvider,
+	GitExecError,
+	GitRunner,
+	resolveCommonGitDirSync,
+	resolveGitBinary,
+} from "../src/git-ops.ts";
 
 const tempDirs: string[] = [];
 
@@ -217,5 +223,97 @@ describe("GitRunner", () => {
 			await Promise.all([p1, p2, p3]);
 			expect(order).toEqual([1, 2, 3]);
 		}
+	});
+
+	it("shares one FIFO write lock across main repo, subdirectories, and linked worktrees via git-common-dir", async () => {
+		const root = await mkdtemp(join(tmpdir(), "neko-git-common-lock-"));
+		tempDirs.push(root);
+		const mainRepo = join(root, "main");
+		const mainGit = join(mainRepo, ".git");
+		const mainSub = join(mainRepo, "packages", "core");
+		const wtGitDir = join(mainGit, "worktrees", "agent-1");
+		const wtDir = join(root, "wt-agent-1");
+		const wtSub = join(wtDir, "packages", "core");
+		const submodGitDir = join(mainGit, "modules", "vendor");
+		const submodDir = join(mainRepo, "vendor");
+
+		await mkdir(mainSub, { recursive: true });
+		await mkdir(join(mainGit, "objects"), { recursive: true });
+		await writeFile(join(mainGit, "HEAD"), "ref: refs/heads/main\n");
+		await mkdir(wtGitDir, { recursive: true });
+		await writeFile(join(wtGitDir, "commondir"), "../..\n");
+		await mkdir(wtSub, { recursive: true });
+		await writeFile(join(wtDir, ".git"), `gitdir: ${wtGitDir}\n`);
+		await mkdir(join(submodGitDir, "objects"), { recursive: true });
+		await writeFile(join(submodGitDir, "HEAD"), "ref: refs/heads/main\n");
+		await mkdir(submodDir, { recursive: true });
+		await writeFile(join(submodDir, ".git"), `gitdir: ${submodGitDir}\n`);
+
+		const expectedCommon = await realpath(mainGit);
+		expect(resolveCommonGitDirSync(mainRepo)).toBe(expectedCommon);
+		expect(resolveCommonGitDirSync(mainSub)).toBe(expectedCommon);
+		expect(resolveCommonGitDirSync(wtDir)).toBe(expectedCommon);
+		expect(resolveCommonGitDirSync(wtSub)).toBe(expectedCommon);
+		expect(resolveCommonGitDirSync(mainGit)).toBe(expectedCommon);
+		expect(resolveCommonGitDirSync(submodDir)).toBe(await realpath(submodGitDir));
+		expect(resolveCommonGitDirSync(wtDir, { env: { GIT_DIR: wtGitDir } })).toBe(expectedCommon);
+
+		const runner = new GitRunner(() => ({ exec: async () => ok({ exitCode: 0 }) }));
+		const events: string[] = [];
+		const gate = Promise.withResolvers<void>();
+		const pMain = runner.withRepoWriteLock(mainSub, async () => {
+			events.push("main:start");
+			await gate.promise;
+			events.push("main:end");
+		});
+		const pWt = runner.withRepoWriteLock(wtSub, async () => {
+			events.push("wt:start");
+			events.push("wt:end");
+		});
+		const pSubmod = runner.withRepoWriteLock(submodDir, async () => {
+			events.push("submod:run");
+		});
+
+		await pSubmod;
+		expect(events).toEqual(["main:start", "submod:run"]);
+		gate.resolve();
+		await Promise.all([pMain, pWt]);
+		expect(events).toEqual(["main:start", "submod:run", "main:end", "wt:start", "wt:end"]);
+	});
+
+	it("caches git rev-parse --git-common-dir for exotic layouts like core.worktree", async () => {
+		const root = await mkdtemp(join(tmpdir(), "neko-git-common-cache-"));
+		tempDirs.push(root);
+		const customWorktree = join(root, "detached-tree");
+		const externalGitDir = join(root, "external.git");
+		await mkdir(customWorktree, { recursive: true });
+		await mkdir(join(externalGitDir, "objects"), { recursive: true });
+		await writeFile(join(externalGitDir, "HEAD"), "ref: refs/heads/main\n");
+
+		const runner = new GitRunner(() => ({
+			exec: async (_command, options, ctx) => {
+				options?.onOutput?.(`${externalGitDir}\n`, ctx, { stream: "stdout" });
+				return ok({ exitCode: 0 });
+			},
+		}));
+
+		const resolved = await runner.resolveCommonGitDir(customWorktree);
+		expect(resolved).toBe(await realpath(externalGitDir));
+
+		const order: string[] = [];
+		const gate = Promise.withResolvers<void>();
+		const p1 = runner.withRepoWriteLock(customWorktree, async () => {
+			order.push("tree:start");
+			await gate.promise;
+			order.push("tree:end");
+		});
+		const p2 = runner.withRepoWriteLock(externalGitDir, async () => {
+			order.push("gitdir:run");
+		});
+		await Promise.resolve();
+		expect(order).toEqual(["tree:start"]);
+		gate.resolve();
+		await Promise.all([p1, p2]);
+		expect(order).toEqual(["tree:start", "tree:end", "gitdir:run"]);
 	});
 });

@@ -60,7 +60,7 @@ it("sends a provider-compatible object schema on ordinary DeepSeek messages thro
 		for (const schema of schemas) {
 			expect(schema.additionalProperties).toBe(false);
 			expect(schema.properties).toMatchObject({
-				action: { type: "string", enum: ["create", "continue", "list", "wait", "result", "stop", "send"] },
+				action: { type: "string", enum: ["create", "continue", "list", "wait", "result", "stop", "send", "resolve"] },
 				type: { type: "string" },
 				agentId: { type: "string" },
 			});

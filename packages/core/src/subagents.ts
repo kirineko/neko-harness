@@ -31,10 +31,23 @@ import { MCP_EXTENSION_NAME, TOOL_SEARCH_EXTENSION_NAME } from "./mcp-tools.ts";
 import { PLAN_CODER_BLOCKED, PlanDoc } from "./plan-doc.ts";
 import type { UsageTotals } from "./projection.ts";
 import type { Profile, RoleStore } from "./subagent-profiles.ts";
-import { boundedReport, type SubagentReport, subagentReportPrompt } from "./subagent-report.ts";
+import {
+	boundedReport,
+	formatWorktreeReportLine,
+	type SubagentReport,
+	subagentReportPrompt,
+} from "./subagent-report.ts";
 import { SUBAGENT_READ_TOOLS, type SubagentBase } from "./subagent-tools.ts";
 import { emptySubagentUsage, subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 import { cancelRoundApprovals } from "./tool-approvals.ts";
+import { toSubagentWorktreeView, WorktreeError, type WorktreeManager } from "./worktree-manager.ts";
+import {
+	type SubagentIsolation,
+	type SubagentWorktreeView,
+	WORKTREE_FALLBACK_REASONS,
+	WORKTREE_OUTCOMES,
+	WORKTREE_STATUSES,
+} from "./worktree-types.ts";
 
 export type SubagentRole = SubagentBase;
 
@@ -70,6 +83,7 @@ export type Delegation = {
 	approvalCount?: number;
 	historyThrough?: number;
 	historyUsage?: UsageTotals;
+	worktree?: SubagentWorktreeView;
 };
 
 export type SubagentIdentity = {
@@ -82,6 +96,9 @@ export type SubagentIdentity = {
 	title: string;
 	createdAt: number;
 	activeRoundId: number | null;
+	isolation?: SubagentIsolation;
+	worktreeId?: string;
+	worktree?: SubagentWorktreeView;
 };
 
 export type SubagentSummary = {
@@ -101,6 +118,7 @@ export type SubagentSummary = {
 	createdAt: number;
 	historyThrough?: number;
 	historyUsage?: UsageTotals;
+	worktree?: SubagentWorktreeView;
 };
 
 export const agentIdFor = (childId: number) => `agent-${childId}`;
@@ -130,6 +148,8 @@ export const SubagentDoc = defineDoc<{
 	prompt?: string;
 	allowed?: string[];
 	parentId: number | null;
+	isolation?: SubagentIsolation;
+	worktreeId?: string;
 }>({
 	kind: "app.neko.subagent",
 	checkpointWhen: () => false,
@@ -288,6 +308,7 @@ export function summarizeSubagents(
 			...(first.historyThrough !== undefined
 				? { historyThrough: first.historyThrough, historyUsage: first.historyUsage }
 				: {}),
+			...((identity?.worktree ?? last.worktree) ? { worktree: identity?.worktree ?? last.worktree } : {}),
 		};
 	});
 }
@@ -382,7 +403,7 @@ export async function releaseAndWakeSlots(tx: Tx, freedTaskId?: number): Promise
 
 type RoundInput = { parentId: number; childId: number; taskId: number; task: string; cwd: string };
 type RoundState = { phase: "admission" | "deliver" | "settle" };
-type RoundResult = { status: "completed" | "failed" | "cancelled"; report: string };
+type RoundResult = { status: "completed" | "failed" | "cancelled"; report: string; worktree?: SubagentWorktreeView };
 
 type SubagentParkCheckpoint = {
 	runnerId: number;
@@ -446,6 +467,10 @@ const actionParameters = union([
 		cursor: opt(int({ minimum: 0 })),
 		limit: opt(int({ minimum: 1, maximum: 100 })),
 	}),
+	obj({
+		action: lit("resolve"),
+		agentId: str({ minLength: 1 }),
+	}),
 ]);
 
 const isActionParameters = compile(actionParameters).check;
@@ -454,7 +479,7 @@ const isActionParameters = compile(actionParameters).check;
 // validation local so invalid combinations cannot reach the admission transaction.
 const parameters = obj({
 	action: opt(
-		StringEnum(["create", "continue", "list", "wait", "result", "stop", "send"], {
+		StringEnum(["create", "continue", "list", "wait", "result", "stop", "send", "resolve"], {
 			description: "Defaults to create.",
 		}),
 	),
@@ -464,7 +489,12 @@ const parameters = obj({
 	roundIds: opt(roundIds),
 	policy,
 	type: opt(str({ description: "Required for create only: a role id from the available list in the system prompt." })),
-	agentId: opt(str({ description: "Required for continue only; use an ID returned by create/list." })),
+	agentId: opt(
+		str({
+			description:
+				"Required for continue and resolve; use an ID returned by create/list (resolve cleans up a conflicted isolated copy after you merge its changes into the main workspace).",
+		}),
+	),
 	title: opt(str({ minLength: 1, maxLength: 80, description: "Required for create/continue: a short label." })),
 	task: opt(
 		str({
@@ -478,9 +508,28 @@ const parameters = obj({
 	limit: opt(int({ minimum: 1, maximum: 100, description: "List page size only." })),
 });
 
+const worktreeViewSchema = opt(
+	obj({
+		isolation: lit("worktree"),
+		worktreeId: opt(str()),
+		branch: opt(str()),
+		baseBranch: opt(union([str(), nul()])),
+		baseCommit: opt(str()),
+		status: opt(oneOf([...WORKTREE_STATUSES])),
+		outcome: oneOf([...WORKTREE_OUTCOMES]),
+		fallbackReason: opt(oneOf([...WORKTREE_FALLBACK_REASONS])),
+		files: opt(int()),
+		added: opt(int()),
+		removed: opt(int()),
+		conflictFiles: opt(arr(str())),
+		currentParentBranch: opt(union([str(), nul()])),
+	}),
+);
+
 const structuredOutputSchema = union([
-	obj({ agentId: str(), roundId: int(), status: str() }),
+	obj({ agentId: str(), roundId: int(), status: str(), worktree: worktreeViewSchema }),
 	obj({ roundId: int(), queued: lit(true) }),
+	obj({ agentId: str(), resolved: lit(true), worktree: worktreeViewSchema }),
 	obj({
 		rounds: arr(
 			obj({
@@ -488,6 +537,7 @@ const structuredOutputSchema = union([
 				roundId: int(),
 				status: oneOf(["queued", "running", "completed", "failed", "cancelled"]),
 				report: union([str(), nul()]),
+				worktree: worktreeViewSchema,
 			}),
 		),
 		early: bool(),
@@ -497,6 +547,7 @@ const structuredOutputSchema = union([
 		roundId: int(),
 		status: oneOf(["completed", "failed", "cancelled"]),
 		report: str(),
+		worktree: worktreeViewSchema,
 	}),
 	obj({
 		items: arr(
@@ -515,6 +566,7 @@ const structuredOutputSchema = union([
 				taskTitle: str(),
 				approvalCount: int(),
 				createdAt: num(),
+				worktree: worktreeViewSchema,
 			}),
 		),
 		next: union([int(), nul()]),
@@ -532,11 +584,12 @@ function formatRoundOutcome(
 					status: outcome.status === "aborted" ? "cancelled" : "failed",
 					report: `Subagent ${outcome.status}`,
 				};
+	const wtLine = result.worktree ? `\n${formatWorktreeReportLine(result.worktree)}` : "";
 	return {
 		output: [
 			{
 				type: "text",
-				text: `Agent: ${cp.agentId}\nStatus: ${result.status}\n${result.report || "Subagent completed without a text report."}`,
+				text: `Agent: ${cp.agentId}\nStatus: ${result.status}\n${result.report || "Subagent completed without a text report."}${wtLine}`,
 			},
 		],
 		isError: result.status !== "completed",
@@ -574,7 +627,8 @@ function roundsOutcome(rounds: readonly Delegation[], early: boolean): ToolExecu
 		.map((r) => {
 			const head = `Round ${r.taskId} · ${r.agentId ?? agentIdFor(r.childId)} · ${r.status}`;
 			const body = r.report?.trim() || (activeRound(r) ? "(still running; no report yet)" : "(no report)");
-			return `${head}\n${body}`;
+			const wtLine = r.worktree ? `\n${formatWorktreeReportLine(r.worktree)}` : "";
+			return `${head}\n${body}${wtLine}`;
 		})
 		.join("\n\n");
 	const interrupted = early && rounds.some(activeRound);
@@ -586,6 +640,7 @@ function roundsOutcome(rounds: readonly Delegation[], early: boolean): ToolExecu
 				roundId: r.taskId,
 				status: r.status,
 				report: r.report,
+				...(r.worktree ? { worktree: r.worktree } : {}),
 			})),
 			early: interrupted,
 		},
@@ -649,6 +704,14 @@ export async function sendRound(
 	}, ctx);
 }
 
+export type SubagentAutoApplyMode = "all" | "non_sensitive" | "none";
+
+export type SubagentWorktreeHooks = {
+	readonly getWorktrees: () => WorktreeManager;
+	/** Determines whether a completed isolated subagent round may auto-apply changes to the parent workspace. */
+	readonly canAutoApply: (parentId: ConversationId, context: Context) => Promise<SubagentAutoApplyMode>;
+};
+
 export function createSubagentExtension(
 	prepare: (id: ConversationId, requestId: string, cwd: string) => Promise<void>,
 	discard: (id: ConversationId, requestId: string) => void,
@@ -663,14 +726,22 @@ export function createSubagentExtension(
 		level: NonNullable<Profile["thinking"]>,
 		explicit: boolean,
 	) => NonNullable<Profile["thinking"]>,
+	worktreeHooks?: SubagentWorktreeHooks,
 ): Extension {
-	const finish = async (tx: Tx, input: RoundInput, status: RoundResult["status"], report: string) => {
+	const finish = async (
+		tx: Tx,
+		input: RoundInput,
+		status: RoundResult["status"],
+		report: string,
+		worktreeView?: SubagentWorktreeView,
+	) => {
 		await cancelRoundApprovals(tx, input.parentId as ConversationId, input.taskId);
 		const round = (await tx.doc(DelegationsDoc, input.parentId as ConversationId)).items.find(
 			(r) => r.taskId === input.taskId,
 		)!;
 		round.status = status;
 		round.report = report;
+		if (worktreeView) round.worktree = JSON.parse(JSON.stringify(worktreeView)) as SubagentWorktreeView;
 		round.endedAt ??= Date.now();
 		round.usageEnd = JSON.parse(JSON.stringify(await tx.doc(UsageDoc, input.childId as ConversationId)));
 		round.roundUsage = round.usageStart
@@ -681,6 +752,9 @@ export function createSubagentExtension(
 		const identity = (await tx.doc(SubagentsDoc, input.parentId as ConversationId)).items.find(
 			(a) => a.childId === input.childId,
 		);
+		if (identity && worktreeView) {
+			identity.worktree = JSON.parse(JSON.stringify(worktreeView)) as SubagentWorktreeView;
+		}
 		const live = await tx.doc(LiveDoc, input.childId as ConversationId);
 		if (identity?.activeRoundId === input.taskId && live.run === undefined && !live.compactions?.length) {
 			identity.activeRoundId = null;
@@ -785,6 +859,41 @@ export function createSubagentExtension(
 				}
 				await child.waitForIdle(ctx);
 				await cleanup?.(input.parentId as ConversationId, input.taskId);
+				const identitySnap = (await runtime.snapshot(SubagentsDoc, input.parentId as ConversationId, ctx))?.items.find(
+					(a) => a.childId === input.childId,
+				);
+				let worktreeView: SubagentWorktreeView | undefined = identitySnap?.worktree;
+				let worktreeNote = "";
+				if (identitySnap?.worktreeId && worktreeHooks) {
+					const isCompleted = settled.status === "done" && settled.type === "input";
+					const autoApplyMode: SubagentAutoApplyMode = isCompleted
+						? await worktreeHooks.canAutoApply(input.parentId as ConversationId, ctx).catch(() => "none")
+						: "none";
+					const settleMode =
+						autoApplyMode === "all" ? "apply" : autoApplyMode === "non_sensitive" ? "apply_non_sensitive" : "review";
+					try {
+						const wtManager = worktreeHooks.getWorktrees();
+						await wtManager.settleOrApply(identitySnap.worktreeId, {
+							mode: settleMode,
+							roundId: input.taskId,
+							...(ctx.abortSignal ? { signal: ctx.abortSignal } : {}),
+						});
+						const latestRec = await wtManager.get(identitySnap.worktreeId);
+						if (latestRec) {
+							worktreeView = toSubagentWorktreeView(latestRec);
+							if (latestRec.outcome === "conflict" && autoApplyMode !== "none") {
+								const excerpt = await wtManager
+									.conflictExcerpt(latestRec.id, latestRec.conflictFiles ?? [], ctx.abortSignal)
+									.catch(() => "");
+								if (excerpt) {
+									worktreeNote = `\n\n[Conflict diff from isolated copy (merge into main workspace with edit/write, then call subagent action="resolve" agentId="${identitySnap.agentId}")]\n${excerpt}`;
+								}
+							}
+						}
+					} catch (wtError) {
+						worktreeNote = `\n[Isolated copy settlement warning: ${wtError instanceof Error ? wtError.message : String(wtError)}]`;
+					}
+				}
 				await runtime.commit(async (tx) => {
 					let report = "";
 					let status: RoundResult["status"] = "failed";
@@ -810,25 +919,41 @@ export function createSubagentExtension(
 						status = settled.reason === "aborted" ? "cancelled" : "failed";
 						report = `Subagent ${status}: ${settled.reason}`;
 					}
-					await finish(tx, input, status, report);
-					return { status: "terminal", outcome: { status: "completed", result: { status, report } } };
+					if (worktreeNote) report = `${report}${worktreeNote}`;
+					await finish(tx, input, status, report, worktreeView);
+					const result: RoundResult = { status, report, ...(worktreeView ? { worktree: worktreeView } : {}) };
+					return { status: "terminal", outcome: { status: "completed", result } };
 				}, ctx);
 			},
 		},
 		abort: async (task, runtime, ctx) => {
 			const input = task.input;
 			let own = false;
+			let worktreeId: string | undefined;
 			await runtime.commit(async (tx) => {
-				own = (await tx.doc(SubagentsDoc, input.parentId as ConversationId)).items.some(
-					(a) => a.childId === input.childId && a.activeRoundId === input.taskId,
+				const identity = (await tx.doc(SubagentsDoc, input.parentId as ConversationId)).items.find(
+					(a) => a.childId === input.childId,
 				);
+				own = identity?.activeRoundId === input.taskId;
+				worktreeId = identity?.worktreeId;
 			}, ctx);
+			let worktreeView: SubagentWorktreeView | undefined;
 			if (own) {
 				await (await runtime.conversation(input.childId as ConversationId, ctx))?.abort(ctx);
 				await cleanup?.(input.parentId as ConversationId, input.taskId);
+				if (worktreeId && worktreeHooks) {
+					try {
+						const wtManager = worktreeHooks.getWorktrees();
+						await wtManager.settleOrApply(worktreeId, { mode: "review", roundId: input.taskId });
+						const latestRec = await wtManager.get(worktreeId);
+						if (latestRec) worktreeView = toSubagentWorktreeView(latestRec);
+					} catch {
+						// Best-effort checkpoint/review on abort; never block cancellation.
+					}
+				}
 			}
 			await runtime.commit(async (tx) => {
-				await finish(tx, input, "cancelled", "Subagent cancelled");
+				await finish(tx, input, "cancelled", "Subagent cancelled", worktreeView);
 				return { status: "terminal", outcome: { status: "aborted" } };
 			}, ctx);
 		},
@@ -922,6 +1047,40 @@ export function createSubagentExtension(
 						return {
 							output: [{ type: "text", text: "Message queued" }],
 							structuredOutput: { roundId: args.roundId, queued: true },
+						};
+					}
+					if (args.action === "resolve") {
+						if (!worktreeHooks) throw new Error("Isolated copy management is unavailable.");
+						const autoApplyMode = await worktreeHooks.canAutoApply(api.conversationId, context);
+						if (autoApplyMode === "none") {
+							throw new Error(
+								"WORKTREE_FAILED: Automatic conflict resolution is disabled in the current permission or Plan mode; ask the user to review in the UI.",
+							);
+						}
+						const ident = (await api.snapshot(SubagentsDoc, api.conversationId, context))?.items.find(
+							(a) => a.agentId === args.agentId,
+						);
+						if (!ident) throw new Error("Unknown subagent or it belongs to another conversation.");
+						if (ident.activeRoundId !== null) throw new Error("Subagent is still running; resolve only when idle.");
+						if (!ident.worktreeId) throw new Error("Subagent does not have an isolated copy.");
+						const resolvedRec = await worktreeHooks.getWorktrees().markResolved(ident.worktreeId, {
+							requireNonSensitive: autoApplyMode === "non_sensitive",
+							...(context.abortSignal ? { signal: context.abortSignal } : {}),
+						});
+						const view = toSubagentWorktreeView(resolvedRec);
+						await api.commit(async (tx) => {
+							const identities = await tx.doc(SubagentsDoc, api.conversationId);
+							const item = identities.items.find((a) => a.agentId === args.agentId);
+							if (item) item.worktree = JSON.parse(JSON.stringify(view)) as SubagentWorktreeView;
+							const delDoc = await tx.doc(DelegationsDoc, api.conversationId);
+							const lastRound = [...delDoc.items]
+								.reverse()
+								.find((r) => r.agentId === args.agentId && r.historyThrough === undefined);
+							if (lastRound) lastRound.worktree = JSON.parse(JSON.stringify(view)) as SubagentWorktreeView;
+						}, context);
+						return {
+							output: [{ type: "text", text: `Resolved and cleaned up isolated copy for ${args.agentId}.` }],
+							structuredOutput: { agentId: args.agentId, resolved: true, worktree: view },
 						};
 					}
 					if (args.action === "wait" || args.action === "result" || args.action === "stop") {
@@ -1023,124 +1182,221 @@ export function createSubagentExtension(
 							? (resolveThinking?.(model, requestedThinking, profile?.thinking !== undefined) ?? requestedThinking)
 							: requestedThinking;
 
-					const round = await api.commit(async (tx) => {
-						const rounds = await refreshDelegations(tx, api.conversationId);
-						const receipt = rounds.find((r) => r.taskId === api.taskId);
-						if (receipt?.runnerId !== undefined) return receipt;
-						const settings = await tx.doc(OrchestrationDoc);
-						if (!settings.enabled) throw new Error("Delegation disabled");
-						const identities = await tx.doc(SubagentsDoc, api.conversationId);
-						let identity: SubagentIdentity | undefined;
-						// A coder writes files, so plan mode must not start or resume one; a started round is not re-checked.
-						const planning = !receipt && (await tx.doc(PlanDoc, api.conversationId)).mode === "plan";
-						if (planning && args.action !== "continue" && profile?.base === "coder")
-							throw new Error(PLAN_CODER_BLOCKED);
-						if (args.action === "continue") {
-							identity = identities.items.find((a) => a.agentId === args.agentId);
-							if (!identity) throw new Error("Unknown subagent or it belongs to another conversation.");
-							const info = await tx.doc(SubagentDoc, identity.childId as ConversationId);
-							if (info.parentId !== api.conversationId || info.role !== identity.role)
-								throw new Error("Subagent ownership mismatch.");
-							if (planning && identity.role === "coder") throw new Error(PLAN_CODER_BLOCKED);
-							if (identity.activeRoundId !== null) throw new Error("Subagent is busy; continue only when idle.");
-						} else if (receipt) {
-							identity = identities.items.find((a) => a.childId === receipt.childId);
+					// Prepare isolated Git worktree (or fallback to shared if non-Git / unborn / git_unavailable) BEFORE commit.
+					let createdWorktree: Awaited<ReturnType<WorktreeManager["createSubagentWorktree"]>> | undefined;
+					let worktreeViewForRound: SubagentWorktreeView | undefined;
+					let effectiveTask = args.task;
+					if (!accepted && worktreeHooks) {
+						const preSettings = await api.snapshot(OrchestrationDoc, context);
+						const prePlan = (await api.snapshot(PlanDoc, api.conversationId, context))?.mode === "plan";
+						if (args.action !== "continue") {
+							const wantsWorktree = profile?.base === "coder" && profile?.isolation === "worktree";
+							if (wantsWorktree && preSettings?.enabled !== false && !prePlan && agent.cwd) {
+								try {
+									createdWorktree = await worktreeHooks.getWorktrees().createSubagentWorktree({
+										agentId: `wt-${api.taskId}`,
+										parentSessionId: api.conversationId,
+										childId: 0,
+										parentWorkspaceRoot: agent.cwd,
+										...(context.abortSignal ? { signal: context.abortSignal } : {}),
+									});
+									worktreeViewForRound = toSubagentWorktreeView(createdWorktree);
+								} catch (wtError) {
+									if (wtError instanceof WorktreeError && wtError.fallbackReason) {
+										worktreeViewForRound = {
+											isolation: "worktree",
+											outcome: "fallback_shared",
+											fallbackReason: wtError.fallbackReason,
+										};
+									} else {
+										throw wtError;
+									}
+								}
+							}
+						} else if (previous?.worktreeId) {
+							if (preSettings?.enabled === false) throw new Error("Delegation disabled");
+							if (prePlan && previous.role === "coder") throw new Error(PLAN_CODER_BLOCKED);
+							if (previous.activeRoundId !== null) throw new Error("Subagent is busy; continue only when idle.");
+							const prep = await worktreeHooks
+								.getWorktrees()
+								.ensureForContinue(previous.worktreeId, context.abortSignal);
+							worktreeViewForRound = toSubagentWorktreeView(prep.record);
+							const notices: string[] = [];
+							if (prep.baseSyncConflicts.length > 0) {
+								const files = prep.baseSyncConflicts.join(", ");
+								notices.push(
+									`Parent branch "${prep.record.baseBranch ?? "main"}" diverged with conflicts on ${files}; your isolated copy kept your previous branch state without auto-merging those files.`,
+								);
+							}
+							if (prep.existingConflicts.length > 0) {
+								const files = prep.existingConflicts.join(", ");
+								notices.push(
+									`Previous auto-apply to the main directory conflicted on: ${files}. Your isolated copy was kept as-is without auto-merging main; adjust your edits inside your isolated copy or report what needs reconciliation.`,
+								);
+							}
+							if (prep.existingBranchMismatch) {
+								notices.push(
+									`Main directory is on branch "${prep.existingBranchMismatch.current ?? "detached HEAD"}" instead of baseline "${prep.existingBranchMismatch.base ?? "detached HEAD"}", so previous changes were not applied automatically.`,
+								);
+							}
+							if (notices.length > 0) {
+								effectiveTask = `[Worktree note: ${notices.join(" ")}]\n\n${args.task}`;
+							}
 						}
-						const existing = identity
-							? undefined
-							: (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
-						const child = identity ? await tx.conversation(identity.childId as ConversationId) : existing;
-						if (!identity) {
-							const created =
-								child ?? (await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } }));
-							const role = profile!.base;
-							const codemode = (await tx.doc(CodemodeDoc, api.conversationId)).mode;
-							(await tx.doc(CodemodeDoc, created.id)).mode = codemode;
-							// The parent's offered tools can be narrowed to codemode; the child starts from everything enabled.
-							const enabled = enabledTools(agent);
-							await configure(tx, created.id, {
-								model,
-								thinkingLevel,
-								cwd: agent.cwd,
-								// The parent's turn limit, set from the configuration when it was created.
-								maxTurns: profile?.maxTurns ?? agent.maxTurns ?? null,
-								extensions: agent.extensions.filter(
-									(e) =>
-										!MAIN_ONLY_EXTENSIONS.has(e.name) &&
-										(role === "coder" || (e.name !== MCP_EXTENSION_NAME && e.name !== TOOL_SEARCH_EXTENSION_NAME)),
-								),
-								modelTools:
-									codemode === "only"
-										? agentChangeFor({ plan: "normal", codemode, role: "subagent" }).modelTools
-										: { add: [report] },
-								tools: [
-									report,
-									...enabled.filter(
-										(t) =>
-											t.name !== "report_progress" &&
-											t.name !== "subagent" &&
-											(!profile?.tools || profile.tools.includes(t.name)) &&
-											!MAIN_ONLY_TOOLS.has(t.name) &&
-											(role === "coder" || READ_TOOLS.has(t.name) || (role === "explore" && t.name === "bash")),
+					}
+
+					let round: Delegation;
+					try {
+						round = await api.commit(async (tx) => {
+							const rounds = await refreshDelegations(tx, api.conversationId);
+							const receipt = rounds.find((r) => r.taskId === api.taskId);
+							if (receipt?.runnerId !== undefined) return receipt;
+							const settings = await tx.doc(OrchestrationDoc);
+							if (!settings.enabled) throw new Error("Delegation disabled");
+							const identities = await tx.doc(SubagentsDoc, api.conversationId);
+							let identity: SubagentIdentity | undefined;
+							// A coder writes files, so plan mode must not start or resume one; a started round is not re-checked.
+							const planning = !receipt && (await tx.doc(PlanDoc, api.conversationId)).mode === "plan";
+							if (planning && args.action !== "continue" && profile?.base === "coder")
+								throw new Error(PLAN_CODER_BLOCKED);
+							if (args.action === "continue") {
+								identity = identities.items.find((a) => a.agentId === args.agentId);
+								if (!identity) throw new Error("Unknown subagent or it belongs to another conversation.");
+								const info = await tx.doc(SubagentDoc, identity.childId as ConversationId);
+								if (info.parentId !== api.conversationId || info.role !== identity.role)
+									throw new Error("Subagent ownership mismatch.");
+								if (planning && identity.role === "coder") throw new Error(PLAN_CODER_BLOCKED);
+								if (identity.activeRoundId !== null) throw new Error("Subagent is busy; continue only when idle.");
+							} else if (receipt) {
+								identity = identities.items.find((a) => a.childId === receipt.childId);
+							}
+							const existing = identity
+								? undefined
+								: (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+							const child = identity ? await tx.conversation(identity.childId as ConversationId) : existing;
+							if (!identity) {
+								const created =
+									child ?? (await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } }));
+								const role = profile!.base;
+								const effectiveChildCwd = createdWorktree?.effectiveCwd ?? agent.cwd;
+								const effectiveIsolation: SubagentIsolation = createdWorktree
+									? "worktree"
+									: (profile?.isolation ?? "shared");
+								const codemode = (await tx.doc(CodemodeDoc, api.conversationId)).mode;
+								(await tx.doc(CodemodeDoc, created.id)).mode = codemode;
+								// The parent's offered tools can be narrowed to codemode; the child starts from everything enabled.
+								const enabled = enabledTools(agent);
+								await configure(tx, created.id, {
+									model,
+									thinkingLevel,
+									cwd: effectiveChildCwd,
+									// The parent's turn limit, set from the configuration when it was created.
+									maxTurns: profile?.maxTurns ?? agent.maxTurns ?? null,
+									extensions: agent.extensions.filter(
+										(e) =>
+											!MAIN_ONLY_EXTENSIONS.has(e.name) &&
+											(role === "coder" || (e.name !== MCP_EXTENSION_NAME && e.name !== TOOL_SEARCH_EXTENSION_NAME)),
 									),
-								],
-							});
-							Object.assign(await tx.doc(SubagentDoc, created.id), {
-								role,
+									modelTools:
+										codemode === "only"
+											? agentChangeFor({ plan: "normal", codemode, role: "subagent" }).modelTools
+											: { add: [report] },
+									tools: [
+										report,
+										...enabled.filter(
+											(t) =>
+												t.name !== "report_progress" &&
+												t.name !== "subagent" &&
+												(!profile?.tools || profile.tools.includes(t.name)) &&
+												!MAIN_ONLY_TOOLS.has(t.name) &&
+												(role === "coder" || READ_TOOLS.has(t.name) || (role === "explore" && t.name === "bash")),
+										),
+									],
+								});
+								Object.assign(await tx.doc(SubagentDoc, created.id), {
+									role,
+									parentId: api.conversationId,
+									prompt: profile!.prompt,
+									...(profile?.tools ? { allowed: profile.tools } : {}),
+									...(effectiveIsolation === "worktree" ? { isolation: "worktree" as const } : {}),
+									...(createdWorktree ? { worktreeId: createdWorktree.id } : {}),
+								});
+								identity = {
+									agentId: agentIdFor(created.id),
+									profileId: profileId!,
+									parentId: api.conversationId,
+									childId: created.id,
+									role,
+									cwd: effectiveChildCwd ?? "",
+									title: args.title,
+									createdAt: Date.now(),
+									activeRoundId: null,
+									...(effectiveIsolation === "worktree" ? { isolation: "worktree" as const } : {}),
+									...(createdWorktree ? { worktreeId: createdWorktree.id } : {}),
+									...(worktreeViewForRound
+										? { worktree: JSON.parse(JSON.stringify(worktreeViewForRound)) as SubagentWorktreeView }
+										: {}),
+								};
+								identities.items.push(identity);
+							} else if (worktreeViewForRound) {
+								identity.worktree = JSON.parse(JSON.stringify(worktreeViewForRound)) as SubagentWorktreeView;
+							}
+							const roundWorktree = worktreeViewForRound ?? identity.worktree;
+							const record: Delegation = receipt ?? {
 								parentId: api.conversationId,
-								prompt: profile!.prompt,
-								...(profile?.tools ? { allowed: profile.tools } : {}),
-							});
-							identity = {
-								agentId: agentIdFor(created.id),
-								profileId: profileId!,
-								parentId: api.conversationId,
-								childId: created.id,
-								role,
-								cwd: agent.cwd ?? "",
+								background: args.mode === "background" || (args.mode === "default" && settings.mode === "background"),
+								taskId: api.taskId,
+								callId: api.callId,
+								childId: identity.childId,
+								agentId: identity.agentId,
+								round: rounds.filter((r) => r.childId === identity!.childId).length + 1,
+								role: identity.role,
+								...(identity.profileId ? { profileId: identity.profileId } : {}),
 								title: args.title,
 								createdAt: Date.now(),
-								activeRoundId: null,
+								startedAt: null,
+								endedAt: null,
+								status: "queued",
+								report: null,
+								...(roundWorktree
+									? { worktree: JSON.parse(JSON.stringify(roundWorktree)) as SubagentWorktreeView }
+									: {}),
 							};
-							identities.items.push(identity);
+							identities.items.find((a) => a.agentId === identity!.agentId)!.activeRoundId = api.taskId;
+							const runner = await tx.createTask(
+								RoundTask,
+								{
+									parentId: api.conversationId,
+									childId: identity.childId,
+									taskId: api.taskId,
+									task: effectiveTask,
+									cwd: identity.cwd || agent.cwd || "",
+								},
+								record.background
+									? { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true }
+									: { ownership: { kind: "task", taskId: api.taskId } },
+							);
+							record.runnerId = runner;
+							const doc = await tx.doc(DelegationsDoc, api.conversationId);
+							if (receipt) Object.assign(doc.items.find((r) => r.taskId === receipt.taskId)!, record);
+							else doc.items.push(record);
+							return JSON.parse(JSON.stringify(record)) as Delegation;
+						}, context);
+					} catch (commitError) {
+						if (createdWorktree && worktreeHooks) {
+							await worktreeHooks
+								.getWorktrees()
+								.compensateFailedCreate(createdWorktree.id)
+								.catch(() => {});
 						}
-						const record: Delegation = receipt ?? {
-							parentId: api.conversationId,
-							background: args.mode === "background" || (args.mode === "default" && settings.mode === "background"),
-							taskId: api.taskId,
-							callId: api.callId,
-							childId: identity.childId,
-							agentId: identity.agentId,
-							round: rounds.filter((r) => r.childId === identity!.childId).length + 1,
-							role: identity.role,
-							...(identity.profileId ? { profileId: identity.profileId } : {}),
-							title: args.title,
-							createdAt: Date.now(),
-							startedAt: null,
-							endedAt: null,
-							status: "queued",
-							report: null,
-						};
-						identities.items.find((a) => a.agentId === identity!.agentId)!.activeRoundId = api.taskId;
-						const runner = await tx.createTask(
-							RoundTask,
-							{
-								parentId: api.conversationId,
-								childId: identity.childId,
-								taskId: api.taskId,
-								task: args.task,
-								cwd: identity.cwd || agent.cwd || "",
-							},
-							record.background
-								? { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true }
-								: { ownership: { kind: "task", taskId: api.taskId } },
-						);
-						record.runnerId = runner;
-						const doc = await tx.doc(DelegationsDoc, api.conversationId);
-						if (receipt) Object.assign(doc.items.find((r) => r.taskId === receipt.taskId)!, record);
-						else doc.items.push(record);
-						return JSON.parse(JSON.stringify(record)) as Delegation;
-					}, context);
+						throw commitError;
+					}
+					if (createdWorktree && worktreeHooks) {
+						await worktreeHooks
+							.getWorktrees()
+							.bindChild(createdWorktree.id, { childId: round.childId, agentId: round.agentId! })
+							.catch(() => {});
+					}
 					await api.details(
 						{
 							conversationId: round.childId,
@@ -1160,7 +1416,12 @@ export function createSubagentExtension(
 						title: round.title,
 					};
 					if (round.background) {
-						const receipt = { agentId: cp.agentId, roundId: cp.roundId, status: round.status };
+						const receipt = {
+							agentId: cp.agentId,
+							roundId: cp.roundId,
+							status: round.status,
+							...(round.worktree ? { worktree: round.worktree } : {}),
+						};
 						return { output: [{ type: "text", text: JSON.stringify(receipt) }], structuredOutput: receipt };
 					}
 					const current = await api.getTask(cp.runnerId as TaskId<RoundResult>, context);
@@ -1222,6 +1483,7 @@ function reportOf(r: Delegation, kind: SubagentReport["kind"], text: string): Su
 		...(r.profileId ? { profileId: r.profileId } : {}),
 		status: kind === "final" ? (r.status === "queued" || r.status === "running" ? "failed" : r.status) : "running",
 		...boundedReport(text),
+		...(r.worktree ? { worktree: r.worktree } : {}),
 	};
 }
 

@@ -1,5 +1,5 @@
-import { realpathSync, statSync } from "node:fs";
-import { delimiter, resolve, win32 } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, resolve, win32 } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 
@@ -145,14 +145,101 @@ function isGitMissingMessage(message: string): boolean {
 	return /ENOENT|not found|cannot find|no such file/i.test(message);
 }
 
+function canonicalGitPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+function unwrapCommonDirSync(gitDir: string): string {
+	const canonicalDir = canonicalGitPath(gitDir);
+	try {
+		const commonFile = resolve(canonicalDir, "commondir");
+		if (statSync(commonFile).isFile()) {
+			const rel = readFileSync(commonFile, "utf8").trim();
+			if (rel) return canonicalGitPath(resolve(canonicalDir, rel));
+		}
+	} catch {
+		// Standard repositories and submodules have no `commondir` indirection.
+	}
+	return canonicalDir;
+}
+
+function isBareOrGitDirSync(dir: string): boolean {
+	try {
+		if (statSync(resolve(dir, "commondir")).isFile()) return true;
+	} catch {
+		// Fall through to standard gitdir marker check.
+	}
+	try {
+		return statSync(resolve(dir, "HEAD")).isFile() && statSync(resolve(dir, "objects")).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Synchronously resolve the canonical in-process lock key (`git-common-dir`) for a workspace, subdirectory,
+ * linked worktree, submodule, bare repository, or explicit `GIT_DIR`.
+ * Resolves synchronously before any `await` so concurrent write lock acquisitions preserve strict FIFO order.
+ */
+export function resolveCommonGitDirSync(
+	workspace: string,
+	options?: {
+		readonly env?: NodeJS.ProcessEnv;
+		readonly cache?: ReadonlyMap<string, string>;
+	},
+): string {
+	const start = canonicalGitPath(workspace);
+	const cached = options?.cache?.get(start);
+	if (cached) return cached;
+
+	const envGitDir = options?.env?.GIT_DIR?.trim();
+	if (envGitDir) {
+		const resolved = isAbsolute(envGitDir) ? envGitDir : resolve(start, envGitDir);
+		return unwrapCommonDirSync(resolved);
+	}
+
+	if (isBareOrGitDirSync(start)) {
+		return unwrapCommonDirSync(start);
+	}
+
+	let dir = start;
+	for (;;) {
+		const candidate = resolve(dir, ".git");
+		try {
+			const info = statSync(candidate);
+			if (info.isDirectory()) return unwrapCommonDirSync(candidate);
+			if (info.isFile()) {
+				const content = readFileSync(candidate, "utf8");
+				const match = /^gitdir:\s*(.+)$/m.exec(content);
+				const rawTarget = match?.[1]?.trim();
+				if (rawTarget) return unwrapCommonDirSync(resolve(dir, rawTarget));
+				return canonicalGitPath(dir);
+			}
+		} catch {
+			// Continue walking up ancestors.
+		}
+		const parent = dirname(dir);
+		if (parent === dir) return start;
+		dir = parent;
+	}
+}
+
+const MAX_COMMON_DIR_CACHE = 512;
+
 /**
  * Shared argument-array Git runner backed by `ExecutionEnv.exec`.
- * Avoids shell parsing (injection-safe, works on Windows without Git Bash) and serializes mutating commands per repo.
+ * Avoids shell parsing (injection-safe, works on Windows without Git Bash) and serializes mutating commands per repo
+ * using a single in-process `git-common-dir` FIFO write lock.
  */
 export class GitRunner {
 	readonly #envFor: GitEnvProvider;
 	readonly #resolveBinary: (cwd: string) => string;
 	readonly #locks = new Map<string, Promise<void>>();
+	readonly #commonDirCache = new Map<string, string>();
 	#cachedWinBinary?: string;
 
 	constructor(envFor: GitEnvProvider, options?: { readonly resolveBinary?: (cwd: string) => string }) {
@@ -171,14 +258,46 @@ export class GitRunner {
 			});
 	}
 
-	/** Serialize mutating Git operations targeting the same repository root to avoid `.git/index.lock` races. */
-	async withRepoWriteLock<T>(repoRoot: string, work: () => Promise<T>): Promise<T> {
-		let key: string;
-		try {
-			key = realpathSync(repoRoot);
-		} catch {
-			key = resolve(repoRoot);
+	/**
+	 * Resolve and cache the canonical `git-common-dir` via `git rev-parse --git-common-dir` (handles `core.worktree`,
+	 * `GIT_DIR`, linked worktrees, and submodules). Returns `null` when `cwd` is not inside a Git repository.
+	 */
+	async resolveCommonGitDir(
+		cwd: string,
+		options?: { readonly signal?: AbortSignal; readonly env?: Record<string, string> },
+	): Promise<string | null> {
+		const res = await this.exec(["rev-parse", "--git-common-dir"], {
+			cwd,
+			readOnly: true,
+			...(options?.signal ? { signal: options.signal } : {}),
+			...(options?.env ? { env: options.env } : {}),
+		});
+		if (res.exitCode !== 0) return null;
+		const raw = res.stdout.trim();
+		if (!raw) return null;
+		const commonDir = canonicalGitPath(isAbsolute(raw) ? raw : resolve(cwd, raw));
+		const cacheKey = canonicalGitPath(cwd);
+		if (this.#commonDirCache.size >= MAX_COMMON_DIR_CACHE && !this.#commonDirCache.has(cacheKey)) {
+			const oldest = this.#commonDirCache.keys().next().value;
+			if (oldest !== undefined) this.#commonDirCache.delete(oldest);
 		}
+		this.#commonDirCache.set(cacheKey, commonDir);
+		return commonDir;
+	}
+
+	/**
+	 * Serialize in-process mutating Git operations sharing the same `git-common-dir` (main repo, subdirectories,
+	 * and all linked worktrees) to avoid `.git/index.lock` and ref/worktree races.
+	 */
+	async withRepoWriteLock<T>(
+		workspaceOrGitDir: string,
+		work: () => Promise<T>,
+		options?: { readonly env?: NodeJS.ProcessEnv },
+	): Promise<T> {
+		const key = resolveCommonGitDirSync(workspaceOrGitDir, {
+			cache: this.#commonDirCache,
+			...(options?.env ? { env: options.env } : {}),
+		});
 		const previous = this.#locks.get(key);
 		const { promise, resolve: release } = Promise.withResolvers<void>();
 		this.#locks.set(key, promise);

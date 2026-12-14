@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type {
 	CredentialStore,
@@ -25,6 +25,7 @@ import {
 	configure,
 	createRegistry,
 	defineDoc,
+	defineExtension,
 	type EntryId,
 	type EntryRecord,
 	type Extension,
@@ -138,7 +139,7 @@ import type {
 	SessionPermissionView,
 } from "./permissions.ts";
 import { approvedPlanPrompt, createPlanExtension, PLAN_BUSY, PlanService, planRevisionPrompt } from "./plan.ts";
-import type { PlanItem } from "./plan-doc.ts";
+import { PlanDoc, type PlanItem } from "./plan-doc.ts";
 import { totalUsage } from "./projection.ts";
 import { expandSkillCommand } from "./prompt/invoke.ts";
 import { createNekoPrompt } from "./prompt/prompt.ts";
@@ -163,6 +164,7 @@ import {
 	installSubagentCoordinator,
 	refreshDelegations,
 	removeMainOnlyTools,
+	SubagentsDoc,
 	sendRound,
 	stopBackground,
 } from "./subagents.ts";
@@ -198,6 +200,8 @@ import {
 } from "./workspace.ts";
 import { type DirChildren, type FileContent, WorkspaceFiles } from "./workspace-files.ts";
 import {
+	type GitBaseDiffResult,
+	type GitBaseStatus,
 	type GitCommitResult,
 	type GitDiffResult,
 	type GitScope,
@@ -205,6 +209,13 @@ import {
 	type GitSummary,
 	WorkspaceGitService,
 } from "./workspace-git.ts";
+import { toSubagentWorktreeView, WorktreeError, WorktreeManager, WorktreesDoc } from "./worktree-manager.ts";
+import type {
+	SubagentWorktreeView,
+	WorktreeApplyResult,
+	WorktreePreflightResult,
+	WorktreeRecord,
+} from "./worktree-types.ts";
 
 /** The built-in DeepSeek chat model used when the caller does not choose one. */
 export const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" } as const;
@@ -311,6 +322,8 @@ export type NekoRuntimeOptions = {
 	readonly mcpConfigPath?: string;
 	/** Override global mcp-auth.json path; defaults to `<dirname(storagePath)>/mcp-auth.json`. */
 	readonly mcpAuthPath?: string;
+	/** Override data directory for managed Git worktrees; defaults to `<dirname(storagePath)>` (isolated for memory storage). */
+	readonly worktreeDataDir?: string;
 	/** Inject custom MCP transports for deterministic tests. */
 	readonly mcpTransportFactory?: McpTransportFactory;
 	/** Disable filesystem watching on mcp.json (tests). */
@@ -452,6 +465,20 @@ export type NekoSession = {
 	gitCommit(message: string, signal?: AbortSignal): Promise<GitCommitResult>;
 	/** Generate a commit message draft for current workspace changes without committing. */
 	gitGenerateCommitMessage(signal?: AbortSignal): Promise<{ readonly message: string }>;
+	/** Relative-to-base aggregated status for a worktree-isolated subagent belonging to this session. */
+	subagentWorktreeStatus(agentId: string, signal?: AbortSignal): Promise<GitBaseStatus>;
+	/** Relative-to-base single-file diff for a worktree-isolated subagent belonging to this session. */
+	subagentWorktreeDiff(agentId: string, path: string, signal?: AbortSignal): Promise<GitBaseDiffResult>;
+	/** Side-effect-free patch preflight for a worktree-isolated subagent belonging to this session. */
+	subagentWorktreePreflight(agentId: string, signal?: AbortSignal): Promise<WorktreePreflightResult>;
+	/** Apply a worktree-isolated subagent's changes to this session's workspace (blocked in Plan mode). */
+	subagentWorktreeApply(agentId: string, signal?: AbortSignal): Promise<WorktreeApplyResult>;
+	/** Discard a worktree-isolated subagent's directory and persistent branch. */
+	subagentWorktreeDiscard(
+		agentId: string,
+		options?: { readonly force?: boolean },
+		signal?: AbortSignal,
+	): Promise<WorktreeRecord>;
 	/** Active permission mode, source and session-scoped allow rules. */
 	permissions(): Promise<SessionPermissionView>;
 	/** Switch this session's permission mode immediately (switching to yolo wakes matching pending approvals). */
@@ -642,6 +669,7 @@ const ActivityDoc = defineDoc<{ lastUsedAt: number }>({
 /** A running neko-harness runtime: one open storage and its conversations, root plus created ones. */
 export type NekoRuntime = {
 	readonly roles: RoleStore;
+	readonly worktrees: WorktreeManager;
 	readonly workspaceFiles: WorkspaceFiles;
 	/** Windows command shell state (undefined on other platforms); `refresh` re-probes instead of using the cache. */
 	shellStatus(options?: { readonly refresh?: boolean }): WindowsShellSummary | undefined;
@@ -1005,6 +1033,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		storage.submissionByRequest(id, requestId, context),
 	);
 	const roles = new RoleStore(memMcpDir ?? dirname(storagePath), () => openedHarness!, context);
+	let approvals!: ToolApprovals;
+	let worktrees!: WorktreeManager;
 	registry.install(createNekoPrompt(resourceSnapshots.current, process.platform, roles));
 	registry.install(
 		createSubagentExtension(
@@ -1037,9 +1067,18 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				if (explicit && resolved !== level) throw new Error("Unsupported thinking level");
 				return resolved;
 			},
+			{
+				getWorktrees: () => worktrees,
+				canAutoApply: async (parentId, ctx) => {
+					const policy = await approvals.readPolicy(parentId, "coder", ctx);
+					if (policy.parentPlanMode !== "normal") return "none";
+					if (policy.mode === "yolo") return "all";
+					if (policy.mode === "auto-edit") return "non_sensitive";
+					return "none";
+				},
+			},
 		),
 	);
-	let approvals!: ToolApprovals;
 	const jobs = new JobManager({
 		...(options.timings?.jobStartWindowMs === undefined ? {} : { startWindowMs: options.timings.jobStartWindowMs }),
 		assertAuthorized: (args, api, ctx) => approvals.assertAuthorized("job", args, api, ctx),
@@ -1265,10 +1304,17 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		contextState = resolveContextSettings(options.contextSettings, savedContext);
 		return contextState;
 	};
+	const worktreeDataDir = options.worktreeDataDir ?? memMcpDir ?? dirname(storagePath);
+	const managedWorktreesRoot = resolve(worktreeDataDir, "worktrees");
+	const isInsideManagedWorktrees = (targetPath: string): boolean => {
+		const rel = relative(managedWorktreesRoot, resolve(targetPath));
+		return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+	};
 	const removedWorkspaces = async (): Promise<ReadonlySet<string>> =>
 		new Set((await harness.snapshot(RemovedWorkspacesDoc, conversation.id, context))?.paths ?? []);
 	/** Explicit registration also lifts a removal; implicit registration (startup scan, fork) leaves removed paths out. */
 	const registerWorkspace = async (path: string, explicit: boolean): Promise<void> => {
+		if (!explicit && isInsideManagedWorktrees(path)) return;
 		await harness.commit(async (tx) => {
 			const doc = await tx.doc(WorkspacesDoc, conversation.id);
 			const removed = await tx.doc(RemovedWorkspacesDoc, conversation.id);
@@ -1284,7 +1330,14 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		await registerWorkspace(path, true);
 		return (await harness.snapshot(WorkspacesDoc, conversation.id, context))!.items.find((item) => item.path === path)!;
 	};
+	// Remove any previously leaked managed-worktree paths from the saved workspace list on startup.
+	await harness.commit(async (tx) => {
+		const doc = await tx.doc(WorkspacesDoc, conversation.id);
+		const cleaned = doc.items.filter((item) => !isInsideManagedWorktrees(item.path));
+		if (cleaned.length !== doc.items.length && cleaned.length > 0) doc.items = cleaned;
+	}, context);
 	for (const record of [...existing, { id: conversation.id }]) {
+		if ("owner" in record && record.owner) continue;
 		const target = await harness.conversation(record.id, context);
 		if (target) await registerWorkspace(savedWorkspace((await target.agent(context)).cwd), false);
 	}
@@ -1365,13 +1418,37 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		},
 		report: (error) => options.onReport?.(error),
 	});
-	const workspaceGit = new WorkspaceGitService(new GitRunner((cwd) => workspaceFiles.env(cwd)));
+	const gitRunner = new GitRunner((cwd) => workspaceFiles.env(cwd));
+	const workspaceGit = new WorkspaceGitService(gitRunner);
 	const gitListeners = new Set<(workspace: string) => void>();
 	const gitDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	const emitGitChange = (workspace: string) => {
 		const normalized = savedWorkspace(workspace);
 		for (const listener of gitListeners) listener(normalized);
 	};
+	worktrees = new WorktreeManager({
+		dataDir: worktreeDataDir,
+		git: gitRunner,
+		workspaceGit,
+		harness: () => openedHarness!,
+		context,
+		beforeRemoveDirectory: (dir) => {
+			workspaceFiles.remove(dir);
+		},
+		onParentMutated: (parentCwd) => {
+			workspaceGit.bumpRevision(parentCwd);
+			emitGitChange(parentCwd);
+		},
+	});
+	void worktrees.reconcileAll().catch(() => {});
+	void worktrees.pruneExpiredBranches().catch(() => {});
+	const worktreePruneTimer = setInterval(
+		() => {
+			void worktrees.pruneExpiredBranches().catch(() => {});
+		},
+		6 * 60 * 60 * 1000,
+	);
+	worktreePruneTimer.unref();
 	const notifyGitChangeDebounced = (workspace: string) => {
 		const normalized = savedWorkspace(workspace);
 		const existingTimer = gitDebounceTimers.get(normalized);
@@ -1408,6 +1485,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const cleanup = () => {
 		if (!closing)
 			closing = (async () => {
+				clearInterval(worktreePruneTimer);
 				stopWorkspaceGitWatch();
 				stopGitCommitWatch();
 				for (const timer of gitDebounceTimers.values()) clearTimeout(timer);
@@ -1792,6 +1870,100 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				signal,
 			);
 		},
+		async subagentWorktreeStatus(agentId, signal) {
+			const identity = (await harness.snapshot(SubagentsDoc, target.id, context))?.items.find(
+				(a) => a.agentId === agentId,
+			);
+			if (!identity?.worktreeId) {
+				throw new WorktreeError("WORKTREE_NOT_FOUND", `Subagent "${agentId}" has no isolated copy.`);
+			}
+			return worktrees.status(identity.worktreeId, signal);
+		},
+		async subagentWorktreeDiff(agentId, path, signal) {
+			const identity = (await harness.snapshot(SubagentsDoc, target.id, context))?.items.find(
+				(a) => a.agentId === agentId,
+			);
+			if (!identity?.worktreeId) {
+				throw new WorktreeError("WORKTREE_NOT_FOUND", `Subagent "${agentId}" has no isolated copy.`);
+			}
+			return worktrees.diff(identity.worktreeId, path, signal);
+		},
+		async subagentWorktreePreflight(agentId, signal) {
+			const identity = (await harness.snapshot(SubagentsDoc, target.id, context))?.items.find(
+				(a) => a.agentId === agentId,
+			);
+			if (!identity?.worktreeId) {
+				throw new WorktreeError("WORKTREE_NOT_FOUND", `Subagent "${agentId}" has no isolated copy.`);
+			}
+			return worktrees.preflightApply(identity.worktreeId, signal);
+		},
+		async subagentWorktreeApply(agentId, signal) {
+			const planState = await harness.snapshot(PlanDoc, target.id, context);
+			if (planState?.mode === "plan") {
+				throw new WorktreeError(
+					"WORKTREE_PLAN_BLOCKED",
+					"Cannot apply isolated copy changes to the main workspace while in read-only Plan mode.",
+				);
+			}
+			const identity = (await harness.snapshot(SubagentsDoc, target.id, context))?.items.find(
+				(a) => a.agentId === agentId,
+			);
+			if (!identity?.worktreeId) {
+				throw new WorktreeError("WORKTREE_NOT_FOUND", `Subagent "${agentId}" has no isolated copy.`);
+			}
+			if (identity.activeRoundId !== null) {
+				throw new WorktreeError(
+					"WORKTREE_BUSY",
+					"Wait for or stop the running subagent round before applying changes.",
+				);
+			}
+			const result = await worktrees.settleOrApply(identity.worktreeId, { mode: "apply", signal });
+			const latestRec = await worktrees.get(identity.worktreeId);
+			if (latestRec) {
+				const view = JSON.parse(JSON.stringify(toSubagentWorktreeView(latestRec))) as SubagentWorktreeView;
+				await harness.commit(async (tx) => {
+					const idDoc = await tx.doc(SubagentsDoc, target.id);
+					const item = idDoc.items.find((a) => a.agentId === agentId);
+					if (item) item.worktree = view;
+					const delDoc = await tx.doc(DelegationsDoc, target.id);
+					const lastRound = [...delDoc.items]
+						.reverse()
+						.find((r) => r.agentId === agentId && r.historyThrough === undefined);
+					if (lastRound) lastRound.worktree = view;
+				}, context);
+			}
+			return result;
+		},
+		async subagentWorktreeDiscard(agentId, discardOpts, signal) {
+			const identity = (await harness.snapshot(SubagentsDoc, target.id, context))?.items.find(
+				(a) => a.agentId === agentId,
+			);
+			if (!identity?.worktreeId) {
+				throw new WorktreeError("WORKTREE_NOT_FOUND", `Subagent "${agentId}" has no isolated copy.`);
+			}
+			if (identity.activeRoundId !== null) {
+				throw new WorktreeError(
+					"WORKTREE_BUSY",
+					"Stop the running subagent round before discarding its isolated copy.",
+				);
+			}
+			const discarded = await worktrees.discard(identity.worktreeId, {
+				...(discardOpts?.force !== undefined ? { force: discardOpts.force } : {}),
+				...(signal ? { signal } : {}),
+			});
+			const view = JSON.parse(JSON.stringify(toSubagentWorktreeView(discarded))) as SubagentWorktreeView;
+			await harness.commit(async (tx) => {
+				const idDoc = await tx.doc(SubagentsDoc, target.id);
+				const item = idDoc.items.find((a) => a.agentId === agentId);
+				if (item) item.worktree = view;
+				const delDoc = await tx.doc(DelegationsDoc, target.id);
+				const lastRound = [...delDoc.items]
+					.reverse()
+					.find((r) => r.agentId === agentId && r.historyThrough === undefined);
+				if (lastRound) lastRound.worktree = view;
+			}, context);
+			return discarded;
+		},
 		permissions() {
 			return approvals.sessionPermissions(target.id, context);
 		},
@@ -2166,6 +2338,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			await metadata.rename(id, title);
 		},
 		harness,
+		worktrees,
 		approvals,
 		questions,
 		closed: harness.closed,

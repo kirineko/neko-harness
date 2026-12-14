@@ -85,9 +85,12 @@
 - [ ] 第二阶段：提供容器化 `ExecutionEnv`（Docker / OrbStack），面向高风险与长时全自动任务。
 
 ### 8. Git 深度集成与 Worktree 并行 Coder
-- [ ] 为工作区面板接入真实的 `git status` / `git diff` 视图（补齐 [`packages/core/src/file-changes.ts`](../packages/core/src/file-changes.ts) 看不到 `bash` 改动、且 `write` 始终显示全量新增的短板），支持文件级查看、撤销与辅助提交。
+- [x] Web / Desktop 工作区面板已接入真实的 `git status` / `git diff`，可查看包括 `bash` 在内的工作区改动，也可切回会话操作记录。支持逐文件审阅、暂存、取消暂存、撤销、生成 AI 提交信息草稿与提交。变更 [`add-workspace-git-integration`](../openspec/changes/archive/2026-12-14-add-workspace-git-integration/proposal.md)。
 - [x] 解除 [`packages/core/src/subagents.ts`](../packages/core/src/subagents.ts) 中「同目录仅允许 1 个活跃 `coder`」的串行锁：同一主会话默认四个并发轮次共享目录，内置 `edit` / `write` 按读取基线做冲突检测，Coder 可在审批下使用 `job`。变更 `enhance-subagent-orchestration`。
-- [ ] 为 `coder` 子 Agent（及独立任务会话）支持自动创建、挂载与清理 **Git Worktree**，让多 Coder 在物理上隔离并支持变更合并审阅（共享目录下 Bash、MCP 与其他进程的写入目前无法被冲突检测覆盖）。
+- [x] **子 Agent 独立副本（Git Worktree 隔离）**：支持为 `base: coder` 角色显式启用外置「独立副本」（默认仍为共享目录，非 Git / 空仓库 / 缺 `git` 显式降级并告知原因），统一进程内 `git-common-dir` 写锁、相对 `baseCommit` 聚合 Diff 与凭据保护、修正隔离子会话审批边界、支持 `yolo` 与 `auto-edit`（非敏感文件）无感知自动合入 + 7 天 TTL 保险分支定时清理 + 同路径续聊重建 + 冲突交由主 Agent 整合静默收口、Plan 模式拦截合入，并在 Web / Desktop 提供 `/settings/subagents` 配置与子智能体侧栏审阅、一键「合入主目录」与确认「丢弃副本」闭环。变更 [`add-git-worktree-isolation`](../openspec/changes/archive/2026-12-14-add-git-worktree-isolation/proposal.md)，网关应用协议 22。
+- [ ] **独立副本主会话与 TUI 支持**：支持从 Web 侧栏与 TUI（`--worktree` / `/worktree`）直接以独立副本启动主会话，拆分会话 `workspaceRoot` 归属并适配存储与分叉。
+- [ ] **进阶合入策略与工作区级副本管理**：支持 `squash` / `merge` 合入策略、副本内自动合并主线解冲突、将子 Agent 副本提升为独立会话，以及工作区级统一副本管理面板。
+- [ ] **工作区级依赖与环境初始化**：支持按项目配置被忽略文件（如 `.env`、依赖缓存）的白名单复制或软链及可选初始化命令，让新副本开箱即可运行测试与构建。
 
 ### 9. LSP 代码智能与编辑后自动验证闭环
 - [ ] 集成多语言 LSP 客户端（按项目特征自动发现 TypeScript、Python、Go、Rust、Dart 等常用 Language Server），在 `edit` / `write` 后将新增类型/语法诊断即时反馈给模型。
@@ -96,7 +99,7 @@
 
 ### 10. 子 Agent 进化：按角色配模型、自定义角色与异步后台模式
 - [x] 支持按子 Agent 角色独立配置模型与思考等级（内置角色可覆盖，自定义角色可声明），缺省继承父会话，不再强制统一模型。
-- [x] 支持用户级与项目级自定义子 Agent 定义文件（用户数据目录 `agents/` 与工作区 `.agents/agents/<name>.md`，声明提示词、允许工具集、模型、思考等级与轮次上限；项目文件须在 Web 设置中确认信任）。「是否启用 worktree 隔离」未做，归入第 8 项。
+- [x] 支持用户级与项目级自定义子 Agent 定义文件（用户数据目录 `agents/` 与工作区 `.agents/agents/<name>.md`，声明提示词、允许工具集、模型、思考等级、轮次上限与 `coder` 角色可选 `isolation: "worktree"` 隔离模式；项目文件须在 Web 设置中确认信任）。
 - [x] 引入后台异步子 Agent：主 Agent 派发后继续推进，用 `wait` / `result` / `stop` / `send` 按轮控制，终态与进展、阻塞回报自动送达（同批合并，进展会提前结束正在进行的 `wait`），重启后恢复；Web 提供独立的子智能体设置页和会话侧栏。变更 `enhance-subagent-orchestration`，网关应用协议 21。
 
 ### 11. 声明式生命周期 Hooks 与 Prompt 模板
@@ -156,7 +159,7 @@
 | 能力 | Core / Gateway | TUI | Web / Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | 会话分叉（Fork）与重命名 | 已支持按锚点分叉与手动重命名 | 已支持（`/fork`、`/rewind`、`/rename`） | 已支持（分叉按钮、会话菜单重命名） | 不提供（按设计） |
-| 工作区浏览与改动 Diff | 已支持（仅 `edit`/`write`） | 缺失 | 已支持 | 缺失 |
+| 工作区浏览与改动 Diff | 已支持 Git 改动与会话 `edit`/`write` 记录 | 缺失 | 已支持 Git 改动与会话操作视图切换 | 缺失 |
 | 自定义模型 / MCP 完整增删改 | 已支持 | 仅启停/密钥/重连 | 已支持 | 不提供 |
 | 全局 Token / 费用统计 | 已实现（`globalUsage`） | 仅单会话页脚 | 仅单会话栏 | 仅单会话快照 |
 | 内联 Shell（`!cmd`） | — | 缺失 | 缺失 | 不适用 |

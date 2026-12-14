@@ -675,4 +675,69 @@ describe("WorkspaceGitService", () => {
 		expect(committed.summary).toBe("feat: add cjk sample");
 		expect(committed.status.staged).toBe(0);
 	});
+
+	it("aggregates multi-commit, uncommitted, and untracked changes relative to baseCommit with credential protection", async () => {
+		const dir = await initRepo();
+		await mkdir(join(dir, "sub"), { recursive: true });
+		await writeFile(join(dir, "sub", "app.ts"), "export const v = 1;\n");
+		await writeFile(join(dir, ".env"), "SECRET_TOKEN=super-secret-value\n");
+		await writeFile(join(dir, "sub", "logo.bin"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
+		await runGit(dir, ["add", "-A"]);
+		await runGit(dir, ["commit", "-m", "base"]);
+		const baseCommit = (await runGit(dir, ["rev-parse", "HEAD"])).stdout.trim();
+
+		// Commit 1: edit sub/app.ts and rename .env -> sub/public.txt
+		await writeFile(join(dir, "sub", "app.ts"), "export const v = 2;\nexport const extra = true;\n");
+		await runGit(dir, ["mv", ".env", "sub/public.txt"]);
+		await runGit(dir, ["add", "-A"]);
+		await runGit(dir, ["commit", "-m", "commit 1"]);
+
+		// Commit 2: switch branch & detach HEAD, modify binary and add committed file
+		await runGit(dir, ["checkout", "--detach", "HEAD"]);
+		await writeFile(join(dir, "sub", "logo.bin"), Buffer.from([0x00, 0x01, 0x99, 0xee]));
+		await writeFile(join(dir, "sub", "committed.ts"), "export const c = 1;\n");
+		await runGit(dir, ["add", "-A"]);
+		await runGit(dir, ["commit", "-m", "commit 2"]);
+
+		// Uncommitted edit + untracked file on top of detached HEAD
+		await writeFile(join(dir, "sub", "app.ts"), "export const v = 3;\nexport const extra = true;\n");
+		await writeFile(join(dir, "sub", "draft.ts"), "export const draft = 42;\n");
+
+		const subDir = join(dir, "sub");
+		const baseStatus = await service.statusFromBase(subDir, baseCommit);
+		expect(baseStatus.baseCommit).toBe(baseCommit);
+		expect(baseStatus.detached).toBe(true);
+		expect(baseStatus.fileCount).toBe(5);
+		expect(baseStatus.files.map((f) => `${f.status}:${f.path}`).sort()).toEqual([
+			"?:draft.ts",
+			"A:committed.ts",
+			"M:app.ts",
+			"M:logo.bin",
+			"R:public.txt",
+		]);
+		expect(baseStatus.files.find((f) => f.path === "public.txt")?.protected).toBe(true);
+		expect(baseStatus.files.find((f) => f.path === "logo.bin")?.binary).toBe(true);
+
+		const appDiff = await service.diffFromBase(subDir, baseCommit, "app.ts");
+		expect(appDiff.kind).toBe("diff");
+		expect(appDiff.scope).toBe("base");
+		expect(appDiff.diff).toContain("-export const v = 1;");
+		expect(appDiff.diff).toContain("+export const v = 3;");
+
+		const draftDiff = await service.diffFromBase(subDir, baseCommit, "draft.ts");
+		expect(draftDiff.kind).toBe("diff");
+		expect(draftDiff.diff).toContain("+export const draft = 42;");
+
+		const secretDiff = await service.diffFromBase(subDir, baseCommit, "public.txt");
+		expect(secretDiff.kind).toBe("protected");
+		expect(secretDiff.diff).toBe("");
+
+		const binDiff = await service.diffFromBase(subDir, baseCommit, "logo.bin");
+		expect(binDiff.kind).toBe("binary");
+
+		await expect(service.statusFromBase(subDir, "--all")).rejects.toThrow(/GIT_INVALID_BASE/);
+		await expect(service.statusFromBase(subDir, "0000000000000000000000000000000000000000")).rejects.toThrow(
+			/GIT_INVALID_BASE/,
+		);
+	});
 });

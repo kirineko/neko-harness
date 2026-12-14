@@ -267,3 +267,15 @@ it("browses the workspace of the session, not the process directory or another s
 		await runtime.close();
 	}
 }, 30_000);
+
+it("normalizes isolated worktree subagent edits against the copy cwd without flagging them outside", () => {
+	const isolatedCwd = "/data/worktrees/hash/wt-42";
+	const isolated = new ConversationChanges("Isolated coder", isolatedCwd, isolatedCwd);
+	isolated.feed(call(1, "write", { path: "src/app.ts", content: "export const ok = 1;\n" }));
+	isolated.feed(result(2, "c1", undefined));
+	isolated.feed(call(3, "write", { path: "/tmp/elsewhere.txt", content: "outside\n" }));
+	isolated.feed(result(4, "c3", undefined));
+
+	expect(isolated.files.get("src/app.ts")).toMatchObject({ path: "src/app.ts", outside: false });
+	expect(isolated.files.get("/tmp/elsewhere.txt")).toMatchObject({ path: "/tmp/elsewhere.txt", outside: true });
+});

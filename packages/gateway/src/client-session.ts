@@ -31,6 +31,8 @@ import {
 	type WireChangeDetail,
 	type WireChangeList,
 	type WireChangeSummary,
+	type WireGitBaseDiff,
+	type WireGitBaseStatus,
 	type WireGitCommitMessageResult,
 	type WireGitCommitResult,
 	type WireGitDiff,
@@ -53,6 +55,9 @@ import {
 	type WireWithdrawResult,
 	type WireWorkspaceDir,
 	type WireWorkspaceFile,
+	type WireWorktreeApplyResult,
+	type WireWorktreeDiscardResult,
+	type WireWorktreePreflight,
 	wrapClientRef,
 } from "./contract.ts";
 import { createClientHost, type GatewayLink, observableLink } from "./link.ts";
@@ -318,6 +323,15 @@ export type WorkspaceClient = {
 	): Promise<WireGitStatus>;
 	gitCommit(message: string, signal?: AbortSignal): Promise<WireGitCommitResult>;
 	gitGenerateCommitMessage(signal?: AbortSignal): Promise<WireGitCommitMessageResult>;
+	subagentWorktreeStatus(agentId: string, signal?: AbortSignal): Promise<WireGitBaseStatus>;
+	subagentWorktreeDiff(agentId: string, path: string, signal?: AbortSignal): Promise<WireGitBaseDiff>;
+	subagentWorktreePreflight(agentId: string, signal?: AbortSignal): Promise<WireWorktreePreflight>;
+	subagentWorktreeApply(agentId: string, signal?: AbortSignal): Promise<WireWorktreeApplyResult>;
+	subagentWorktreeDiscard(
+		agentId: string,
+		options?: { readonly force?: boolean },
+		signal?: AbortSignal,
+	): Promise<WireWorktreeDiscardResult>;
 };
 
 /** Capability-probed access to a chat's workspace files, agent changes, and Git controls. */
@@ -411,6 +425,26 @@ export function workspaceClient(chat: NekoChat, host?: Host): WorkspaceClient {
 		async gitGenerateCommitMessage(signal) {
 			guardGit();
 			return call(signal, (ctx) => chat.gitGenerateCommitMessage(ctx));
+		},
+		async subagentWorktreeStatus(agentId, signal) {
+			return call(signal, (ctx) => chat.subagentWorktreeStatus({ agentId }, ctx));
+		},
+		async subagentWorktreeDiff(agentId, path, signal) {
+			return call(signal, (ctx) => chat.subagentWorktreeDiff({ agentId, path }, ctx));
+		},
+		async subagentWorktreePreflight(agentId, signal) {
+			return call(signal, (ctx) => chat.subagentWorktreePreflight({ agentId }, ctx));
+		},
+		async subagentWorktreeApply(agentId, signal) {
+			return call(signal, (ctx) => chat.subagentWorktreeApply({ agentId }, ctx));
+		},
+		async subagentWorktreeDiscard(agentId, options, signal) {
+			return call(signal, (ctx) =>
+				chat.subagentWorktreeDiscard(
+					{ agentId, ...(options?.force !== undefined ? { force: options.force } : {}) },
+					ctx,
+				),
+			);
 		},
 	};
 }

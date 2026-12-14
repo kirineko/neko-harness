@@ -25,6 +25,7 @@ const schema = obj({
 	maxTurns: opt(int({ minimum: 1 })),
 	model: opt(obj({ provider: str({ minLength: 1 }), modelId: str({ minLength: 1 }) })),
 	thinking: opt(oneOf(["off", "minimal", "low", "medium", "high", "xhigh", "max"])),
+	isolation: opt(oneOf(["shared", "worktree"])),
 });
 
 const valid = compile(schema).check;
@@ -48,6 +49,8 @@ function validate(input: unknown): Profile {
 	if (!valid(input)) throw new Error("Invalid role definition");
 	if (input.base !== "coder" && input.tools?.some((t) => !SUBAGENT_BASE_TOOLS[input.base].includes(t)))
 		throw new Error("Tool exceeds role permissions");
+	if (input.base !== "coder" && input.isolation === "worktree")
+		throw new Error("Worktree isolation is only available for coder roles");
 	if (input.tools?.some((t) => ["subagent", "submit_plan", "ask_user", "todo"].includes(t)))
 		throw new Error("Main-only tool");
 	return input;

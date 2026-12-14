@@ -45,6 +45,35 @@ it("scopes profiles, requires trust for exact content and isolates role prompts"
 		await expect(
 			roles.change({ ...save, id: "user:blind", profile: { ...profile, base: "plan", tools: ["bash"] } }, cwd),
 		).rejects.toThrow();
+		await expect(
+			roles.change(
+				{ ...save, id: "user:iso-explore", profile: { ...profile, base: "explore", isolation: "worktree" } },
+				cwd,
+			),
+		).rejects.toThrow(/Worktree isolation/);
+		await expect(
+			roles.change({ ...save, id: "user:iso-plan", profile: { ...profile, base: "plan", isolation: "worktree" } }, cwd),
+		).rejects.toThrow(/Worktree isolation/);
+		await roles.change(
+			{ ...save, id: "project:iso-coder", profile: { ...profile, base: "coder", isolation: "worktree" } },
+			cwd,
+		);
+		const isoEntry = (await roles.list(cwd)).find((e) => e.id === "project:iso-coder")!;
+		expect(isoEntry.profile.isolation).toBe("worktree");
+		expect(isoEntry.trusted).toBe(false);
+		await roles.change({ action: "trust", id: "project:iso-coder", version: isoEntry.version }, cwd);
+		expect((await roles.list(cwd)).find((e) => e.id === "project:iso-coder")?.trusted).toBe(true);
+		// Editing isolation invalidates project trust hash
+		await roles.change(
+			{
+				action: "save",
+				id: "project:iso-coder",
+				version: isoEntry.version,
+				profile: { ...profile, base: "coder", isolation: "shared" },
+			},
+			cwd,
+		);
+		expect((await roles.list(cwd)).find((e) => e.id === "project:iso-coder")?.trusted).toBe(false);
 		const project = async () => (await roles.list(cwd)).find((e) => e.id === id)!;
 		const { trusted, version } = await project();
 		expect(trusted).toBe(false);

@@ -126,8 +126,12 @@ export const createNekoPrompt = (
 			extra.push(
 				"Read existing files before writing; a write to a file that changed since you read it is rejected, so re-read and merge. Jobs you start belong to this round and are stopped when you finish unless the main agent takes them over, so name every job meant to keep running (jobId, command, URL or port) in your final report.",
 			);
+		const worktreeNotice =
+			info?.isolation === "worktree" && info.worktreeId
+				? ` You are running in an isolated working copy (${cwd}). Always use relative paths (or paths strictly inside ${cwd}) for all file reads, edits, writes, and shell commands; NEVER read from or write to absolute paths in the parent workspace directory. When reporting back to the main agent, always refer to modified files by their workspace-relative path (e.g. src/app.ts) and NEVER quote or expose the internal isolated copy directory path (${cwd}) — the harness merges your changes back automatically. Ignored/untracked dependencies (such as node_modules or .env) are not pre-installed in a fresh isolated copy; if tests or builds cannot run due to missing dependencies, report that limitation honestly and never claim unrun verification passed.`
+				: "";
 		const sections: Record<string, string | undefined> = {
-			preamble: role ? (info?.prompt || ROLE_PROMPTS[role]) + SUBAGENT_DELIVERY : PREAMBLE,
+			preamble: role ? (info?.prompt || ROLE_PROMPTS[role]) + SUBAGENT_DELIVERY + worktreeNotice : PREAMBLE,
 			// Tools only scripts can call still get their rules: the codemode section lists declarations, not usage.
 			rules: buildRules(
 				enabledTools(input.agent).map((tool) => tool.name),

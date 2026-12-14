@@ -10,6 +10,7 @@ sources:
   - packages/web/src/client/components/session-list.tsx
   - packages/web/src/client/components/workspace-panel.tsx
   - packages/web/src/client/components/diff-view.tsx
+  - packages/web/src/client/components/subagent-worktree-section.tsx
   - packages/web/src/local-api.ts
   - packages/tui/src/language-settings.ts
   - apps/mobile/lib/l10n/app_zh.arb
@@ -77,3 +78,5 @@ sources:
 Web 设置的 `/settings/subagents` 延迟连接本机角色服务。全局策略按版本保存。配置范围分两级：先选用户级或项目级，项目级再选工作区（没有工作区时提示先打开一个）；编辑期间锁定作用域，冲突保留草稿。允许工具是按基础角色列出的复选框，默认全部勾选，列表来自 `@neko-harness/core/subagent-tools`（角色校验与子智能体创建也用它）；全部勾选等于不写 `tools`，沿用基础角色，取消勾选写入显式白名单，全部取消则写入空数组。信任只针对已保存的版本。会话侧栏的补充指令和 Job 接管请求绑定主会话及轮次，分叉历史只读。移动端展示 profileId，旧端继续按基础角色显示。
 
 聊天里的子智能体调用显示为可点击的卡片，打开该子智能体的面板。回报卡片按投递顺序列出每条回报，长文折叠、阻塞默认展开、截断时提示；没有 `subagentReport` 的旧网关回退为系统文本。面板里每个 job 的输出按 jobId 保存，运行中每 1.5 秒刷新；停止和接管只在轮次运行时可用。面板头部的状态行（标识、模式、轮次、用量、耗时）固定为一行，窄时先截断标识和用量；状态行、进度备注和后台任务可分别折叠，偏好存浏览器本地的 `neko.subagentCollapsed`，对所有子智能体共用。设置页读取失败与保存失败分开提示，保存冲突后用文件当前版本重试，信任或撤销不丢草稿。草稿固定在打开时的工作区，之后工作区列表变化也不改保存位置；信任只绑定打开表单时审阅的版本，文件在别处变化后信任和撤销按钮停用，需关闭后重新打开。侧栏补充指令的输入框只在发送该草稿的请求完成时清空，期间继续输入的新草稿保留。已发出但子智能体还没读到的补充指令，在发送表单上方的“待送达”区以虚线卡片和“排队中”标记显示（文字最多两行，悬停看全文），子智能体读入后从该区消失、进入对话；分叉历史是冻结的只读视图，不显示这一区。数据来自子智能体视图的 `ChatView.queued`，没有新增字段。
+
+独立副本（Git Worktree 一期 A）在 Web 前台使用通俗表述（「独立副本」「合入主目录」「丢弃副本」），默认仍为共享目录，仅 `base: coder` 角色在 `/settings/subagents` 的「工作目录模式」中可显式切换为独立副本（切换基础角色至 `explore`/`plan` 时自动禁用并复位）。子智能体卡片与侧栏头部展示独立副本徽章、通俗收口状态（已自动合入、无改动已清理、待审阅、存在冲突、主分支已切换、已丢弃、已以共享目录运行及降级原因）和改动统计，分支与基线提交收纳在悬浮提示中；副本处于活跃保留态时，侧栏内嵌 `SubagentWorktreeSection` 展示相对基线的改动文件列表与单文件 Diff 审阅（复用 `DiffView` 及凭据/二进制/空态保护），空闲时提供「合入主目录」与带二次确认的「丢弃副本」操作。

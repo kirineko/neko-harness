@@ -761,6 +761,46 @@ export function registerSessionServices(
 					throw invalid("args", error instanceof Error ? error.message : "Cannot generate commit message");
 				}
 			},
+			subagentWorktreeStatus: async ({ agentId }, ctx) => {
+				try {
+					return await handle.value.session.subagentWorktreeStatus(agentId, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot read isolated copy status");
+				}
+			},
+			subagentWorktreeDiff: async ({ agentId, path }, ctx) => {
+				try {
+					return await handle.value.session.subagentWorktreeDiff(agentId, path, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot read isolated copy diff");
+				}
+			},
+			subagentWorktreePreflight: async ({ agentId }, ctx) => {
+				try {
+					return await handle.value.session.subagentWorktreePreflight(agentId, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot preflight isolated copy");
+				}
+			},
+			subagentWorktreeApply: async ({ agentId }, ctx) => {
+				try {
+					return await handle.value.session.subagentWorktreeApply(agentId, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot apply isolated copy changes");
+				}
+			},
+			subagentWorktreeDiscard: async ({ agentId, force }, ctx) => {
+				try {
+					const discarded = await handle.value.session.subagentWorktreeDiscard(
+						agentId,
+						force !== undefined ? { force } : undefined,
+						ctx.abortSignal,
+					);
+					return { id: discarded.id, status: discarded.status, outcome: discarded.outcome };
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot discard isolated copy");
+				}
+			},
 			jobOutput: async ({ jobId, since }) => {
 				try {
 					const { job, output } = await handle.value.session.jobOutput(jobId, since);

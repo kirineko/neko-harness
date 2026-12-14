@@ -365,3 +365,94 @@ it("preselects the base role's tools and saves only a narrowed selection", async
 		host.remove();
 	}
 });
+
+it("configures worktree isolation for coder roles, badges them, and disables/resets on non-coder bases", async () => {
+	const change = vi.fn().mockResolvedValue(null);
+	const read = vi.fn(async () => ({
+		policy,
+		entries: [
+			{
+				id: "coder",
+				trusted: true,
+				version: "v1",
+				profile: {
+					base: "coder",
+					enabled: true,
+					description: "Code",
+					prompt: "Edit",
+					isolation: "worktree",
+				},
+			},
+		],
+	}));
+	const roles = vi.spyOn(appActions, "roles").mockReturnValue({
+		read,
+		change,
+		policy: vi.fn(),
+		snapshot: { value: { revision: 1 }, watch: () => Promise.reject(new Error("offline")) },
+	} as unknown as NekoRoles);
+	storeActions.setPhase("ready");
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(React.createElement(RoleSettings)));
+		expect(host.querySelector("[data-role='coder']")?.textContent).toContain("独立副本");
+
+		// Open new role form (defaults to base: coder, isolation: shared)
+		await act(async () => {
+			[...host.querySelectorAll("button")].find((b) => b.textContent === "新建角色")!.click();
+		});
+		const isolationSelect = host.querySelector<HTMLSelectElement>("select[name=isolation]")!;
+		expect(isolationSelect.disabled).toBe(false);
+		expect(isolationSelect.value).toBe("shared");
+
+		// Select worktree and submit
+		await act(async () => {
+			isolationSelect.value = "worktree";
+			isolationSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		const nameInput = host.querySelector<HTMLInputElement>("[name=name]")!;
+		nameInput.value = "isolated-coder";
+		await act(async () => {
+			nameInput.form!.requestSubmit();
+		});
+		expect(change).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				id: "user:isolated-coder",
+				action: "save",
+				profile: expect.objectContaining({ base: "coder", isolation: "worktree" }),
+			}),
+		);
+
+		// Open new role again, choose worktree, then switch base to explore -> disabled & reset to shared
+		await act(async () => {
+			[...host.querySelectorAll("button")].find((b) => b.textContent === "新建角色")!.click();
+		});
+		const iso2 = host.querySelector<HTMLSelectElement>("select[name=isolation]")!;
+		await act(async () => {
+			iso2.value = "worktree";
+			iso2.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		expect(iso2.value).toBe("worktree");
+		const baseSelect = host.querySelector<HTMLSelectElement>("select:not([name])")!;
+		await act(async () => {
+			baseSelect.value = "explore";
+			baseSelect.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		expect(iso2.disabled).toBe(true);
+		expect(iso2.value).toBe("shared");
+		const name2 = host.querySelector<HTMLInputElement>("[name=name]")!;
+		name2.value = "scout";
+		await act(async () => {
+			name2.form!.requestSubmit();
+		});
+		const savedProfile = change.mock.lastCall![0].profile;
+		expect(savedProfile.base).toBe("explore");
+		expect(savedProfile).not.toHaveProperty("isolation");
+	} finally {
+		await act(async () => root.unmount());
+		roles.mockRestore();
+		host.remove();
+	}
+});

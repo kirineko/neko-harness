@@ -214,7 +214,7 @@ export class ConversationChanges {
 	}
 }
 
-type Member = { id: ConversationId; agent: string };
+type Member = { id: ConversationId; agent: string; isolated: boolean };
 
 /**
  * Files agents changed through `edit`/`write`, derived from saved conversation entries (the main agent and its
@@ -241,8 +241,12 @@ export class ChangeTracker {
 	async #members(rootId: ConversationId): Promise<Member[]> {
 		const identities = (await this.#harness.snapshot(SubagentsDoc, rootId, this.#context))?.items ?? [];
 		return [
-			{ id: rootId, agent: MAIN_AGENT },
-			...identities.map((item) => ({ id: item.childId as ConversationId, agent: item.title || item.agentId })),
+			{ id: rootId, agent: MAIN_AGENT, isolated: false },
+			...identities.map((item) => ({
+				id: item.childId as ConversationId,
+				agent: item.title || item.agentId,
+				isolated: item.isolation === "worktree" && Boolean(item.worktreeId),
+			})),
 		];
 	}
 
@@ -263,7 +267,10 @@ export class ChangeTracker {
 			let state = this.#states.get(member.id);
 			if (!state) {
 				const cwd = (await conversation.agent(this.#context)).cwd ?? workspace;
-				state = new ConversationChanges(member.agent, cwd, workspace);
+				// Worktree-isolated subagents operate inside a copy of the workspace; normalize edits relative to their own cwd
+				// so in-copy edits map cleanly to workspace paths instead of appearing as "outside workspace".
+				const baseWorkspace = member.isolated && cwd ? cwd : workspace;
+				state = new ConversationChanges(member.agent, cwd, baseWorkspace);
 				this.#states.set(member.id, state);
 				while (this.#states.size > CHANGE_LIMITS.conversations) {
 					const first = this.#states.keys().next().value;

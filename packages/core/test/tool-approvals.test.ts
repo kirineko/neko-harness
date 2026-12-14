@@ -790,3 +790,80 @@ it("blocks @/file:// path bypasses, dangling symlinks, .git/config in auto-edit,
 		await rm(dir2, { recursive: true, force: true });
 	}
 }, 20000);
+
+it("enforces isolated subagent workspace boundary against the child's own cwd rather than parent cwd", async () => {
+	const parentDir = await mkdtemp(join(tmpdir(), "neko-iso-parent-"));
+	const isolatedDir = await mkdtemp(join(tmpdir(), "neko-iso-child-"));
+	const faux = fauxProvider();
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		cwd: parentDir,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		permissionSettings: { defaultMode: "auto-edit" },
+	});
+	try {
+		// Create a child conversation registered as a coder subagent whose cwd is `isolatedDir` (!== parentDir)
+		const childId = await runtime.harness.commit(async (tx) => {
+			const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+			const { configure } = await import("@earendil-works/pi-durable");
+			const { SubagentDoc, SubagentsDoc, DelegationsDoc } = await import("../src/subagents.ts");
+			await configure(tx, created.id, { cwd: isolatedDir });
+			Object.assign(await tx.doc(SubagentDoc, created.id), { role: "coder", parentId: runtime.root.id });
+			(await tx.doc(SubagentsDoc, runtime.root.id)).items.push({
+				agentId: `agent-${created.id}`,
+				parentId: runtime.root.id,
+				childId: created.id,
+				role: "coder",
+				cwd: isolatedDir,
+				title: "Isolated coder",
+				createdAt: Date.now(),
+				activeRoundId: 777,
+			});
+			(await tx.doc(DelegationsDoc, runtime.root.id)).items.push({
+				parentId: runtime.root.id,
+				taskId: 777,
+				callId: "c-iso",
+				childId: created.id,
+				agentId: `agent-${created.id}`,
+				role: "coder",
+				title: "Isolated coder",
+				createdAt: Date.now(),
+				startedAt: Date.now(),
+				endedAt: null,
+				status: "running",
+				report: null,
+			});
+			return created.id;
+		}, runtime.context);
+
+		const owner = await runtime.approvals.resolveOwner(childId, runtime.context);
+		expect(owner.workspaceCwd).toBe(isolatedDir);
+
+		const policy = await runtime.approvals.readPolicy(runtime.root.id, "coder", runtime.context);
+		const insideDesc = await runtime.approvals.buildDescriptor(
+			"write",
+			{ path: "inside.txt", content: "ok" },
+			isolatedDir,
+			owner.workspaceCwd,
+		);
+		expect(insideDesc).not.toBeNull();
+		expect(insideDesc!.risks).toEqual([]);
+		expect(policy.mode).toBe("auto-edit");
+
+		// Writing to parentDir from isolatedDir MUST be flagged `outside_workspace` with no broad suggestedRule
+		const parentEscapeDesc = await runtime.approvals.buildDescriptor(
+			"write",
+			{ path: join(parentDir, "escape.txt"), content: "nope" },
+			isolatedDir,
+			owner.workspaceCwd,
+		);
+		expect(parentEscapeDesc).not.toBeNull();
+		expect(parentEscapeDesc!.risks).toContain("outside_workspace");
+		expect(parentEscapeDesc!.suggestedRule).toBeNull();
+	} finally {
+		await runtime.close();
+		await rm(parentDir, { recursive: true, force: true });
+		await rm(isolatedDir, { recursive: true, force: true });
+	}
+});

@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { lstat, open, readlink, realpath, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { GitExecError, type GitRunner } from "./git-ops.ts";
@@ -98,6 +98,22 @@ export type GitDiffResult = {
 	readonly size?: number;
 };
 
+export type GitBaseStatus = {
+	readonly baseCommit: string;
+	readonly headOid: string | null;
+	readonly branch: string | null;
+	readonly detached: boolean;
+	readonly files: GitFileEntry[];
+	readonly fileCount: number;
+	readonly added: number;
+	readonly removed: number;
+	readonly truncated: boolean;
+};
+
+export type GitBaseDiffResult = Omit<GitDiffResult, "scope"> & {
+	readonly scope: "base";
+};
+
 export type GitCommitResult = {
 	readonly sha: string;
 	readonly summary: string;
@@ -118,8 +134,15 @@ type StagedRenamePair = {
 	readonly destRepoPath: string;
 };
 
+type NameStatusEntry = {
+	readonly repoPath: string;
+	readonly origRepoPath?: string;
+	readonly status: GitFileStatusCode;
+};
+
 type RepoStagedRenameInfo = {
 	readonly truncated: boolean;
+	readonly entries: NameStatusEntry[];
 	readonly stagedRepoPaths: Set<string>;
 	readonly renamesByDest: Map<string, StagedRenamePair>;
 	readonly renamesByOrig: Map<string, StagedRenamePair>;
@@ -131,33 +154,6 @@ function canonicalKey(path: string): string {
 		return realpathSync(path);
 	} catch {
 		return resolve(path);
-	}
-}
-
-/**
- * Synchronously resolve a stable repository lock key (the canonical `.git` directory, including for subdirectories
- * and linked worktrees) before any `await`, preserving strict FIFO write ordering even when async probes race.
- */
-function findGitLockKeySync(workspace: string): string {
-	let dir = canonicalKey(workspace);
-	for (;;) {
-		const candidate = resolve(dir, ".git");
-		try {
-			const info = statSync(candidate);
-			if (info.isDirectory()) return canonicalKey(candidate);
-			if (info.isFile()) {
-				const content = readFileSync(candidate, "utf8");
-				const match = /^gitdir:\s*(.+)$/m.exec(content);
-				const rawTarget = match?.[1]?.trim();
-				if (rawTarget) return canonicalKey(resolve(dir, rawTarget));
-				return canonicalKey(dir);
-			}
-		} catch {
-			// Continue walking up ancestors.
-		}
-		const parent = dirname(dir);
-		if (parent === dir) return canonicalKey(workspace);
-		dir = parent;
 	}
 }
 
@@ -396,6 +392,7 @@ export function parseNumstatZ(stdout: string, prefix: string): Map<string, Numst
 
 /** Parse `git diff --cached --name-status -z -C` output into repo-wide staged rename & protection maps. */
 function parseNameStatusZ(stdout: string, truncated: boolean): RepoStagedRenameInfo {
+	const entries: NameStatusEntry[] = [];
 	const stagedRepoPaths = new Set<string>();
 	const renamesByDest = new Map<string, StagedRenamePair>();
 	const renamesByOrig = new Map<string, StagedRenamePair>();
@@ -415,6 +412,7 @@ function parseNameStatusZ(stdout: string, truncated: boolean): RepoStagedRenameI
 			i += 2;
 			if (!origRepoPath || !destRepoPath) continue;
 			const pair: StagedRenamePair = { status: code, origRepoPath, destRepoPath };
+			entries.push({ repoPath: destRepoPath, origRepoPath, status: code });
 			stagedRepoPaths.add(destRepoPath);
 			renamesByDest.set(destRepoPath, pair);
 			if (code === "R") {
@@ -428,6 +426,7 @@ function parseNameStatusZ(stdout: string, truncated: boolean): RepoStagedRenameI
 			const repoPath = tokens[i + 1];
 			i += 1;
 			if (!repoPath) continue;
+			entries.push({ repoPath, status: toStatusCode(code ?? "M") });
 			stagedRepoPaths.add(repoPath);
 			if (code === "D") {
 				deletedCount++;
@@ -448,6 +447,7 @@ function parseNameStatusZ(stdout: string, truncated: boolean): RepoStagedRenameI
 
 	return {
 		truncated: truncated || limitExceeded,
+		entries,
 		stagedRepoPaths,
 		renamesByDest,
 		renamesByOrig,
@@ -1336,12 +1336,391 @@ export class WorkspaceGitService {
 		};
 	}
 
+	async #verifyBaseCommit(
+		probe: Extract<RepoProbe, { ok: true }>,
+		baseCommit: string,
+		signal?: AbortSignal,
+	): Promise<string> {
+		const trimmed = baseCommit.trim();
+		if (!trimmed || trimmed.startsWith("-") || /[\0\r\n\s]/.test(trimmed)) {
+			throw new Error("GIT_INVALID_BASE: Invalid base commit reference.");
+		}
+		const res = await this.#runner.exec(["rev-parse", "--verify", "--quiet", `${trimmed}^{commit}`], {
+			cwd: probe.repoRoot,
+			readOnly: true,
+			timeoutSeconds: 5,
+			signal,
+		});
+		if (res.exitCode !== 0 || !res.stdout.trim()) {
+			throw new Error("GIT_INVALID_BASE: Base commit does not exist in this repository.");
+		}
+		return res.stdout.trim();
+	}
+
+	async #readBaseNameStatus(
+		probe: Extract<RepoProbe, { ok: true }>,
+		resolvedBase: string,
+		signal?: AbortSignal,
+	): Promise<RepoStagedRenameInfo> {
+		const res = await this.#runner.exec(
+			[
+				"-c",
+				`diff.renameLimit=${GIT_LIMITS.renameLimit}`,
+				"diff",
+				"--no-ext-diff",
+				"--no-relative",
+				"--name-status",
+				"-z",
+				"-C",
+				"--ignore-submodules=none",
+				resolvedBase,
+			],
+			{
+				cwd: probe.repoRoot,
+				readOnly: true,
+				maxStdoutBytes: GIT_LIMITS.commitIsolationMaxBytes,
+				timeoutSeconds: 10,
+				signal,
+			},
+		);
+		if (res.exitCode !== 0) {
+			throw new Error(`GIT_FAILED: ${res.stderr.trim() || "Failed to inspect changes relative to base commit."}`);
+		}
+		const skippedRenameDetection = /rename detection was skipped/i.test(res.stderr);
+		return parseNameStatusZ(res.stdout, res.stdoutTruncated || skippedRenameDetection);
+	}
+
+	/**
+	 * Aggregated status from `baseCommit` to the current working tree (commits since `baseCommit`,
+	 * staged/unstaged changes, and untracked files). Anchored strictly to `baseCommit` rather than branch names.
+	 */
+	async statusFromBase(workspace: string, baseCommit: string, signal?: AbortSignal): Promise<GitBaseStatus> {
+		const probe = await this.#requireProbe(workspace, signal);
+		const resolvedBase = await this.#verifyBaseCommit(probe, baseCommit, signal);
+
+		const [baseInfo, numstatRes, untrackedRes, headRes] = await Promise.all([
+			this.#readBaseNameStatus(probe, resolvedBase, signal),
+			this.#runner.exec(
+				[
+					"-c",
+					`diff.renameLimit=${GIT_LIMITS.renameLimit}`,
+					"diff",
+					"--numstat",
+					"--no-relative",
+					"-z",
+					"-M",
+					`-l${GIT_LIMITS.renameLimit}`,
+					"--ignore-submodules=none",
+					resolvedBase,
+					"--",
+					".",
+				],
+				{
+					cwd: probe.workspaceReal,
+					readOnly: true,
+					timeoutSeconds: 10,
+					signal,
+				},
+			),
+			this.#runner.exec(["ls-files", "--others", "--exclude-standard", "-z", "--", "."], {
+				cwd: probe.workspaceReal,
+				readOnly: true,
+				timeoutSeconds: 10,
+				signal,
+			}),
+			this.#runner.exec(["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=no", "--", "."], {
+				cwd: probe.workspaceReal,
+				readOnly: true,
+				timeoutSeconds: 8,
+				signal,
+			}),
+		]);
+
+		const headInfo = headRes.exitCode === 0 ? parsePorcelainV2Z(headRes.stdout, probe.prefix) : null;
+		const stats = numstatRes.exitCode === 0 ? parseNumstatZ(numstatRes.stdout, probe.prefix) : new Map();
+
+		const trackedInWorkspace: Array<{ localPath: string; entry: NameStatusEntry }> = [];
+		const trackedLocalSet = new Set<string>();
+		for (const entry of baseInfo.entries) {
+			const localPath = stripPrefix(entry.repoPath, probe.prefix);
+			if (!localPath) continue;
+			trackedInWorkspace.push({ localPath, entry });
+			trackedLocalSet.add(localPath);
+		}
+
+		const untrackedRawPaths: string[] = [];
+		if (untrackedRes.exitCode === 0 && untrackedRes.stdout) {
+			for (const rel of untrackedRes.stdout.split("\0")) {
+				if (!rel || trackedLocalSet.has(rel)) continue;
+				untrackedRawPaths.push(rel);
+			}
+		}
+
+		const totalCount = trackedInWorkspace.length + untrackedRawPaths.length;
+		let remaining: number = GIT_LIMITS.files;
+		let truncated = baseInfo.truncated || untrackedRes.stdoutTruncated;
+
+		const take = <T>(items: readonly T[]): T[] => {
+			if (items.length <= remaining) {
+				remaining -= items.length;
+				return [...items];
+			}
+			truncated = true;
+			const sliced = items.slice(0, Math.max(0, remaining));
+			remaining = 0;
+			return sliced;
+		};
+
+		const trackedSlice = take(trackedInWorkspace);
+		const untrackedSlice = take(untrackedRawPaths);
+
+		const files: GitFileEntry[] = trackedSlice.map(({ localPath, entry }) => {
+			const origLocal = entry.origRepoPath
+				? (stripPrefix(entry.origRepoPath, probe.prefix) ?? entry.origRepoPath)
+				: undefined;
+			const isProt =
+				baseInfo.truncated ||
+				isProtectedPath(localPath) ||
+				baseInfo.protectedDestRepoPaths.has(entry.repoPath) ||
+				(entry.origRepoPath !== undefined && isProtectedPath(entry.origRepoPath));
+			const stat = stats.get(localPath);
+			return {
+				path: localPath,
+				...(origLocal ? { origPath: origLocal } : {}),
+				status: entry.status,
+				added: isProt ? null : (stat?.added ?? null),
+				removed: isProt ? null : (stat?.removed ?? null),
+				...(stat?.binary ? { binary: true as const } : {}),
+				...(isProt ? { protected: true as const } : {}),
+			};
+		});
+
+		const untrackedEntries = await mapWithConcurrency(
+			untrackedSlice,
+			UNTRACKED_INSPECT_CONCURRENCY,
+			async (localPath): Promise<GitFileEntry> => {
+				if (baseInfo.truncated) {
+					return { path: localPath, status: "?", added: null, removed: null, protected: true };
+				}
+				const inspected = await inspectUntrackedFile(probe.workspaceReal, localPath, GIT_LIMITS.untrackedPreviewBytes);
+				if (inspected.kind === "protected") {
+					return { path: localPath, status: "?", added: null, removed: null, protected: true };
+				}
+				if (inspected.kind === "symlink") {
+					return { path: localPath, status: "?", added: 1, removed: 0 };
+				}
+				if (inspected.kind === "binary") {
+					return { path: localPath, status: "?", added: null, removed: null, binary: true };
+				}
+				if (inspected.kind === "text") {
+					return { path: localPath, status: "?", added: inspected.lines, removed: 0 };
+				}
+				return { path: localPath, status: "?", added: null, removed: null };
+			},
+		);
+
+		files.push(...untrackedEntries);
+
+		let added = 0;
+		let removed = 0;
+		for (const item of files) {
+			if (item.added !== null) added += item.added;
+			if (item.removed !== null) removed += item.removed;
+		}
+
+		return {
+			baseCommit: resolvedBase,
+			headOid: headInfo?.headOid ?? null,
+			branch: headInfo?.branch ?? null,
+			detached: headInfo?.detached ?? false,
+			files,
+			fileCount: totalCount,
+			added,
+			removed,
+			truncated,
+		};
+	}
+
+	/**
+	 * Single-file unified diff from `baseCommit` to the current working tree, enforcing credential & rename protection,
+	 * directory rejection, binary detection, and UTF-8 / line bounds.
+	 */
+	async diffFromBase(
+		workspace: string,
+		baseCommit: string,
+		rawPath: string,
+		signal?: AbortSignal,
+	): Promise<GitBaseDiffResult> {
+		const probe = await this.#requireProbe(workspace, signal);
+		const resolvedBase = await this.#verifyBaseCommit(probe, baseCommit, signal);
+		const cleanPath = await validateWorkspaceGitPath(probe.workspaceReal, rawPath);
+		const repoPath = `${probe.prefix}${cleanPath}`;
+
+		if (isProtectedPath(cleanPath)) {
+			return { path: cleanPath, scope: "base", kind: "protected", diff: "", added: 0, removed: 0, truncated: false };
+		}
+
+		const baseInfo = await this.#readBaseNameStatus(probe, resolvedBase, signal);
+		if (baseInfo.truncated) {
+			throw new Error("GIT_FAILED: Repository rename detection exceeded safety limits.");
+		}
+		if (baseInfo.protectedDestRepoPaths.has(repoPath)) {
+			return { path: cleanPath, scope: "base", kind: "protected", diff: "", added: 0, removed: 0, truncated: false };
+		}
+
+		const dirPrefix = `${repoPath}/`;
+		for (const candidate of baseInfo.stagedRepoPaths) {
+			if (candidate.startsWith(dirPrefix)) {
+				throw new Error("GIT_INVALID_PATH: Directory paths are not supported for single-file Git operations.");
+			}
+		}
+
+		if (!baseInfo.stagedRepoPaths.has(repoPath)) {
+			const untrackedRes = await this.#runner.exec(
+				["ls-files", "--others", "--exclude-standard", "-z", "--", cleanPath],
+				{
+					cwd: probe.workspaceReal,
+					readOnly: true,
+					literalPathspecs: true,
+					timeoutSeconds: 8,
+					signal,
+				},
+			);
+			const matches = untrackedRes.exitCode === 0 ? untrackedRes.stdout.split("\0").filter(Boolean) : [];
+			if (matches.some((m) => m.startsWith(`${cleanPath}/`))) {
+				throw new Error("GIT_INVALID_PATH: Directory paths are not supported for single-file Git operations.");
+			}
+			if (!matches.includes(cleanPath)) {
+				return { path: cleanPath, scope: "base", kind: "empty", diff: "", added: 0, removed: 0, truncated: false };
+			}
+			const inspected = await inspectUntrackedFile(probe.workspaceReal, cleanPath, GIT_LIMITS.untrackedPreviewBytes);
+			if (inspected.kind === "protected") {
+				return { path: cleanPath, scope: "base", kind: "protected", diff: "", added: 0, removed: 0, truncated: false };
+			}
+			if (inspected.kind === "symlink") {
+				const synth = synthesizeUntrackedSymlinkDiff(cleanPath, inspected.target);
+				return {
+					path: cleanPath,
+					scope: "base",
+					kind: "diff",
+					diff: synth.diff,
+					added: synth.added,
+					removed: 0,
+					truncated: inspected.truncated,
+					size: inspected.size,
+				};
+			}
+			if (inspected.kind === "binary") {
+				return {
+					path: cleanPath,
+					scope: "base",
+					kind: "binary",
+					diff: "",
+					added: 0,
+					removed: 0,
+					truncated: inspected.truncated,
+					size: inspected.size,
+				};
+			}
+			if (inspected.kind === "empty") {
+				return { path: cleanPath, scope: "base", kind: "empty", diff: "", added: 0, removed: 0, truncated: false };
+			}
+			const synth = synthesizeUntrackedUnifiedDiff(cleanPath, inspected.content, GIT_LIMITS.diffMaxLines);
+			return {
+				path: cleanPath,
+				scope: "base",
+				kind: "diff",
+				diff: synth.diff,
+				added: synth.added,
+				removed: 0,
+				truncated: inspected.truncated || synth.truncated,
+				size: inspected.size,
+			};
+		}
+
+		let execCwd = probe.workspaceReal;
+		const args = [
+			"diff",
+			"--no-ext-diff",
+			"--no-color",
+			"--no-relative",
+			"--src-prefix=a/",
+			"--dst-prefix=b/",
+			"--unified=3",
+			"--ignore-submodules=none",
+		];
+		const allowedHeaders = new Set<string>();
+		addAllowedDiffHeaders(allowedHeaders, cleanPath, cleanPath);
+		addAllowedDiffHeaders(allowedHeaders, repoPath, repoPath);
+
+		const renamePair = baseInfo.renamesByDest.get(repoPath);
+		if (renamePair?.status === "R") {
+			if (isProtectedPath(renamePair.origRepoPath)) {
+				return { path: cleanPath, scope: "base", kind: "protected", diff: "", added: 0, removed: 0, truncated: false };
+			}
+			if (!isCrossBoundaryRename(renamePair, probe.prefix)) {
+				execCwd = probe.repoRoot;
+				args.push("-M", `-l${GIT_LIMITS.renameLimit}`, resolvedBase, "--", renamePair.origRepoPath, repoPath);
+				addAllowedDiffHeaders(allowedHeaders, renamePair.origRepoPath, repoPath);
+				addAllowedDiffHeaders(allowedHeaders, renamePair.origRepoPath, renamePair.origRepoPath);
+			} else {
+				args.push(resolvedBase, "--", cleanPath);
+			}
+		} else {
+			args.push(resolvedBase, "--", cleanPath);
+		}
+
+		const res = await this.#runner.exec(args, {
+			cwd: execCwd,
+			readOnly: true,
+			literalPathspecs: true,
+			timeoutSeconds: 10,
+			maxStdoutBytes: GIT_LIMITS.diffBytes,
+			signal,
+		});
+		if (res.exitCode !== 0) {
+			throw new Error(`GIT_FAILED: ${res.stderr.trim() || "Failed to read git diff relative to base commit."}`);
+		}
+		const rawDiff = res.stdout;
+		if (!rawDiff.trim()) {
+			return { path: cleanPath, scope: "base", kind: "empty", diff: "", added: 0, removed: 0, truncated: false };
+		}
+		if (!diffTargetsOnlyAllowedHeaders(rawDiff, allowedHeaders)) {
+			throw new Error("GIT_INVALID_PATH: Directory paths are not supported for single-file Git operations.");
+		}
+		if (diffContainsProtectedPath(rawDiff)) {
+			return { path: cleanPath, scope: "base", kind: "protected", diff: "", added: 0, removed: 0, truncated: false };
+		}
+		if (looksBinaryDiff(rawDiff)) {
+			return {
+				path: cleanPath,
+				scope: "base",
+				kind: "binary",
+				diff: "",
+				added: 0,
+				removed: 0,
+				truncated: res.stdoutTruncated,
+			};
+		}
+		const clipped = clipDiffLines(rawDiff, GIT_LIMITS.diffMaxLines);
+		const counts = countUnifiedDiffLines(clipped.diff);
+		return {
+			path: cleanPath,
+			scope: "base",
+			kind: "diff",
+			diff: clipped.diff,
+			added: counts.added,
+			removed: counts.removed,
+			truncated: res.stdoutTruncated || clipped.truncated,
+		};
+	}
+
 	async stage(
 		workspace: string,
 		input: { readonly paths?: readonly string[]; readonly all?: boolean },
 		signal?: AbortSignal,
 	): Promise<GitStatus> {
-		return this.#runner.withRepoWriteLock(findGitLockKeySync(workspace), async () => {
+		return this.#runner.withRepoWriteLock(workspace, async () => {
 			const probe = await this.#requireProbe(workspace, signal);
 			if (input.all) {
 				const res = await this.#runner.exec(["add", "-A", "--", "."], {
@@ -1400,7 +1779,7 @@ export class WorkspaceGitService {
 		input: { readonly paths?: readonly string[]; readonly all?: boolean },
 		signal?: AbortSignal,
 	): Promise<GitStatus> {
-		return this.#runner.withRepoWriteLock(findGitLockKeySync(workspace), async () => {
+		return this.#runner.withRepoWriteLock(workspace, async () => {
 			const probe = await this.#requireProbe(workspace, signal);
 			const [{ parsed: repoTracked, truncated }, renameInfo] = await Promise.all([
 				this.#readRepoTrackedPorcelain(probe, signal),
@@ -1555,7 +1934,7 @@ export class WorkspaceGitService {
 		},
 		signal?: AbortSignal,
 	): Promise<GitStatus> {
-		return this.#runner.withRepoWriteLock(findGitLockKeySync(workspace), async () => {
+		return this.#runner.withRepoWriteLock(workspace, async () => {
 			const probe = await this.#requireProbe(workspace, signal);
 			if (input.paths !== undefined) {
 				if (input.scope !== "unstaged") {
@@ -1814,7 +2193,7 @@ export class WorkspaceGitService {
 		if (trimmed.length > GIT_LIMITS.maxCommitMessageChars) {
 			throw new Error("GIT_INVALID_PATH: Commit message exceeds maximum length.");
 		}
-		return this.#runner.withRepoWriteLock(findGitLockKeySync(workspace), async () => {
+		return this.#runner.withRepoWriteLock(workspace, async () => {
 			const probe = await this.#requireProbe(workspace, signal);
 			const localRes = await this.#runner.exec(
 				["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=no", "--ignore-submodules=none", "--", "."],

@@ -1,4 +1,5 @@
 import { SUBAGENT_BASE_TOOLS, SUBAGENT_BASES, type SubagentBase } from "@neko-harness/core/subagent-tools";
+import type { SubagentIsolation } from "@neko-harness/core/worktree-types";
 import { subscribeState } from "@neko-harness/gateway/client-session";
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../components/primitives";
@@ -87,6 +88,9 @@ function RoleCard(props: {
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1">
 				<h4 className="min-w-0 flex-1 break-all font-mono text-sm font-semibold text-ink-900">{id}</h4>
 				<Pill tone={profile.enabled ? "on" : "off"}>{t(profile.enabled ? "roles.on" : "roles.off")}</Pill>
+				{profile.base === "coder" && profile.isolation === "worktree" && (
+					<Pill tone="on">{t("roles.isolationBadge")}</Pill>
+				)}
 				{project && <Pill tone={trusted ? "on" : "warn"}>{t(trusted ? "roles.trusted" : "roles.untrusted")}</Pill>}
 			</div>
 			{profile.description && <p className="line-clamp-3 break-words text-sm text-ink-700">{profile.description}</p>}
@@ -240,6 +244,9 @@ function RoleForm(props: {
 	const { edit, models, busy } = props;
 	const p = edit.profile;
 	const [base, setBase] = useState<SubagentBase>(p.base);
+	const [isolation, setIsolation] = useState<SubagentIsolation>(
+		p.base === "coder" && p.isolation === "worktree" ? "worktree" : "shared",
+	);
 	const [tools, setTools] = useState<string[]>(() => [...(p.tools ?? SUBAGENT_BASE_TOOLS[p.base])]);
 	const defaults = SUBAGENT_BASE_TOOLS[base];
 	// Coders can also be allowed MCP tools, which depend on the installation; keep the ones a saved role already names.
@@ -272,6 +279,7 @@ function RoleForm(props: {
 					...(get("turns") ? { maxTurns: Number(get("turns")) } : {}),
 					...(thinking ? { thinking } : {}),
 					...(selected ? { model: { provider: selected.provider, modelId: selected.modelId } } : {}),
+					...(base === "coder" && isolation === "worktree" ? { isolation: "worktree" as const } : {}),
 				});
 			}}
 		>
@@ -307,6 +315,7 @@ function RoleForm(props: {
 										const following = SUBAGENT_BASE_TOOLS[next];
 										// An untouched selection follows the base role; a customized one only loses what the new base forbids.
 										setTools(sameTools(tools, defaults) ? [...following] : tools.filter((n) => following.includes(n)));
+										if (next !== "coder") setIsolation("shared");
 										setBase(next);
 									}}
 								>
@@ -396,6 +405,25 @@ function RoleForm(props: {
 									placeholder={t("roles.inherit")}
 									defaultValue={p.maxTurns}
 								/>
+							</>
+						)}
+					</Field>
+					<Field label={t("roles.isolation")}>
+						{(id) => (
+							<>
+								<Select
+									id={id}
+									name="isolation"
+									value={base === "coder" ? isolation : "shared"}
+									disabled={base !== "coder"}
+									onChange={(e) => setIsolation(e.target.value === "worktree" ? "worktree" : "shared")}
+								>
+									<option value="shared">{t("roles.isolation.shared")}</option>
+									<option value="worktree">{t("roles.isolation.worktree")}</option>
+								</Select>
+								<p className="mt-1.5 text-xs text-ink-500">
+									{t(base === "coder" ? "roles.isolationHint" : "roles.isolationDisabledHint")}
+								</p>
 							</>
 						)}
 					</Field>

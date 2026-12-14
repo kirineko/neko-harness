@@ -47,6 +47,7 @@ export type NekoGatewayOptions = {
 	// —— runtime 透传 ——
 	readonly storage?: "sqlite" | "memory";
 	readonly storagePath?: string;
+	readonly worktreeDataDir?: string;
 	readonly apiKey?: string;
 	readonly credentialsPath?: string;
 	/** 用户未保存选择时的搜索 provider；缺省读取配置 webSearch.provider，再回落 tavily。 */
@@ -166,6 +167,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 			onReport: (error) => options.onError?.(error instanceof Error ? error : new Error(String(error))),
 			storage: options.storage ?? "sqlite",
 			...(options.storage !== "memory" ? { storagePath } : {}),
+			...(options.worktreeDataDir !== undefined ? { worktreeDataDir: options.worktreeDataDir } : {}),
 			...(options.credentialsPath !== undefined ? { credentialsPath: options.credentialsPath } : {}),
 			...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
 			...(searchProvider !== undefined ? { searchProvider } : {}),

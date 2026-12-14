@@ -68,6 +68,8 @@ export {
 	type StorageSelection,
 	type StorageSummary,
 	type WireApprovalDecisionResult,
+	type WireGitBaseDiff,
+	type WireGitBaseStatus,
 	type WireGitCommitMessageResult,
 	type WireGitCommitResult,
 	type WireGitDiff,
@@ -78,6 +80,10 @@ export {
 	type WireGitSummary,
 	type WireRole,
 	type WireSessionPermissionView,
+	type WireSubagentWorktreeView,
+	type WireWorktreeApplyResult,
+	type WireWorktreeDiscardResult,
+	type WireWorktreePreflight,
 	wrapClientRef,
 } from "./contract.ts";
 export {

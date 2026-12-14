@@ -71,6 +71,20 @@ const ERROR_RULES: Record<string, Rule> = {
 		pattern: /^([\s\S]*)$/,
 		render: (t, m) => t("core.error.gitCommitFailed", { detail: m[1] ?? "" }),
 	},
+	WORKTREE_UNAVAILABLE: { pattern: /^/, render: (t) => t("core.error.worktreeUnavailable") },
+	WORKTREE_UNBORN_REPO: { pattern: /^/, render: (t) => t("core.error.worktreeUnbornRepo") },
+	WORKTREE_NOT_FOUND: { pattern: /^/, render: (t) => t("core.error.worktreeNotFound") },
+	WORKTREE_DISCARDED: { pattern: /^/, render: (t) => t("core.error.worktreeDiscarded") },
+	WORKTREE_BUSY: { pattern: /^/, render: (t) => t("core.error.worktreeBusy") },
+	WORKTREE_UNMANAGED: { pattern: /^/, render: (t) => t("core.error.worktreeUnmanaged") },
+	WORKTREE_CONFIRM_REQUIRED: { pattern: /^/, render: (t) => t("core.error.worktreeConfirmRequired") },
+	WORKTREE_BRANCH_CHANGED: { pattern: /^/, render: (t) => t("core.error.worktreeBranchChanged") },
+	WORKTREE_CONFLICT: { pattern: /^/, render: (t) => t("core.error.worktreeConflict") },
+	WORKTREE_PLAN_BLOCKED: { pattern: /^/, render: (t) => t("core.error.worktreePlanBlocked") },
+	WORKTREE_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.worktreeFailed", { detail: m[1] ?? "" }),
+	},
 };
 
 const CODE_PREFIX = /^([A-Z][A-Z_]+): ([\s\S]*)$/;
