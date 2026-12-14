@@ -16,6 +16,7 @@ Node.js + pnpm monorepo。`packages/core` 管运行时，`packages/gateway` 管�
 pnpm install --frozen-lockfile
 pnpm build                  # 干净检出先构建，Web 类型检查依赖各包产物
 pnpm check                  # Biome + 类型检查；自动修复用 pnpm check:write
+pnpm pad --write [路径]     # 补全 Biome 插件要求的声明间空行（不带 --write 仅预览）
 pnpm test packages/core     # 换成目标包或测试文件
 pnpm test                   # 全量
 pnpm test:serial            # 串行复现时序问题

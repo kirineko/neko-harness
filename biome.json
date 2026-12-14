@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.3.5/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
 	"files": {
 		"includes": [
 			"scripts/**/*.ts",
@@ -19,9 +19,34 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"recommended": true,
+			"preset": "recommended",
+			"complexity": {
+				"noExcessiveLinesPerFunction": {
+					"level": "warn",
+					"options": {
+						"maxLines": 120,
+						"skipBlankLines": true,
+						"skipIifes": true
+					}
+				},
+				"noExcessiveCognitiveComplexity": {
+					"level": "warn",
+					"options": {
+						"maxAllowedComplexity": 30
+					}
+				},
+				"useOptionalChain": "warn"
+			},
+			"correctness": {
+				"noUnsafeOptionalChaining": "warn",
+				"noComponentHookFactories": "warn"
+			},
 			"style": {
-				"noNonNullAssertion": "off"
+				"noNonNullAssertion": "off",
+				"noNestedTernary": "warn"
+			},
+			"suspicious": {
+				"noArrayIndexKey": "warn"
 			}
 		}
 	},
@@ -30,5 +55,19 @@
 		"indentStyle": "tab",
 		"lineWidth": 120,
 		"lineEnding": "auto"
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["**/test/**", "**/*.test.ts", "**/*.test.tsx"],
+			"linter": {
+				"rules": {
+					"complexity": {
+						"noExcessiveLinesPerFunction": "off",
+						"noExcessiveCognitiveComplexity": "off"
+					}
+				}
+			}
+		}
+	],
+	"plugins": ["./scripts/biome/padding-between-statements.js"]
 }
