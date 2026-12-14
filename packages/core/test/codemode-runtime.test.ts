@@ -342,7 +342,7 @@ it("gives subagents the parent's mode and gates an explore script's bash behind 
 		expect(existsSync(join(cwd, "result.txt"))).toBe(false);
 		const [round] = await listDelegations(runtime.harness, runtime.conversation.id, runtime.context);
 		expect(await modeOf(runtime, round!.childId)).toBe("only");
-		expect(await toolNames(runtime, round!.childId)).toEqual(["codemode"]);
+		expect(await toolNames(runtime, round!.childId)).toEqual(["codemode", "report_progress"]);
 		const child = await (await runtime.harness.conversation(round!.childId as never, runtime.context))!.agent(
 			runtime.context,
 		);
@@ -399,4 +399,47 @@ it("stops a script when the runtime closes while it is running, and closes promp
 	await runtime.close();
 	expect(Date.now() - started).toBeLessThan(10_000);
 	void job;
+}, 30_000);
+
+it("fails a script that computes without calling a tool, and frees its worker", async () => {
+	const faux = fauxProvider();
+	const runtime = await open(faux, "on", { codemodeLimits: { maxWorkers: 1, spinMs: 400 } });
+	faux.setResponses([
+		call("codemode", {
+			code: `text("before");\nconst t = Date.now(); while (Date.now() - t < 5000) {}\nreturn "never";`,
+		}),
+		call("codemode", { code: `return "next script ran";` }),
+		fauxAssistantMessage("done"),
+	]);
+	try {
+		const started = Date.now();
+		await runtime.waitAnswer(await runtime.submit("go"));
+		expect(Date.now() - started).toBeLessThan(10_000);
+		const texts = (await toolResults(runtime)).map((m) => resultText(m as never));
+		expect(texts[0]).toContain("Script timed out");
+		expect(texts[0]).toContain("without calling a tool");
+		expect(texts[0]).toContain("before");
+		expect(texts[1]).toContain("next script ran");
+	} finally {
+		await runtime.close();
+	}
+}, 30_000);
+
+it("does not count the time a script waits for a tool as computation", async () => {
+	const faux = fauxProvider();
+	const runtime = await open(faux, "on", { codemodeLimits: { spinMs: 400 } });
+	faux.setResponses([
+		call("codemode", {
+			code: `await tools.bash({ command: "sleep 1.2" });\nlet n = 0; for (let i = 0; i < 1000; i++) n += i;\nawait tools.bash({ command: "sleep 1.2" });\nreturn "waited " + n;`,
+		}),
+		fauxAssistantMessage("done"),
+	]);
+	try {
+		await runtime.waitAnswer(await runtime.submit("go"));
+		const [result] = (await toolResults(runtime)).map((m) => resultText(m as never));
+		expect(result).toContain("waited 499500");
+		expect(result).not.toContain("timed out");
+	} finally {
+		await runtime.close();
+	}
 }, 30_000);

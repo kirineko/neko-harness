@@ -22,6 +22,7 @@ import type { SessionPermissionView } from "./permissions.ts";
 import { projectQueued, type QueuedInput } from "./queued.ts";
 import type { NekoModelInfo, NekoModelRef } from "./runtime.ts";
 import type { SkillInvocation } from "./skill-invocation.ts";
+import type { SubagentReport } from "./subagent-report.ts";
 import type { Delegation, SubagentSummary } from "./subagents.ts";
 import type { NormalizedToolApproval } from "./tool-approvals.ts";
 import { savedWorkspace } from "./workspace.ts";
@@ -163,6 +164,8 @@ export type ChatItem = { order?: number } & (
 			jobId?: string;
 			/** Set on the record of a plan decision (approved / changes requested). */
 			planDecision?: { version: string; kind: "approve" | "revise" };
+			/** Set on a delivery from subagents; `text` stays the plain-text form for clients without a card. */
+			subagentReport?: SubagentReport[];
 	  }
 );
 
@@ -357,6 +360,36 @@ export function codemodeResultView(details: unknown): CodemodeView | undefined {
 const codemodeField = (name: string, view: CodemodeView | undefined): { codemode?: CodemodeView } =>
 	name === CODEMODE_NAME && view ? { codemode: view } : {};
 
+/** One line per `subagent` action; arguments of a call still streaming may lack fields, so none is assumed present. */
+function summarizeSubagentCall(record: Record<string, unknown>): ToolSummary {
+	const rounds = (Array.isArray(record.roundIds) ? record.roundIds : [record.roundId])
+		.filter((id) => id !== undefined)
+		.map((id) => `#${String(id)}`)
+		.join(", ");
+	switch (record.action) {
+		case "list":
+			return { args: "List agents" };
+		case "send":
+			return { args: `Send to round ${rounds}`, detail: String(record.message ?? "") };
+		case "wait":
+			return { args: truncateMiddle(`Wait for round ${rounds}${record.policy === "all" ? " (all)" : ""}`, 100) };
+		case "result":
+			return { args: `Result of round ${rounds}` };
+		case "stop":
+			return { args: `Stop round ${rounds}` };
+		default:
+			return {
+				args: truncateMiddle(
+					[record.agentId ?? record.type, record.title]
+						.filter((part) => part !== undefined && part !== "")
+						.join(": ") || "Subagent",
+					100,
+				),
+				detail: String(record.task ?? ""),
+			};
+	}
+}
+
 /** 内置工具的参数摘要；未知工具退回 JSON。 */
 export function summarizeToolCall(name: string, args: unknown): ToolSummary {
 	const record = (args ?? {}) as Record<string, unknown>;
@@ -396,10 +429,7 @@ export function summarizeToolCall(name: string, args: unknown): ToolSummary {
 			return { args: truncateMiddle(first.trim(), 100), detail: code };
 		}
 		case "subagent":
-			return {
-				args: record.action === "list" ? "List agents" : `${record.agentId ?? record.type}: ${record.title}`,
-				detail: String(record.task ?? ""),
-			};
+			return summarizeSubagentCall(record);
 		case "find_files":
 		case "search_text":
 			return {
@@ -662,6 +692,18 @@ export function projectChatView(
 						? `Plan approved: ${planDecision.title}`
 						: `Changes requested for plan "${planDecision.title}": ${planDecision.feedback ?? ""}`,
 				planDecision: { version: planDecision.version, kind: planDecision.kind },
+			});
+			continue;
+		}
+		const subagentReport =
+			entry.kind === NekoInput.kind ? (entry.data as InputData | undefined)?.subagentReport : undefined;
+		if (message?.role === "user" && subagentReport) {
+			items.push({
+				type: "system",
+				key: `e${entry.id}`,
+				id: entry.id,
+				text: userText(message.content),
+				...(Array.isArray(subagentReport) ? { subagentReport } : {}),
 			});
 			continue;
 		}

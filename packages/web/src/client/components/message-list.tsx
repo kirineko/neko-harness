@@ -18,6 +18,7 @@ import { JobReportCard } from "./job-report-card";
 import { Markdown } from "./markdown";
 import { PlanRow } from "./plan-row";
 import { SkillInvocationCard } from "./skill-card";
+import { SubagentCallCard, SubagentReportCard } from "./subagent-cards";
 import { ThinkingBlock } from "./thinking";
 
 const BOTTOM_THRESHOLD = 48;
@@ -491,20 +492,7 @@ export function MessageList({
 							case "tool": {
 								const child = view?.subagents?.find((d) => d.callId === item.callId);
 								return child && onSubagent ? (
-									<button
-										type="button"
-										key={item.key}
-										onClick={() => onSubagent(child.taskId)}
-										className="focus-neko rounded-2xl border border-sakura-200 bg-surface p-4 text-left"
-									>
-										<span className="text-tianyi-700">{child.role}</span> · {child.title}
-										<span className="block text-xs text-ink-500">
-											{taskStatus(t, child.status)}{" "}
-											{child.approvalCount
-												? t("message.approvalsPending", { count: child.approvalCount })
-												: t("message.viewProcess")}
-										</span>
-									</button>
+									<SubagentCallCard key={item.key} round={child} onOpen={() => onSubagent(child.taskId)} />
 								) : (
 									<div key={item.key}>
 										<ToolRow item={item} pending={view?.questions?.pending} plan={view?.plan?.current} />
@@ -521,6 +509,8 @@ export function MessageList({
 								);
 							}
 							case "system":
+								if (item.subagentReport?.length)
+									return <SubagentReportCard key={item.key} reports={item.subagentReport} onOpen={onSubagent} />;
 								return item.jobId !== undefined ? (
 									<JobReportCard
 										key={item.key}

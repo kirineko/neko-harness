@@ -317,6 +317,8 @@ export const MobileSubagentRoundSchema = obj(
 		callId: text,
 		agentId: text,
 		round: opt(count),
+		background: opt(bool()),
+		profileId: opt(text),
 		role: text,
 		title: text,
 		status: union([lit("queued"), lit("running"), lit("completed"), lit("failed"), lit("cancelled")]),
@@ -332,6 +334,7 @@ export const MobileSubagentRoundSchema = obj(
 export const MobileAgentSchema = obj(
 	{
 		agentId: text,
+		profileId: opt(text),
 		role: text,
 		title: text,
 		status: union([lit("idle"), lit("queued"), lit("running")]),

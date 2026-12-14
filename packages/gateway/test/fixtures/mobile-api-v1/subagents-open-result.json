@@ -28,6 +28,8 @@
 						"agentId": "agent-12",
 						"round": 1,
 						"role": "explore",
+						"profileId": "project:research",
+						"background": true,
 						"title": "探索 pairing 模块",
 						"status": "running",
 						"approvalCount": 1,

@@ -149,7 +149,8 @@ it("lists 外观 after 网络 and before 语言 / Language and marks it current"
 	expect(labels.indexOf("工具权限")).toBe(labels.indexOf("MCP") + 1);
 	expect(labels.indexOf("网络")).toBe(labels.indexOf("工具权限") + 1);
 	expect(labels.indexOf("外观")).toBe(labels.indexOf("网络") + 1);
-	expect(labels.indexOf("Codemode")).toBe(labels.indexOf("上下文") + 1);
+	expect(labels.indexOf("子智能体")).toBe(labels.indexOf("上下文") + 1);
+	expect(labels.indexOf("Codemode")).toBe(labels.indexOf("子智能体") + 1);
 	expect(labels.indexOf("语言 / Language")).toBe(labels.indexOf("外观") + 1);
 	expect(labels.indexOf("手机配对")).toBe(labels.indexOf("语言 / Language") + 1);
 	const current = links.find((link) => link.getAttribute("aria-current") === "page");

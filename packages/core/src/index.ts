@@ -324,11 +324,13 @@ export {
 export type { SkillInvocation } from "./skill-invocation.ts";
 export { purgeClosedStore } from "./storage-maintenance.ts";
 export { vacuumClosedStore } from "./storage-usage.ts";
+export type { SubagentReport } from "./subagent-report.ts";
 export { subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 export {
 	agentIdFor,
 	type Delegation,
 	DelegationsDoc,
+	executionId,
 	listDelegations,
 	listSubagents,
 	SubagentDoc,

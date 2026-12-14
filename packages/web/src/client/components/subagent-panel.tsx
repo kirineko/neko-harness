@@ -1,32 +1,190 @@
 import type { ChatView, SubagentSummary } from "@neko-harness/core";
 import { downloadImage } from "@neko-harness/core/image-transfer";
 import { mergeTranscriptItems } from "@neko-harness/core/transcript-items";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { WireJobSummary } from "@neko-harness/gateway/contract";
+import {
+	type CSSProperties,
+	Fragment,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
+import { jobStatusText, sanitizeJobOutput } from "../lib/job-output";
 import { usePanelWidth } from "../lib/panel-width.ts";
 import { useNekoState } from "../lib/store";
+import { type Collapsed, type CollapsibleArea, readCollapsed, writeCollapsed } from "../lib/subagent-layout.ts";
 import { ImageReaderContext } from "./image-gallery";
 import { MessageList } from "./message-list";
+import { Icon } from "./primitives";
 import { ResizeHandle } from "./resize-handle";
+import { RoleBadge, RoundStatusPill } from "./subagent-cards";
+
+const OUTPUT_POLL_MS = 1500;
+
+const MINI_BUTTON =
+	"focus-neko rounded-lg border border-tianyi-200 bg-surface px-2 py-1 text-xs font-medium text-ink-700 hover:bg-tianyi-50 disabled:opacity-50";
+const JOB_TONE: Record<WireJobSummary["status"], string> = {
+	running: "bg-tianyi-100 text-tianyi-900",
+	exited: "bg-ink-100 text-ink-700",
+	stopped: "bg-ink-100 text-ink-700",
+	failed: "bg-sakura-100 text-sakura-900",
+	lost: "bg-sakura-100 text-sakura-900",
+};
+
+/** One background job of the round. Its output is read on demand and kept per job, so jobs never show each other's text. */
+function JobRow({
+	sessionId,
+	job,
+	now,
+	controllable,
+	roundId,
+	onError,
+}: {
+	sessionId: string;
+	job: WireJobSummary;
+	now: number;
+	controllable: boolean;
+	roundId: number;
+	onError: (message: string) => void;
+}) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const [text, setText] = useState<string>();
+	const running = job.status === "running";
+	const runningRef = useRef(running);
+	runningRef.current = running;
+	const report = useRef(onError);
+	report.current = onError;
+	useEffect(() => {
+		if (!open) return;
+		let stale = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const read = async () => {
+			try {
+				const data = await appActions.jobOutput(sessionId, job.jobId);
+				if (!stale) setText(sanitizeJobOutput(data.text));
+			} catch (e) {
+				if (!stale) report.current(String(e));
+			}
+			if (!stale && runningRef.current) timer = setTimeout(() => void read(), OUTPUT_POLL_MS);
+		};
+		void read();
+		return () => {
+			stale = true;
+			clearTimeout(timer);
+		};
+	}, [open, sessionId, job.jobId]);
+	return (
+		<li className="rounded-xl border border-tianyi-100 bg-surface p-2.5">
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+				<span className="font-mono text-xs font-semibold text-tianyi-800">{job.jobId}</span>
+				<span className={`rounded-full px-2 py-0.5 text-xs ${JOB_TONE[job.status]}`}>{jobStatusText(job, now)}</span>
+				<span className="ml-auto flex flex-wrap gap-1.5">
+					<button type="button" aria-expanded={open} className={MINI_BUTTON} onClick={() => setOpen(!open)}>
+						{t(open ? "subagent.output.hide" : "roles.output")}
+					</button>
+					{running && controllable && (
+						<>
+							<button
+								type="button"
+								className={MINI_BUTTON}
+								onClick={() => void appActions.jobStop(sessionId, job.jobId).catch((e) => onError(String(e)))}
+							>
+								{t("roles.stop")}
+							</button>
+							<button
+								type="button"
+								className={MINI_BUTTON}
+								onClick={() =>
+									void appActions.roundAction(sessionId, roundId, { jobId: job.jobId }).catch((e) => onError(String(e)))
+								}
+							>
+								{t("roles.takeover")}
+							</button>
+						</>
+					)}
+				</span>
+			</div>
+			<code className="mt-1.5 block max-h-14 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-ink-600">
+				{job.command}
+			</code>
+			{open && (
+				<pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-ink-50 p-2 font-mono text-xs text-ink-800">
+					{text === undefined ? t("job.reading") : text === "" ? t("job.noOutput") : text}
+				</pre>
+			)}
+		</li>
+	);
+}
+
+/** A titled block of the activity area that can fold down to its heading. */
+function Collapsible({
+	title,
+	busy,
+	collapsed,
+	onToggle,
+	children,
+}: {
+	title: string;
+	busy?: boolean;
+	collapsed: boolean;
+	onToggle: () => void;
+	children: ReactNode;
+}) {
+	const body = useId();
+	return (
+		<div>
+			<h3>
+				<button
+					type="button"
+					aria-expanded={!collapsed}
+					aria-controls={body}
+					className="focus-neko -ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 font-semibold text-ink-700 hover:bg-sakura-50"
+					onClick={onToggle}
+				>
+					<Icon name="chevron" size={12} className={collapsed ? "-rotate-90" : ""} />
+					{title}
+					{busy && <span aria-hidden className="size-1.5 animate-pulse-soft rounded-full bg-tianyi-500" />}
+				</button>
+			</h3>
+			{!collapsed && (
+				<div id={body} className="mt-1.5">
+					{children}
+				</div>
+			)}
+		</div>
+	);
+}
 
 function Detail({
 	entry,
 	active,
 	target,
+	collapsed,
+	onToggle,
 }: {
 	entry: SubagentSummary;
 	active: boolean;
 	target?: { taskId: number; nonce: number };
+	collapsed: Collapsed;
+	onToggle: (area: CollapsibleArea) => void;
 }) {
 	const t = useT();
-	const { phase, operating, view: parentView } = useNekoState();
+	const statusId = useId();
+	const statusCollapsed = collapsed.status;
+	const { currentSessionId, phase, operating, view: parentView } = useNekoState();
 	const [view, setView] = useState<ChatView | null>(null);
 	const [error, setError] = useState("");
 	const [older, setOlder] = useState<ChatView["items"]>([]);
 	const [before, setBefore] = useState<number | null | undefined>();
 	const [loading, setLoading] = useState(false);
-	const [, setNow] = useState(Date.now);
+	const [now, setNow] = useState(Date.now);
 	useEffect(() => {
 		if (!active || entry.activeRoundId === null) return;
 		const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -102,37 +260,160 @@ function Detail({
 		)
 			void history();
 	}, [active, targetEntry, merged, before, loading, history]);
+	const live = entry.historyThrough === undefined && (entry.status === "running" || entry.status === "queued");
+	const roundRunning = currentRound?.status === "running" && entry.activeRoundId === currentRound.taskId;
+	const interactive = entry.historyThrough === undefined && currentSessionId !== null;
+	const jobs = parentView?.jobs?.filter((job) => job.roundId === currentRound?.taskId) ?? [];
+	const notes = currentRound?.progress ?? [];
+	const undelivered = currentRound?.sent?.some((m) => m.state === "undelivered") ?? false;
+	// A fork's history is a frozen read, so what was still waiting then is not waiting now.
+	const waiting = entry.historyThrough === undefined ? (view?.queued ?? []) : [];
+	const hasActivity = undelivered || notes.length > 0 || (interactive && jobs.length > 0);
+	// One line, so the agent id gives way first when the panel is narrow.
+	const statusParts: { key: string; node: ReactNode }[] = [
+		{
+			key: "id",
+			node: <span className="min-w-0 truncate font-mono">{entry.agentId}</span>,
+		},
+		...(entry.historyThrough !== undefined
+			? [
+					{
+						key: "history",
+						node: <span className="shrink-0 rounded-full bg-ink-100 px-2 py-0.5">{t("subagent.historyBadge")}</span>,
+					},
+				]
+			: []),
+		...(currentRound
+			? [
+					{
+						key: "mode",
+						node: (
+							<span className="shrink-0">{t(currentRound.background ? "roles.background" : "roles.foreground")}</span>
+						),
+					},
+					{
+						key: "round",
+						node: <span className="shrink-0">{t("subagent.round", { n: currentRound.round ?? 1 })}</span>,
+					},
+				]
+			: []),
+		...(view
+			? [
+					{
+						key: "usage",
+						node: (
+							<span className="min-w-0 truncate" title={t("subagent.usage")}>
+								↑{view.usage.input} ↓{view.usage.output} · ${view.usage.cost.toFixed(4)}
+							</span>
+						),
+					},
+				]
+			: []),
+		...(currentRound
+			? [
+					{
+						key: "duration",
+						node: (
+							<span className="shrink-0" title={t("subagent.duration")}>
+								{Math.max(0, Math.round(((currentRound.endedAt ?? now) - currentRound.createdAt) / 1000))}s
+							</span>
+						),
+					},
+				]
+			: []),
+	];
 	return (
 		<div className={`${active ? "flex" : "hidden"} min-h-0 flex-1 flex-col`}>
-			<div className="flex flex-wrap items-center gap-2 border-b border-sakura-100 p-3 text-xs">
-				<span>
-					{entry.historyThrough !== undefined ? t("subagent.history") : ""}
-					{t(`task.status.${entry.status}`)}
-				</span>
-				{view && (
-					<span title={t("subagent.usage")}>
-						↑{view.usage.input} ↓{view.usage.output} · ${view.usage.cost.toFixed(4)}
-					</span>
-				)}
-				{currentRound && (
-					<span title={t("subagent.duration")}>
-						{Math.max(0, Math.round(((currentRound.endedAt ?? Date.now()) - currentRound.createdAt) / 1000))}s
-					</span>
-				)}
-				{entry.historyThrough === undefined && (entry.status === "running" || entry.status === "queued") && (
+			<header className="shrink-0 border-b border-sakura-100 px-4 py-2.5">
+				<div className="flex items-center gap-2">
 					<button
 						type="button"
-						className="focus-neko rounded-lg border border-sakura-300 px-2 leading-[14px]"
-						onClick={() => {
-							void service?.stop({ taskId: entry.activeRoundId! }).catch((e) => setError(String(e)));
-						}}
+						aria-expanded={!statusCollapsed}
+						aria-controls={statusId}
+						aria-label={t(statusCollapsed ? "subagent.status.expand" : "subagent.status.collapse")}
+						title={t(statusCollapsed ? "subagent.status.expand" : "subagent.status.collapse")}
+						className="focus-neko -ml-1 shrink-0 rounded-md p-1 text-ink-500 hover:bg-sakura-50"
+						onClick={() => onToggle("status")}
 					>
-						{t("subagent.stop")}
+						<Icon name="chevron" size={14} className={statusCollapsed ? "-rotate-90" : ""} />
 					</button>
+					<RoleBadge label={entry.profileId ?? entry.role} />
+					<h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink-900">{entry.title}</h2>
+					<RoundStatusPill status={currentRound?.status ?? entry.status} />
+					{live && (
+						<button
+							type="button"
+							className="focus-neko shrink-0 rounded-lg border border-sakura-300 px-2.5 py-0.5 text-xs font-medium text-sakura-800 hover:bg-sakura-50"
+							onClick={() => {
+								void service?.stop({ taskId: entry.activeRoundId! }).catch((e) => setError(String(e)));
+							}}
+						>
+							{t("subagent.stop")}
+						</button>
+					)}
+				</div>
+				{!statusCollapsed && (
+					<p
+						id={statusId}
+						className="mt-1 flex min-w-0 items-center gap-x-1.5 overflow-hidden whitespace-nowrap pl-6.5 text-xs text-ink-500"
+					>
+						{statusParts.map((part, index) => (
+							<Fragment key={part.key}>
+								{index > 0 && (
+									<span aria-hidden className="shrink-0 text-ink-300">
+										·
+									</span>
+								)}
+								{part.node}
+							</Fragment>
+						))}
+					</p>
 				)}
-			</div>
+			</header>
+			{hasActivity && currentRound && (
+				<section className="max-h-[45vh] shrink-0 space-y-2.5 overflow-auto border-b border-sakura-100 bg-ink-50/60 px-4 py-2.5 text-xs">
+					{undelivered && (
+						<output className="block rounded-lg bg-sakura-100 px-2.5 py-1.5 text-sakura-900">
+							{t("roles.undelivered")}
+						</output>
+					)}
+					{notes.length > 0 && (
+						<Collapsible title={t("subagent.notes")} collapsed={collapsed.notes} onToggle={() => onToggle("notes")}>
+							<ol className="space-y-1.5 border-l-2 border-tianyi-200 pl-3">
+								{notes.map((note) => (
+									<li key={note.id} className="break-words text-ink-700">
+										{note.text}
+									</li>
+								))}
+							</ol>
+						</Collapsible>
+					)}
+					{interactive && jobs.length > 0 && currentSessionId && (
+						<Collapsible
+							title={t("subagent.jobs", { count: jobs.length })}
+							busy={jobs.some((job) => job.status === "running")}
+							collapsed={collapsed.jobs}
+							onToggle={() => onToggle("jobs")}
+						>
+							<ul className="space-y-2">
+								{jobs.map((job) => (
+									<JobRow
+										key={job.jobId}
+										sessionId={currentSessionId}
+										job={job}
+										now={now}
+										controllable={roundRunning}
+										roundId={currentRound.taskId}
+										onError={setError}
+									/>
+								))}
+							</ul>
+						</Collapsible>
+					)}
+				</section>
+			)}
 			{error && (
-				<p role="alert" className="p-3 text-sm text-sakura-800">
+				<p role="alert" className="mx-4 mt-3 shrink-0 rounded-lg bg-sakura-100 px-3 py-2 text-sm text-sakura-900">
 					{error}
 				</p>
 			)}
@@ -145,6 +426,81 @@ function Detail({
 					emptyLabel={entry.status === "queued" ? t("subagent.queued") : t("subagent.noContent")}
 				/>
 			</ImageReaderContext.Provider>
+			{waiting.length > 0 && (
+				<section
+					aria-label={t("subagent.pending.section")}
+					className="shrink-0 border-t border-sakura-100 bg-ink-50/60 px-4 py-2 text-xs"
+				>
+					<p className="mb-1.5 flex min-w-0 items-center gap-1.5 text-ink-600">
+						<span aria-hidden className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-tianyi-500" />
+						<span className="shrink-0 font-semibold text-ink-700">
+							{t("subagent.pending.title", { count: waiting.length })}
+						</span>
+						<span aria-hidden className="shrink-0 text-ink-300">
+							·
+						</span>
+						<span className="min-w-0 truncate">{t("subagent.pending.hint")}</span>
+					</p>
+					<ul className="flex max-h-28 flex-col gap-1 overflow-y-auto">
+						{waiting.map((item) => (
+							<li
+								key={item.id}
+								className="flex min-w-0 items-start gap-2 rounded-xl border border-dashed border-tianyi-300 bg-surface px-2.5 py-1.5"
+							>
+								<span className="mt-px shrink-0 rounded-full bg-tianyi-100 px-2 py-0.5 text-tianyi-900">
+									{t("subagent.pending.badge")}
+								</span>
+								<span className="line-clamp-2 min-w-0 flex-1 break-words text-sm text-ink-800" title={item.preview}>
+									{item.preview || t("queue.imageOnly")}
+								</span>
+								{item.images > 0 && item.preview && (
+									<span className="mt-0.5 shrink-0 text-ink-500">{t("queue.images", { count: item.images })}</span>
+								)}
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+			{interactive && roundRunning && currentRound && currentSessionId && (
+				<form
+					key={currentRound.taskId}
+					className="flex shrink-0 gap-2 border-t border-sakura-100 bg-base px-4 py-3"
+					onSubmit={(e) => {
+						e.preventDefault();
+						const form = e.currentTarget;
+						const message = String(new FormData(form).get("message") ?? "").trim();
+						if (!message) return;
+						// One key per draft: a retry after a failure is the same request, not a second message.
+						const key = form.dataset.request ?? crypto.randomUUID();
+						form.dataset.request = key;
+						void appActions
+							.roundAction(currentSessionId, currentRound.taskId, { message, key })
+							.then(() => {
+								// Typing since the send, or a newer send, replaced the key; that draft is not the one just delivered.
+								if (form.dataset.request === key) {
+									form.reset();
+									delete form.dataset.request;
+								}
+								setError("");
+							})
+							.catch((e) => setError(String(e)));
+					}}
+				>
+					<input
+						name="message"
+						className="focus-neko min-w-0 flex-1 rounded-xl border border-sakura-200 bg-surface px-3 py-2 text-sm"
+						placeholder={t("roles.message")}
+						aria-label={t("roles.message")}
+						onChange={(e) => {
+							delete e.currentTarget.form?.dataset.request;
+						}}
+						maxLength={8192}
+					/>
+					<button type="submit" className="btn-primary focus-neko rounded-xl px-3 py-2 text-sm">
+						{t("roles.send")}
+					</button>
+				</form>
+			)}
 		</div>
 	);
 }
@@ -168,6 +524,12 @@ export function SubagentPanel({
 	const t = useT();
 	const panelWidth = usePanelWidth();
 	const [visited, setVisited] = useState<string[]>([]);
+	const [collapsed, setCollapsed] = useState<Collapsed>(readCollapsed);
+	const toggle = (area: CollapsibleArea) => {
+		const next = { ...collapsed, [area]: !collapsed[area] };
+		setCollapsed(next);
+		writeCollapsed(next);
+	};
 	const closeButton = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLElement>(null);
 	const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 1023px)").matches);
@@ -242,7 +604,12 @@ export function SubagentPanel({
 				data-right-panel-header
 				className="right-panel-header flex items-center justify-between border-b border-sakura-200 px-4 py-1.5"
 			>
-				<strong className="text-sm text-ink-800">{t("subagent.title")}</strong>
+				<strong className="flex items-center gap-2 text-sm text-ink-800">
+					{t("subagent.title")}
+					<span className="rounded-full bg-tianyi-50 px-2 py-0.5 text-xs font-medium text-tianyi-800">
+						{entries.length}
+					</span>
+				</strong>
 				<button
 					ref={closeButton}
 					type="button"
@@ -252,22 +619,34 @@ export function SubagentPanel({
 					{t("common.close")}
 				</button>
 			</div>
-			<div className="max-h-44 shrink-0 overflow-auto border-b border-sakura-100 p-2">
+			<ul className="max-h-44 shrink-0 space-y-0.5 overflow-auto border-b border-sakura-100 p-2">
 				{entries.map((entry) => (
-					<button
-						type="button"
-						key={entry.agentId}
-						aria-pressed={selected === entry.agentId}
-						className={`focus-neko flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${selected === entry.agentId ? "bg-tianyi-100" : "hover:bg-sakura-50"}`}
-						onClick={() => onSelect(entry.agentId)}
-					>
-						<span className="min-w-0 truncate">
-							<span className="text-tianyi-700">{entry.role}</span> · {entry.title}
-						</span>
-						<span className="shrink-0 text-xs text-ink-500">{t("subagent.rounds", { count: entry.roundCount })}</span>
-					</button>
+					<li key={entry.agentId}>
+						<button
+							type="button"
+							aria-pressed={selected === entry.agentId}
+							className={`focus-neko flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-sm ${selected === entry.agentId ? "bg-tianyi-100" : "hover:bg-sakura-50"}`}
+							onClick={() => onSelect(entry.agentId)}
+						>
+							<span
+								aria-hidden
+								className={`size-2 shrink-0 rounded-full ${entry.status === "running" ? "animate-pulse-soft bg-tianyi-500" : entry.status === "queued" ? "bg-ink-300" : "border border-ink-300"}`}
+							/>
+							<span className="min-w-0 flex-1 truncate">
+								<span className="font-medium text-tianyi-800">{entry.profileId ?? entry.role}</span>
+								<span className="text-ink-400"> · </span>
+								{entry.title}
+							</span>
+							{entry.approvalCount > 0 && (
+								<span className="shrink-0 rounded-full bg-sakura-100 px-1.5 text-xs font-medium text-sakura-900">
+									{t("subagent.approvals", { count: entry.approvalCount })}
+								</span>
+							)}
+							<span className="shrink-0 text-xs text-ink-500">{t("subagent.rounds", { count: entry.roundCount })}</span>
+						</button>
+					</li>
 				))}
-			</div>
+			</ul>
 			{visited.map((id) => {
 				const entry = entries.find((d) => d.agentId === id);
 				return entry ? (
@@ -276,6 +655,8 @@ export function SubagentPanel({
 						entry={entry}
 						active={open && id === selected}
 						target={id === selected ? target : undefined}
+						collapsed={collapsed}
+						onToggle={toggle}
 					/>
 				) : null;
 			})}

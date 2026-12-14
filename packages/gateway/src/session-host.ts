@@ -579,6 +579,22 @@ export function registerSessionServices(
 					throw invalid("args", error instanceof Error ? error.message : "Cannot read job output");
 				}
 			},
+			sendRound: async ({ roundId, message, key }) => {
+				try {
+					await handle.value.session.sendRound(roundId, message, key);
+					return null;
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot send the message");
+				}
+			},
+			takeOverJob: async ({ roundId, jobId }) => {
+				try {
+					await handle.value.session.takeOverJob(roundId, jobId);
+					return null;
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot take over the job");
+				}
+			},
 			jobStop: async ({ jobId }) => {
 				try {
 					return clipJob(await handle.value.session.stopJob(jobId));

@@ -30,7 +30,7 @@ const invalid = () => new Error(FORK_POINT_INVALID);
 function userInput(entry: ForkEntry): InputData | undefined {
 	if (entry.kind !== NekoInput.kind || entry.model?.[0]?.role !== "user") return undefined;
 	const data = entry.data as InputData | undefined;
-	if (!data || data.jobReport || data.planDecision || data.subagentRoundId) return undefined;
+	if (!data || data.subagentReport || data.jobReport || data.planDecision || data.subagentRoundId) return undefined;
 	return data;
 }
 

@@ -24,7 +24,7 @@ sources:
 - **目录**：`credential-providers.ts` 为浏览器安全的共享模块。内置 ID 全部保留。改 `envVar` / `fallbackEnvVars` 时用 `provider-settings.test.ts` 与 Pi `checkAuth` 对账。DeepSeek 默认启用且不可关闭。
 - **选择**：`listModels()` 查全量模型与能力；`listSelectableModels()` 只列已启用服务，`available` 表示可用性。凭据或自定义服务变化后刷新列表。
 - **新会话**：会话显式指定 > CLI `--model` > UI 保存值 > 配置 `defaultModel` > `DEFAULT_MODEL`。设默认时校验模型和服务启用状态；已保存的服务停用后不静默回退。
-- **准入**：输入、压缩、子 agent 启动、命名统一走 `guardProvider`。区分 `PROVIDER_DISABLED`、`PROVIDER_KEY_REQUIRED` 与 `PROVIDER_NOT_FOUND`，网关保留错误前缀。
+- **准入**：输入、压缩、子 agent 启动、命名统一走 `guardProvider`。区分 `PROVIDER_DISABLED`、`PROVIDER_KEY_REQUIRED` 与 `PROVIDER_NOT_FOUND`，网关保留错误前缀。子 agent 角色自己指定的模型（继承父会话或沿用已有子 agent 的不算）还要在派发时确认存在，内置服务的未知 `modelId` 同样报 `PROVIDER_NOT_FOUND`，不会建出子 agent 再以 `no_model` 失败；代码注入的服务不受管，不查。
 - **自定义服务**：`~/.neko/providers.json` 只存结构和环境变量名，禁止明文 `apiKey`。`WatchedJsonConfigFile` 负责原子写盘与热重载，损坏保留上次有效配置。显式删除服务也清理已保存的密钥。授权切换、ID 冲突与回退见[模型服务登录](model-login.md)。
 
 ## 提示词、技能与排队
@@ -55,3 +55,18 @@ Web 与 TUI 分叉入口须明确「只回退对话，不还原磁盘文件」�
 - **移除**：按 `WORKSPACE_UNKNOWN` → `WORKSPACE_LAST` → `WORKSPACE_BUSY` 校验。只移除登记，不删文件、不归档会话。目录过滤墓碑路径，显式加回后恢复。Web 移除成功后才切换，启动目录和最后一个工作区不可移除。
 - **浏览**：根目录取会话 cwd，只收相对路径。复用 `WorkspaceFiles`、`relativeQuery` 和 `workspaceTarget`，保留 realpath 越界检查。遵循 gitignore，不列 `.git`，不跟随符号链接；受保护文件只见不读。目录子项超 `BROWSE_LIMITS.children` 标记 `limited`；底层枚举截断标记 `incomplete`。
 - **本次改动**：`ChangeTracker` 按 callId 配对成功的 `edit` / `write`，含子 agent 与 [Codemode 嵌套调用](tools.md)。不含 bash；`write` 缺旧内容时按整文件新增。revision 按成功次数累计，超 `CHANGE_LIMITS` 标记截断。
+
+### 子智能体角色
+
+用户文件在数据目录的 agents/ 下，项目文件在工作区 .agents/agents/ 下。例如将下面的内容保存为 tester.md。模型分别通过 user:tester、project:tester 识别。Web 设置中确认项目文件后才可用，修改内容须重新确认。模型和思考等级缺省继承，接续沿用原配置，父权限始终动态检查。省略 tools 使用基础角色工具集。
+
+```md
+---
+base: coder
+enabled: true
+description: 运行指定测试并汇总结果
+tools: [read, bash, job]
+maxTurns: 12
+---
+仅运行指定测试。汇报失败位置和可复现命令。
+```

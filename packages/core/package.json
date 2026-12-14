@@ -44,6 +44,11 @@
 			"types": "./dist/credential-providers.d.ts",
 			"import": "./dist/credential-providers.js"
 		},
+		"./subagent-tools": {
+			"neko-source": "./src/subagent-tools.ts",
+			"types": "./dist/subagent-tools.d.ts",
+			"import": "./dist/subagent-tools.js"
+		},
 		"./model-quota-limits": {
 			"neko-source": "./src/model-quota-limits.ts",
 			"types": "./dist/model-quota-limits.d.ts",

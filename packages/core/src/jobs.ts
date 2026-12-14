@@ -19,6 +19,8 @@ export const JOB_LIMITS = {
 	commandBytes: 32 * 1024,
 	/** The longest timeout a job may request. */
 	maxTimeoutSeconds: 7 * 24 * 3600,
+	/** The longest an `output` call may wait for new output or the end of a job. */
+	maxWaitSeconds: 60,
 } as const;
 
 export type JobStatus = "running" | "exited" | "failed" | "stopped" | "lost";
@@ -27,6 +29,7 @@ export type JobReason = "timeout" | "spawn-error" | "restart" | "aborted";
 export type JobStopOrigin = "model" | "user" | "archive";
 
 export type JobRecord = {
+	roundId?: number;
 	jobId: string;
 	title: string;
 	command: string;
@@ -120,6 +123,7 @@ export class OutputBuffer {
 	#total = 0;
 	readonly #maxBytes: number;
 	readonly #maxLines: number;
+	#waiters = new Set<() => void>();
 
 	constructor(maxBytes: number = JOB_LIMITS.tailBytes, maxLines: number = JOB_LIMITS.tailLines) {
 		this.#maxBytes = maxBytes;
@@ -144,8 +148,23 @@ export class OutputBuffer {
 		this.#total += size;
 		this.#bytes += size;
 		this.#chunks.push(text);
+		for (const wake of [...this.#waiters]) wake();
 		// Trimming is lazy so a chatty process does not recopy the tail per chunk; reads always trim first.
 		if (this.#bytes > this.#maxBytes * 2) this.#trim();
+	}
+
+	/** Resolves with the next appended output, or when `signal` aborts. */
+	next(signal?: AbortSignal): Promise<void> {
+		return new Promise((resolve) => {
+			const done = () => {
+				this.#waiters.delete(done);
+				signal?.removeEventListener("abort", done);
+				resolve();
+			};
+			this.#waiters.add(done);
+			if (signal?.aborted) done();
+			else signal?.addEventListener("abort", done, { once: true });
+		});
 	}
 
 	#trim() {

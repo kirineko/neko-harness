@@ -84,7 +84,7 @@
 
 ### subagents
 
-- `subagents.open { subscriptionId, agentId? | taskId? } → { subagentSubscriptionId, agentId, snapshot }`：二者恰给一个。按身份打开时连续展示全部轮次；分叉历史按轮次只读（`snapshot.readonly=true`）。快照 `subagents` 字段为该身份的轮次（含本轮用量）。
+- `subagents.open { subscriptionId, agentId? | taskId? } → { subagentSubscriptionId, agentId, snapshot }`：二者恰给一个。按身份打开时连续展示全部轮次；分叉历史按轮次只读（`snapshot.readonly=true`）。快照 `subagents` 字段为该身份的轮次（含本轮用量）。轮次可选字段 `background` 表示后台派发，缺省为前台。`profileId` 标明角色来源，缺省展示基础 `role`。子智能体回报在聊天里仍是 `system` 项，只有 `text`；多条回报以空行分隔，没有结构化字段，客户端按纯文本显示。
 - `subagents.history { subagentSubscriptionId, before, limit? }`：视图外更早历史游标形如 `entry:<id>`。
 - `subagents.close { subagentSubscriptionId } → null`。
 - `subagents.stop { subscriptionId, taskId } → { stopped }`：只停精确的活动轮次；已结束 → `gone`。

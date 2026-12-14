@@ -2,9 +2,12 @@ import { defineEntry } from "@earendil-works/pi-durable";
 import type { DefaultImagePrompt } from "./image-prompt.ts";
 import type { ImageInfo } from "./images.ts";
 import type { SkillInvocation } from "./skill-invocation.ts";
+import type { SubagentReport } from "./subagent-report.ts";
 
 export type InputData = {
 	at: number;
+	/** Reports a subagent delivered to its parent; shown as a report card, never as user input or history. */
+	subagentReport?: SubagentReport[];
 	subagentRoundId?: number;
 	prompt: string;
 	images: (ImageInfo & { contentIndex: number })[];

@@ -5,6 +5,8 @@ import {
 	ApprovalsDoc,
 	agentIdFor,
 	type ChatView,
+	DelegationsDoc,
+	executionId,
 	listDelegations,
 	type NekoRuntime,
 	onCommits,
@@ -416,11 +418,13 @@ export function registerSubagentService(
 				if (taskId === undefined) throw invalid("args", "Select the exact active round to stop");
 				const valid = await runtime.harness.commit(async (tx) => {
 					const identity = (await tx.doc(SubagentsDoc, parentId)).items.find((a) => a.childId === entry.childId);
-					return identity?.activeRoundId === taskId;
+					if (identity?.activeRoundId !== taskId) return undefined;
+					const round = (await tx.doc(DelegationsDoc, parentId)).items.find((r) => r.taskId === taskId);
+					return round ? executionId(round) : undefined;
 				}, context);
 				if (!valid) return null;
-				await runtime.harness.abortTask(taskId as TaskId, context);
-				await runtime.harness.waitForTask(taskId as TaskId, context);
+				await runtime.harness.abortTask(valid as TaskId, context);
+				await runtime.harness.waitForTask(valid as TaskId, context);
 				return null;
 			},
 		};

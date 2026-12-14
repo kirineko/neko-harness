@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, type PromptInput, section } from "@earendil-works/pi-durable";
-import { enabledTools } from "../agent-change.ts";
+import { agentInPlanMode, enabledTools } from "../agent-change.ts";
+import type { RoleStore } from "../subagent-profiles.ts";
 import { ROLE_PROMPTS, SUBAGENT_DELIVERY, SubagentDoc } from "../subagents.ts";
 import type { PromptResources } from "./resources.ts";
 import { escapeXml, formatSkillsForPrompt } from "./skills.ts";
@@ -17,7 +18,10 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.",
 	],
 	subagent: [
-		"Delegate only independent, sufficiently scoped work when isolation or parallelism helps. Handle simple tasks directly. Pass necessary context and user constraints; research-only requests must not become coding tasks. For related follow-up work, list and continue a suitable idle subagent using its stable agentId; busy means no task was accepted. Do not change its role. Verify and integrate reports. Do not modify files concurrently with a coder assigned those files.",
+		"Delegate only independent, well-scoped work where isolation or parallelism helps. Handle simple or tightly coupled tasks yourself, and never turn a research-only request into a coding task. A subagent cannot see this conversation: write a self-contained brief with the goal, relevant paths, the user's constraints and the report you expect. Use mode=default. After dispatching, keep working on whatever does not depend on the result; reports arrive by themselves, so wait only when you are blocked on a round, and do not poll with result. Treat a report as a claim: verify it against the files and tests before relying on it, then integrate it. For related follow-up work, list and continue an idle agent by its agentId instead of creating a new one; its role cannot change, and a busy agent accepted nothing. Give each coder its own files and do not edit them yourself while it runs. Use send to correct or extend a running round and stop to cancel one.",
+	],
+	report_progress: [
+		"Use report_progress {message, kind?} to message the main agent while you keep working: kind=blocked when you need its decision or input, progress for an important finding. Your final message, not report_progress, delivers the result.",
 	],
 	find_files: [
 		"Use find_files to discover files by literal query or glob. When results are partial, narrow the directory; partial results do not prove absence.",
@@ -34,7 +38,7 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
 	],
 	job: [
-		'Use job {action:"start", command, title?, timeout?} for long-running commands (dev servers, watchers, long builds or tests) instead of bash, which would block. Jobs have no stdin. start returns within 2 seconds, with the early result if the command already ended; a job that ends later reports back to you automatically, so do not poll. Read new output with {action:"output", jobId, since?} using the offset from the previous call, list jobs with {action:"list"}, end one with {action:"stop", jobId}. Run short commands with bash.',
+		'Use job {action:"start", command, title?, timeout?} for long-running commands (dev servers, watchers, long builds or tests) instead of bash, which would block. Jobs have no stdin. start returns within 2 seconds, with the early result if the command already ended; a job that ends later reports back to you automatically, so do not poll. Read new output with {action:"output", jobId, since?, waitSeconds?} using the offset from the previous call; to wait for a running job pass waitSeconds (up to 60) instead of polling or looping in a script, because the clock inside a script never advances. List jobs with {action:"list"}, end one with {action:"stop", jobId}. Run short commands with bash. A coder\'s jobs belong to its round and stop when the round ends; as the main agent, keep one running with {action:"takeover", jobId, roundId} before the coder finishes (list shows each job\'s round).',
 	],
 
 	web_search: ["Use web_search for current information from the internet instead of guessing."],
@@ -63,10 +67,15 @@ const toolRules = (name: string, platform: NodeJS.Platform, toolNames: readonly 
 	return platform === "win32" && (name === "bash" || name === "job") ? [...rules, WINDOWS_SHELL_RULE] : rules;
 };
 
-const buildRules = (toolNames: readonly string[], platform: NodeJS.Platform): string => {
+/** `extra` rules depend on the conversation (role list, subagent role); they join the list like any other rule. */
+const buildRules = (toolNames: readonly string[], platform: NodeJS.Platform, extra: readonly string[] = []): string => {
 	const rules: string[] = [];
 	const seen = new Set<string>();
-	for (const rule of [...toolNames.flatMap((name) => toolRules(name, platform, toolNames)), ...GENERIC_RULES]) {
+	for (const rule of [
+		...toolNames.flatMap((name) => toolRules(name, platform, toolNames)),
+		...GENERIC_RULES,
+		...extra,
+	]) {
 		if (seen.has(rule)) continue;
 		seen.add(rule);
 		rules.push(`- ${rule}`);
@@ -89,18 +98,41 @@ const renderProjectContext = (files: PromptResources["contextFiles"]): string | 
 export const createNekoPrompt = (
 	loadResources: (id: ConversationId, workspace: string) => Promise<PromptResources>,
 	platform: NodeJS.Platform = process.platform,
+	roles?: RoleStore,
 ) => {
 	const built = new WeakMap<PromptInput, Promise<Record<string, string | undefined>>>();
 	const build = async (input: PromptInput, context: Context): Promise<Record<string, string | undefined>> => {
 		const cwd = input.agent.cwd;
-		const role = (await input.read.snapshot(SubagentDoc, input.conversationId, context))?.role;
+		const info = await input.read.snapshot(SubagentDoc, input.conversationId, context);
+		const role = info?.role;
 		const resources = cwd ? await loadResources(input.conversationId, cwd) : { contextFiles: [], skills: [] };
+		const extra: string[] = [];
+		if (!role && roles && input.agent.tools.some((t) => t.name === "subagent")) {
+			const enabled = (await roles.settings()).enabled;
+			const available = enabled
+				? (await roles.list(cwd))
+						.filter(
+							(e) => e.trusted && e.profile.enabled && (!agentInPlanMode(input.agent) || e.profile.base !== "coder"),
+						)
+						.map((e) => [e.id, e.profile.description])
+				: [];
+			extra.push(
+				available.length
+					? `Available subagent roles for create's type, as [id, description] pairs: ${JSON.stringify(available)}.`
+					: "No subagent role is available now (delegation is off, or every role is disabled or blocked in plan mode); do the work yourself.",
+			);
+		}
+		if (role === "coder")
+			extra.push(
+				"Read existing files before writing; a write to a file that changed since you read it is rejected, so re-read and merge. Jobs you start belong to this round and are stopped when you finish unless the main agent takes them over, so name every job meant to keep running (jobId, command, URL or port) in your final report.",
+			);
 		const sections: Record<string, string | undefined> = {
-			preamble: role ? ROLE_PROMPTS[role] + SUBAGENT_DELIVERY : PREAMBLE,
+			preamble: role ? (info?.prompt || ROLE_PROMPTS[role]) + SUBAGENT_DELIVERY : PREAMBLE,
 			// Tools only scripts can call still get their rules: the codemode section lists declarations, not usage.
 			rules: buildRules(
 				enabledTools(input.agent).map((tool) => tool.name),
 				platform,
+				extra,
 			),
 			project_context: renderProjectContext(resources.contextFiles),
 			skills: formatSkillsForPrompt(resources.skills) || undefined,

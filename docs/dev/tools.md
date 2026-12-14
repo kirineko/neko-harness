@@ -25,13 +25,14 @@ sources:
 - `off` 移除 Codemode 扩展；`on` 增加脚本工具；`only` 下主模型只见 `codemode`、`todo`、`ask_user`、`subagent`，规划时另有 `submit_plan`。脚本能调用什么由 `callers` 决定；重建工具列表用 `enabledTools`，不能只读 `agent.tools`。
 - 全局模式按保存值 > 配置 > `off` 解析。创建会话时固化到 `app.neko.codemode`；修改只影响新会话，子 agent 继承父会话模式。
 - 嵌套 `edit` / `write` 没有独立 toolCall，`nestedChangeWraps` 记录成功调用供 `ChangeTracker` 合并。`CodemodeView` 限制调用数和预览长度，导出保留脚本与调用列表。
-- `MAIN_ONLY_TOOLS` 在子 agent 创建和启动修复时生效，执行端仍须校验角色。脚本调用不跳过权限检查。
+- `MAIN_ONLY_TOOLS` 在子 agent 创建和启动修复时生效，执行端仍须校验角色。脚本调用不跳过权限检查。`only` 模式的子 agent 额外保留 `report_progress`，与主 agent 的 `codemode`、`todo` 同样属于不经脚本的工具。
+- 脚本内的 `Date.now()` 不前进，忙等永远不会结束。`CODEMODE_LIMITS.spinMs`（30 秒，`runtime.ts` 的 `codemodeLimits.spinMs` 可调）是空转看门狗：脚本连续计算这么久既不调用工具也不等待时终止，并提示改用带 `waitSeconds` 的 job `output`。
 
 ## 工具状态与结算
 
 | 工具 | 状态与约束 |
 | --- | --- |
-| `job` | `job-engine.ts` 经 `env.exec` 执行，不用 PTY。`app.neko.jobs` 存状态，运行中输出只在内存。结束或崩溃经 `jobReport` 触发新轮，投影为系统项，不进输入历史 |
+| `job` | `job-engine.ts` 经 `env.exec` 执行，不用 PTY。`app.neko.jobs` 存状态，运行中输出只在内存。结束或崩溃经 `jobReport` 触发新轮，投影为系统项，不进输入历史。`output` 可带 `waitSeconds`（不超过 `JOB_LIMITS.maxWaitSeconds`，60 秒）：暂无新输出时等到有输出、任务结束或超时，模型不必轮询或在脚本里循环 |
 | `todo` | 主 agent 整体替换 `app.neko.todos`，文档与工具回执同次提交；`list` 只读。分叉按锚点继承 |
 | `ask_user` | 每个工具 task ID 一条问题记录，索引只含未决 ID，分叉不继承。`respondQuestion` 不是聊天输入，首次有效结算为准。停止、归档、重启时按任务归属取消失效问题 |
 | `submit_plan` | 仅主 agent 规划时可用，按 task ID 幂等。提交后结束运行，空闲等决定。问题与计划的结算规则不同，不能共用聊天输入代替 |
@@ -66,3 +67,11 @@ sources:
 - 全局分发器只在网关进程入口打开运行时前安装，`createGateway`、测试与嵌入不安装。不改 bash、job、stdio MCP 的子进程环境。CLI 更新单独跟随系统，Electron 更新不经此分发器。
 - `app.neko.network-proxy` 存模式与自定义配置；密码单独存于凭据保留项 `neko:network-proxy`，区分保留、设置、清除。切模式保留配置，重置才清除。
 - 广播与错误去掉代理 URL 的用户信息。代理错误不重试、不回退直连。测试目标由网关指定，不带凭据、不跟随重定向；设置变化作废在途结果。
+
+### 共享工作区与子任务进程
+
+同一主会话默认四个并发轮次，超额排队，降额不抢占。给 Coder 明确划分文件范围。共享目录写入通过规范路径串行校验，先 read 再 edit/write，冲突后重读并合并。读到不存在的路径也记为基线（`MISSING_BASELINE`），之后别人创建了该文件，写入同样报冲突。进程内校验不能隔离 Bash、MCP、其他进程或重启前的读取状态。
+
+Coder 可在当前轮使用 job，沿用父级审批，和父会话共享四个运行名额。父模型可用 job 的 takeover 动作传入 jobId、roundId 接管长期服务。交付或取消清理未接管进程，后台命令不会跨网关重启重跑。send 只向运行中的轮次追加指令（子会话的 steer 输入，要等当前步骤结束才被读到；读到之前它留在子会话的 `pi.inbox`，`projectQueued` 把它列进该子智能体视图的 `queued`，`queuedUserInput` 仍不含它，所以撤回和引导不会误碰），其回答由单独的提交产生，最终报告取原提交和各条已送达指令里最新的回答；report_progress 用于汇报阻塞和进展，终态由运行时交付。
+
+子智能体的回报是结构化的 `SubagentReport`（`subagent-report.ts`，单条正文不超过 `SUBAGENT_REPORT_LIMIT`）。同一批后台终态轮次合并为一条后续输入，按结束时间排序，报告顺序不受返回先后影响；进展与阻塞用 steer 投递，并让正在 `wait` 的父模型提前返回：结果末尾带提示，轮次仍在运行时可再 wait。`wait`、`result`、`stop` 的结果是可读文本（`Round N · agentId · status`），已消费的轮次标记为已通知，不再自动回报第二次：自动回报已入队但还没被读到时（`Delegation.reportSubmission`），`retractReport` 撤销该输入，同批其余未取走的轮次改用新的 requestId 重新回报。`wait` 登记时如果父会话里已有排队未读的汇报（`hasUnreadReport`），也立即返回，不会停放。取消主会话时 `stopBackground` 先清掉各轮的 `waiting`/`interrupted`，停放的 `wait` 不会因后台轮次被逐个停止而提前醒来。模型看到的委派说明分三处，不要互相重复：`subagent` 的工具和参数描述（`SUBAGENT_TOOL_DESCRIPTION`）写各动作的机制，`prompt/prompt.ts` 的 `TOOL_GUIDELINES.subagent` 写何时委派、如何写任务和如何核实报告，子智能体侧由 `SUBAGENT_DELIVERY`、`report_progress` 的描述和 Coder 的规则（读后再写、job 随轮次结束被停止、需要保留的 job 写进最终报告）说明。可用角色列表在系统提示的规则段末尾按 `[id, description]` 给出，没有可用角色时明确告知自行完成。改动这些文案时同步 `subagent-profiles.test.ts` 里的断言。`subagent` 声明了 `structuredOutputSchema`，每个非错误分支（创建回执、`list`、`send`、`wait`/`result`/`stop`、前台终态）都必须返回匹配的 `structuredOutput`，否则 Pi 会把它作为 `Tool subagent returned no structuredOutput` 上报到网关日志；新增分支时同步扩展 schema。

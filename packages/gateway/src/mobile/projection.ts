@@ -224,6 +224,8 @@ function mapRound(round: Delegation, readonlyRound: boolean) {
 		agentId: round.agentId ?? agentIdFor(round.childId),
 		...(round.round === undefined ? {} : { round: round.round }),
 		role: round.role,
+		...(round.profileId ? { profileId: round.profileId } : {}),
+		...(round.background !== undefined ? { background: round.background } : {}),
 		title: round.title,
 		status: round.status,
 		approvalCount: count(round.approvalCount),
@@ -239,6 +241,7 @@ export function mapStatus(view: ChatView, options: { readonly readonly?: boolean
 	const agents = (view.agents ?? []).map((agent) => ({
 		agentId: agent.agentId,
 		role: agent.role,
+		...(agent.profileId ? { profileId: agent.profileId } : {}),
 		title: agent.title,
 		status: agent.status,
 		activeRoundId: agent.activeRoundId,

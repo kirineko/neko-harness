@@ -171,6 +171,36 @@ it("accepts nullable diff fields on tool items and streaming calls", () => {
 	expect(compile(ChatViewSchema).check(missingDiff)).toBe(false);
 });
 
+it("accepts a subagent delivery on a system item and rejects a malformed one", () => {
+	const view = {
+		model: "deepseek/deepseek-chat",
+		agent: { model: null, thinkingLevel: "off" },
+		cwd: "/tmp",
+		busy: false,
+		status: null,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+		items: [] as unknown[],
+		streaming: null,
+	};
+	const report = {
+		kind: "final",
+		agentId: "agent-7",
+		roundId: 12,
+		title: "Frontend",
+		role: "coder",
+		profileId: "project:web",
+		status: "completed",
+		report: "done",
+	};
+	const system = { type: "system", key: "e2", id: 2, text: "Subagent agent-7 round 12 completed: done" };
+	const check = compile(ChatViewSchema).check;
+	expect(check({ ...view, items: [{ ...system, subagentReport: [report, { ...report, kind: "blocked" }] }] })).toBe(
+		true,
+	);
+	expect(check({ ...view, items: [system] })).toBe(true);
+	expect(check({ ...view, items: [{ ...system, subagentReport: [{ ...report, status: "paused" }] }] })).toBe(false);
+});
+
 it("accepts the optional codemode view on tool items and streaming calls, and items without it", () => {
 	const codemode = {
 		calls: [{ id: 1, name: "read", args: '{"path":"a"}', status: "ok", durationMs: 4, error: null }],

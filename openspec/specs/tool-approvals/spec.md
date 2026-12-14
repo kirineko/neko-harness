@@ -60,7 +60,7 @@
 - **THEN** 返回明确中断结果，不自动重复执行；模型发起的后续新调用重新审批
 
 ### Requirement: 后台任务不绕过 explore 审批边界
-`job` 工具 MUST 不提供给任何子 agent，避免子 agent 借后台任务绕过权限与角色边界。主会话的 `job` 工具中 `list`、`output`、`stop` 属只读或收敛控制操作 SHALL 免批放行；`job start` 启动后台命令 MUST 与主会话 `bash` 适用相同的权限档位、词法白名单、显式 `deny`/`allow` 规则与审批流。
+`job` 工具 MUST 拒绝 explore、plan 和未获授权的角色。主会话与允许该工具的 coder 的 `job` 工具中 `list`、`output`、`stop` 属只读或收敛控制操作 SHALL 免批放行；`job start` 启动后台命令 MUST 与主会话 `bash` 适用相同的权限档位、词法白名单、显式 `deny`/`allow` 规则与审批流。
 
 #### Scenario: explore 无法启动后台命令
 - **WHEN** explore 子 agent 需要执行长期命令
@@ -73,6 +73,10 @@
 #### Scenario: 主会话 job start 受权限档位控制
 - **WHEN** 主会话处于 `ask` 或 `auto-edit` 档位且模型调用 `job start` 启动非只读命令
 - **THEN** 系统在启动子进程前进入持久审批等待；`job list`/`output`/`stop` 仍直接放行
+
+#### Scenario: Coder 启动后台命令
+- **WHEN** Coder 经直接调用或 Codemode 请求未获准的非只读 job
+- **THEN** 显式 deny（含匹配的 bash 禁止规则）直接拦截，否则按父会话当前策略判定，需审批时绑定当前轮次、命令、目录和超时，取消后迟到批准不得启动进程
 
 ### Requirement: 三档权限模式与动态切换
 系统 SHALL 提供 `ask`、`auto-edit` 与 `yolo` 三档权限模式，默认档位为 `yolo`。全局默认档位按 UI 保存值 > 配置文件 `permissions.defaultMode` > `yolo` 解析；每个主会话 SHALL 支持在任意时刻动态切换当前档位（未覆盖时跟随全局默认），且切档立即影响后续工具调用。会话分叉 SHALL 继承分叉时刻的档位与会话临时规则。

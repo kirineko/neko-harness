@@ -734,11 +734,13 @@ class SubagentRound {
     this.callId = '',
     required this.agentId,
     required this.role,
+    this.profileId,
     required this.title,
     required this.status,
     required this.approvalCount,
     required this.readonly,
     this.round,
+    this.background = false,
     this.usage,
   });
 
@@ -747,7 +749,9 @@ class SubagentRound {
     callId: _str(json['callId']),
     agentId: _str(json['agentId']),
     round: _intOrNull(json['round']),
+    background: _bool(json['background']),
     role: _str(json['role']),
+    profileId: _strOrNull(json['profileId']),
     title: _str(json['title']),
     status: _str(json['status']),
     approvalCount: _int(json['approvalCount']),
@@ -759,7 +763,9 @@ class SubagentRound {
   final String callId;
   final String agentId;
   final int? round;
+  final bool background;
   final String role;
+  final String? profileId;
   final String title;
   final String status;
   final int approvalCount;
@@ -773,6 +779,7 @@ class AgentSummary {
   const AgentSummary({
     required this.agentId,
     required this.role,
+    this.profileId,
     required this.title,
     required this.status,
     required this.roundCount,
@@ -783,6 +790,7 @@ class AgentSummary {
   factory AgentSummary.fromJson(Json json) => AgentSummary(
     agentId: _str(json['agentId']),
     role: _str(json['role']),
+    profileId: _strOrNull(json['profileId']),
     title: _str(json['title']),
     status: _str(json['status']),
     activeRoundId: _intOrNull(json['activeRoundId']),
@@ -792,6 +800,7 @@ class AgentSummary {
 
   final String agentId;
   final String role;
+  final String? profileId;
   final String title;
   final String status;
   final int? activeRoundId;

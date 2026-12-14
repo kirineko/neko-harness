@@ -11,6 +11,9 @@ export type AgentState = { plan: PlanMode; codemode: CodemodeMode; role: AgentRo
 /** Tools the model keeps seeing directly in `only` mode on a main agent; everything else is reached through scripts. */
 const ONLY_MODE_MAIN_TOOLS = ["todo", "ask_user", "subagent"] as const;
 
+/** A subagent's reports to its parent cannot be made from a script, so `only` mode keeps this tool direct. */
+const ONLY_MODE_SUBAGENT_TOOLS = ["report_progress"] as const;
+
 /** Tools are matched by name, so a name-only registration is enough and the change stays idempotent. */
 const named = (name: string) => ({ name }) as ToolRegistration;
 
@@ -18,7 +21,9 @@ const named = (name: string) => ({ name }) as ToolRegistration;
 export function onlyModeTools(plan: PlanMode, role: AgentRole): string[] {
 	return [
 		CODEMODE_NAME,
-		...(role === "main" ? [...ONLY_MODE_MAIN_TOOLS, ...(plan === "plan" ? ["submit_plan"] : [])] : []),
+		...(role === "main"
+			? [...ONLY_MODE_MAIN_TOOLS, ...(plan === "plan" ? ["submit_plan"] : [])]
+			: ONLY_MODE_SUBAGENT_TOOLS),
 	];
 }
 

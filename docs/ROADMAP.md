@@ -8,7 +8,7 @@
 在推进新能力前，先明确已经具备的底座优势：
 
 - **多端统一持久运行时**：基于 `pi-durable` + `chord` v2 + SQLite，TUI / Web / Electron 桌面端 / Flutter 移动端共享同一网关与实时状态，崩溃可恢复。
-- **完整结构化工作流**：Plan 模式（三层只读护栏 + 原子批准落盘）、可续聊子 Agent（`explore`/`plan`/`coder` + 持久信号停放）、后台任务（`job`）、Todo、`ask_user`、消息排队与单条 Steer / Withdraw。
+- **完整结构化工作流**：Plan 模式（三层只读护栏 + 原子批准落盘）、可续聊子 Agent（`explore`/`plan`/`coder` + 持久信号停放，支持后台并行、自定义角色与回报）、后台任务（`job`）、Todo、`ask_user`、消息排队与单条 Steer / Withdraw。
 - **前沿工具范式**：Codemode（QuickJS WASM 沙箱脚本 + 嵌套改动追踪）与 MCP（stdio + Streamable HTTP + OAuth 2.1 + `tool_search` + Codemode 虚拟命名空间）。
 - **分发与工程体验**：Electron 桌面端与 Ed25519 签名自更新（含原生 Win32 C GUI 替换器）、全局 `undici` 路由代理、中英双语 i18n、技能市场、上下文压缩与工具结果裁剪。
 
@@ -86,7 +86,8 @@
 
 ### 8. Git 深度集成与 Worktree 并行 Coder
 - [ ] 为工作区面板接入真实的 `git status` / `git diff` 视图（补齐 [`packages/core/src/file-changes.ts`](../packages/core/src/file-changes.ts) 看不到 `bash` 改动、且 `write` 始终显示全量新增的短板），支持文件级查看、撤销与辅助提交。
-- [ ] 为 `coder` 子 Agent（及独立任务会话）支持自动创建、挂载与清理 **Git Worktree**，解除 [`packages/core/src/subagents.ts`](../packages/core/src/subagents.ts) 中「同目录仅允许 1 个活跃 `coder`」的串行锁，实现多 Coder 真并行开发与变更合并审阅。
+- [x] 解除 [`packages/core/src/subagents.ts`](../packages/core/src/subagents.ts) 中「同目录仅允许 1 个活跃 `coder`」的串行锁：同一主会话默认四个并发轮次共享目录，内置 `edit` / `write` 按读取基线做冲突检测，Coder 可在审批下使用 `job`。变更 `enhance-subagent-orchestration`。
+- [ ] 为 `coder` 子 Agent（及独立任务会话）支持自动创建、挂载与清理 **Git Worktree**，让多 Coder 在物理上隔离并支持变更合并审阅（共享目录下 Bash、MCP 与其他进程的写入目前无法被冲突检测覆盖）。
 
 ### 9. LSP 代码智能与编辑后自动验证闭环
 - [ ] 集成多语言 LSP 客户端（按项目特征自动发现 TypeScript、Python、Go、Rust、Dart 等常用 Language Server），在 `edit` / `write` 后将新增类型/语法诊断即时反馈给模型。
@@ -94,9 +95,9 @@
 - [ ] 基于 `pi-durable` 的 `GenerationTask.afterRun` / `onYield`（参考 `32-tests-after-edits.ts`），支持按项目配置编辑后的自动验证任务（如自动跑 lint / typecheck / 定向测试并回喂失败结果）。
 
 ### 10. 子 Agent 进化：按角色配模型、自定义角色与异步后台模式
-- [ ] 支持按子 Agent 角色独立配置模型与思考等级（例如 `explore` 使用高速低价模型，`plan`/`coder` 使用强推理模型），不再强制继承父会话模型。
-- [ ] 支持用户/项目级自定义子 Agent 定义文件（如 `.agents/agents/<name>.md`，声明提示词、允许工具集、默认模型与是否启用 worktree 隔离）。
-- [ ] 引入后台异步子 Agent（参考 `pi-durable` 的 `22-subagent-background.ts`），允许主 Agent 派发长任务后继续推进并在完成后接收自动回报。
+- [x] 支持按子 Agent 角色独立配置模型与思考等级（内置角色可覆盖，自定义角色可声明），缺省继承父会话，不再强制统一模型。
+- [x] 支持用户级与项目级自定义子 Agent 定义文件（用户数据目录 `agents/` 与工作区 `.agents/agents/<name>.md`，声明提示词、允许工具集、模型、思考等级与轮次上限；项目文件须在 Web 设置中确认信任）。「是否启用 worktree 隔离」未做，归入第 8 项。
+- [x] 引入后台异步子 Agent：主 Agent 派发后继续推进，用 `wait` / `result` / `stop` / `send` 按轮控制，终态与进展、阻塞回报自动送达（同批合并，进展会提前结束正在进行的 `wait`），重启后恢复；Web 提供独立的子智能体设置页和会话侧栏。变更 `enhance-subagent-orchestration`，网关应用协议 21。
 
 ### 11. 声明式生命周期 Hooks 与 Prompt 模板
 - [ ] 在 `neko.config.json` / 项目配置（受 Project Trust 保护）中支持声明式 Shell Hooks（`PreToolUse`、`PostToolUse`、`AfterRun`、`Notification`），满足自动格式化、敏感信息拦截、外部通知等自动化场景。

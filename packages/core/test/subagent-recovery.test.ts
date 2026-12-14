@@ -273,6 +273,7 @@ it("retains the three-child admission limit across SQLite reopen", async () => {
 		model: { provider: "faux", modelId: "faux-1" },
 	};
 	let runtime = await createNekoRuntime(options);
+	await runtime.roles.policy({ enabled: true, mode: "background", limit: 3 }, 0);
 	const wait = async (predicate: () => boolean) => {
 		const until = Date.now() + 5000;
 		while (!predicate()) {
@@ -313,6 +314,8 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 	const liveDir = join(dir, "live");
 	await mkdir(liveDir, { recursive: true });
 	const faux = fauxProvider();
+	// Parallel dispatches are admitted in no fixed order, so the queued child is the one that starts after the first three.
+	let started = 0;
 	const respond: import("@earendil-works/pi-ai").FauxResponseFactory = (context) => {
 		const userText = JSON.stringify(context.messages.find((m) => m.role === "user") ?? "");
 		const results = context.messages.filter((m) => m.role === "toolResult");
@@ -326,11 +329,9 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 						{ stopReason: "toolUse" },
 					);
 		}
-		if (userText.includes("inspect-3")) {
-			return fauxAssistantMessage("queued child done");
-		}
-		return results.length
-			? fauxAssistantMessage("approved child done")
+		if (results.length) return fauxAssistantMessage("approved child done");
+		return ++started > 3
+			? fauxAssistantMessage("queued child done")
 			: fauxAssistantMessage([fauxToolCall("bash", { command: "printf ok > ok.txt" })], { stopReason: "toolUse" });
 	};
 	faux.setResponses(Array.from({ length: 20 }, () => respond));
@@ -358,6 +359,7 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 	};
 
 	let runtime = await createNekoRuntime(makeOptions(join(liveDir, "db.sqlite")));
+	await runtime.roles.policy({ enabled: true, mode: "background", limit: 3 }, 0);
 	try {
 		const job = await runtime.submit("coordinate four");
 		await waitUntil(async () => {
@@ -434,3 +436,83 @@ it("survives more than restartLimit ungraceful crashes while delegates are parke
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 45000);
+
+it.each(["wait", "any", "notify", "stop"])(
+	"keeps an accepted background round independent across restart (%s)",
+	async (action) => {
+		const dir = await mkdtemp(join(tmpdir(), "bg-round-"));
+		const faux = fauxProvider();
+		let reports = 0;
+		const respond: import("@earendil-works/pi-ai").FauxResponseFactory = (ctx) => {
+			const messages = JSON.stringify(ctx.messages);
+			if (messages.includes("approval-child") && !messages.includes("dispatch-parent")) {
+				return ctx.messages.some((m) => m.role === "toolResult")
+					? fauxAssistantMessage("child finished")
+					: fauxAssistantMessage([fauxToolCall("bash", { command: "echo hello > result.txt" })], {
+							stopReason: "toolUse",
+						});
+			}
+			if (!ctx.messages.some((m) => m.role === "toolResult"))
+				return fauxAssistantMessage(
+					[
+						fauxToolCall("subagent", {
+							type: "coder",
+							title: "background",
+							task: "approval-child",
+							mode: "background",
+						}),
+					],
+					{ stopReason: "toolUse" },
+				);
+			if (messages.includes("child finished")) {
+				reports++;
+				return fauxAssistantMessage("integrated");
+			}
+			if (action === "wait" || action === "any") {
+				const result = ctx.messages.find((m) => m.role === "toolResult")!;
+				const roundId = JSON.parse(result.content[0]!.type === "text" ? result.content[0]!.text : "{}").roundId;
+				return fauxAssistantMessage(
+					[fauxToolCall("subagent", { action: "wait", roundIds: [roundId], policy: action === "any" ? "any" : "all" })],
+					{ stopReason: "toolUse" },
+				);
+			}
+			return fauxAssistantMessage("parent free");
+		};
+		faux.setResponses(Array.from({ length: 12 }, () => respond));
+		const options = {
+			cwd: dir,
+			storagePath: join(dir, "test.sqlite"),
+			providers: [faux.provider],
+			credentials: new InMemoryCredentialStore(),
+			model: { provider: "faux", modelId: "faux-1" },
+			permissionSettings: { defaultMode: "ask" as const },
+		};
+		let runtime = await createNekoRuntime(options);
+		const rounds = () => listDelegations(runtime.harness, runtime.root.id, runtime.context);
+		const pending = async () =>
+			(await runtime.approvals.list(runtime.root.id, runtime.context)).find((a) => a.status === "pending");
+		try {
+			const submission = await runtime.submit("dispatch-parent");
+			if (action !== "wait" && action !== "any")
+				expect(await runtime.waitAnswer(submission)).toMatchObject({ text: "parent free" });
+			await expect.poll(pending, { timeout: 3000 }).toBeDefined();
+			const before = (await rounds())[0]!;
+			expect(before.background).toBe(true);
+			await runtime.close();
+			runtime = await createNekoRuntime(options);
+			const a = (await pending())!;
+			if (action === "stop") await runtime.abort();
+			else await runtime.approvals.decide(runtime.root.id, before.taskId, a.id, a.version, "denied", runtime.context);
+			await expect
+				.poll(async () => (await rounds())[0]?.status, { timeout: 3000 })
+				.toBe(action === "stop" ? "cancelled" : "completed");
+			if (action !== "stop") await expect.poll(() => reports).toBe(1);
+			expect(await rounds()).toHaveLength(1);
+			expect((await rounds())[0]?.childId).toBe(before.childId);
+		} finally {
+			await runtime.close();
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+	15000,
+);

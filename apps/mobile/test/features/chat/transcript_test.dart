@@ -59,6 +59,8 @@ void main() {
       final transcript = Transcript()
         ..applySnapshot(asJson(opened['snapshot']));
       expect(transcript.historyBefore, 'entry:3');
+      expect(transcript.status.subagents.single.background, isTrue);
+      expect(transcript.status.subagents.single.profileId, 'project:research');
       expect(transcript.status.subagents.single.usage?.totalTokens, 1060);
     });
   });

@@ -18,6 +18,7 @@ import { SettingsMobilePage } from "./pages/settings-mobile-page";
 import { SettingsNetworkPage } from "./pages/settings-network-page";
 import { SettingsPage } from "./pages/settings-page";
 import { SettingsPermissionsPage } from "./pages/settings-permissions-page";
+import { SettingsRolesPage } from "./pages/settings-roles-page";
 import { SettingsSearchPage } from "./pages/settings-search-page";
 import { SettingsStoragePage } from "./pages/settings-storage-page";
 import { SkillsPage } from "./pages/skills-page";
@@ -37,6 +38,11 @@ const settingsSearchRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/search",
 	component: SettingsSearchPage,
+});
+const settingsRolesRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings/subagents",
+	component: SettingsRolesPage,
 });
 const settingsCodemodeRoute = createRoute({
 	getParentRoute: () => rootRoute,
@@ -85,6 +91,7 @@ const routeTree = rootRoute.addChildren([
 	settingsRoute,
 	settingsSearchRoute,
 	settingsContextRoute,
+	settingsRolesRoute,
 	settingsCodemodeRoute,
 	settingsMcpRoute,
 	settingsPermissionsRoute,

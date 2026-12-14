@@ -49,7 +49,11 @@ const call = (...inputs: Parameters<typeof fauxToolCall>[1][]) =>
 	);
 const answer = (text: string) => fauxAssistantMessage([fauxText(text)]);
 
-async function open(dir: string, responses: ReturnType<typeof fauxAssistantMessage>[], tokensPerSecond?: number) {
+async function open(
+	dir: string,
+	responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+	tokensPerSecond?: number,
+) {
 	const faux = fauxProvider(tokensPerSecond ? { tokensPerSecond } : undefined);
 	faux.setResponses(responses);
 	return createNekoRuntime({
@@ -125,6 +129,7 @@ it("rejects invalid arguments without starting a process", () =>
 				{ action: "start", command: "echo x", timeout: -1 },
 				{ action: "stop" },
 				{ action: "output", jobId: "job-9" },
+				{ action: "output", jobId: "job-9", waitSeconds: -1 },
 				{ action: "stop", jobId: "job-9" },
 			),
 			answer("done"),
@@ -136,11 +141,63 @@ it("rejects invalid arguments without starting a process", () =>
 			expect(text).toContain("command must be a nonempty string");
 			expect(text).toContain("timeout must be a positive number");
 			expect(text).toContain("jobId must be a nonempty string");
+			expect(text).toContain("waitSeconds must be a non-negative number");
 			expect(text).toContain("Unknown job job-9");
 		} finally {
 			await runtime.close();
 		}
 	}));
+
+it(
+	"waits for new output or the end of a job when output is given waitSeconds",
+	() =>
+		withDir(async (dir) => {
+			const runtime = await open(dir, [
+				call({ action: "start", command: "sleep 1; echo late; sleep 1.5; echo last" }),
+				call({ action: "output", jobId: "job-1", since: 0, waitSeconds: 20 }),
+				call({ action: "output", jobId: "job-1", since: 5, waitSeconds: 20 }),
+				call({ action: "output", jobId: "job-1", since: 10, waitSeconds: 20 }),
+				answer("saw both"),
+			]);
+			try {
+				const started = Date.now();
+				expect(await runtime.waitAnswer(await runtime.submit("go"))).toEqual({ status: "done", text: "saw both" });
+				expect(Date.now() - started).toBeLessThan(15_000);
+				const results = (await toolTexts(runtime)).reverse();
+				expect(results[1]).toContain("late");
+				expect(results[2]).toContain("last");
+				expect(results[3]).toContain("exited");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it(
+	"returns from a wait when nothing arrives in time, and ignores waiting on a finished job",
+	() =>
+		withDir(async (dir) => {
+			const runtime = await open(dir, [
+				call({ action: "start", command: "sleep 30" }),
+				call({ action: "output", jobId: "job-1", waitSeconds: 1 }),
+				call({ action: "stop", jobId: "job-1" }),
+				call({ action: "output", jobId: "job-1", waitSeconds: 30 }),
+				answer("done"),
+			]);
+			try {
+				const started = Date.now();
+				await runtime.waitAnswer(await runtime.submit("go"));
+				expect(Date.now() - started).toBeLessThan(15_000);
+				const results = (await toolTexts(runtime)).reverse();
+				expect(results[1]).toContain("No new output");
+				expect(results[3]).toContain("stopped");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
 
 it("returns immediately for a long-running job, reports a user stop, and kills the process tree", () =>
 	withDir(async (dir) => {
@@ -341,7 +398,7 @@ it("forks a conversation without its running jobs", () =>
 	}));
 
 it(
-	"keeps the job tool away from every subagent role",
+	"offers jobs only to coder subagents",
 	() =>
 		withDir(async (dir) => {
 			const runtime = await open(dir, [
@@ -367,7 +424,7 @@ it(
 				for (const record of records) {
 					const child = await runtime.harness.conversation(record.childId as never, runtime.context);
 					const names = (await child!.agent(runtime.context)).tools.map((tool) => tool.name);
-					expect(names).not.toContain("job");
+					expect(names.includes("job")).toBe(record.role === "coder");
 					expect(names).not.toContain("subagent");
 				}
 			} finally {
@@ -376,3 +433,114 @@ it(
 		}),
 	30000,
 );
+
+it("cleans up a coder's running process before delivering the report", () =>
+	withDir(async (dir) => {
+		const runtime = await open(dir, [
+			fauxAssistantMessage([fauxToolCall("subagent", { type: "coder", task: "run checks", title: "check" })], {
+				stopReason: "toolUse",
+			}),
+			call({ action: "start", command: "sleep 30" }),
+			answer("done"),
+			answer("integrated"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("delegate"));
+			const [round] = await listDelegations(runtime.harness, runtime.root.id, runtime.context);
+			expect(await runtime.root.jobs()).toMatchObject([{ roundId: round!.taskId, status: "stopped" }]);
+			expect(await reports(runtime)).toHaveLength(0);
+		} finally {
+			await runtime.close();
+		}
+	}));
+
+it("rejects stale coder writes until the file is read again", () =>
+	withDir(async (dir) => {
+		const { writeFile } = await import("node:fs/promises");
+		await writeFile(join(dir, "shared"), "start");
+		const file = (name: string, content?: string) =>
+			fauxAssistantMessage([fauxToolCall(name, { path: "shared", ...(content ? { content } : {}) })], {
+				stopReason: "toolUse",
+			});
+		const runtime = await open(dir, [
+			fauxAssistantMessage([fauxToolCall("subagent", { type: "coder", task: "edit", title: "edit" })], {
+				stopReason: "toolUse",
+			}),
+			file("read"),
+			// External change between the model's read and write.
+			...[
+				async () => {
+					await writeFile(join(dir, "shared"), "external");
+					return file("write", "stale");
+				},
+			],
+			answer("done"),
+			answer("integrated"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("delegate"));
+			expect(await readFile(join(dir, "shared"), "utf8")).toBe("external");
+			const [round] = await listDelegations(runtime.harness, runtime.root.id, runtime.context);
+			const child = await runtime.harness.conversation(round!.childId as never, runtime.context);
+			expect(JSON.stringify((await child!.entries({}, 50, undefined, runtime.context)).items)).toContain(
+				"File conflict",
+			);
+		} finally {
+			await runtime.close();
+		}
+	}));
+
+it("lets a coder recreate a file that was deleted outside after it read it", () =>
+	withDir(async (dir) => {
+		const { unlink, writeFile } = await import("node:fs/promises");
+		await writeFile(join(dir, "shared"), "start");
+		const file = (name: string, content?: string) =>
+			fauxAssistantMessage([fauxToolCall(name, { path: "shared", ...(content ? { content } : {}) })], {
+				stopReason: "toolUse",
+			});
+		const runtime = await open(dir, [
+			fauxAssistantMessage([fauxToolCall("subagent", { type: "coder", task: "edit", title: "edit" })], {
+				stopReason: "toolUse",
+			}),
+			file("read"),
+			async () => {
+				await unlink(join(dir, "shared"));
+				return file("read");
+			},
+			file("write", "fresh"),
+			answer("done"),
+			answer("integrated"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("delegate"));
+			expect(await readFile(join(dir, "shared"), "utf8")).toBe("fresh");
+		} finally {
+			await runtime.close();
+		}
+	}));
+
+it("rejects a write over a file that was created after the writer saw it missing", () =>
+	withDir(async (dir) => {
+		const file = (name: string, content?: string) =>
+			fauxAssistantMessage([fauxToolCall(name, { path: "shared", ...(content ? { content } : {}) })], {
+				stopReason: "toolUse",
+			});
+		const runtime = await open(dir, [
+			file("read"),
+			fauxAssistantMessage([fauxToolCall("subagent", { type: "coder", task: "create", title: "create" })], {
+				stopReason: "toolUse",
+			}),
+			file("write", "coder"),
+			answer("done"),
+			// The coder has finished, so only the parent's own record of the missing file can tell it was overtaken.
+			file("write", "parent"),
+			answer("integrated"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("delegate"));
+			expect(await readFile(join(dir, "shared"), "utf8")).toBe("coder");
+			expect((await toolTexts(runtime)).join("\n")).toContain("File conflict");
+		} finally {
+			await runtime.close();
+		}
+	}));

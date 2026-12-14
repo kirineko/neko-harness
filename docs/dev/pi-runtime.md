@@ -46,9 +46,15 @@ sources:
 
 ## Chord 与网关
 
-- **Schema**：统一用 `@earendil-works/pi-schema`。方法入参顶层用封闭 `obj(p)`，返回载荷和状态用 `obj(p, { open: true })`。`opt` 只作对象属性；复用字段先声明属性对象。模型工具字符串枚举用 pi-ai `StringEnum`，其余用 `oneOf`。校验用 `compile(schema).check`。
+- **Schema**：统一用 `@earendil-works/pi-schema`。方法入参顶层用封闭 `obj(p)`，返回载荷和状态用 `obj(p, { open: true })`。`opt` 只作对象属性；复用字段先声明属性对象。模型工具字符串枚举用 pi-ai `StringEnum`，其余用 `oneOf`；`oneOf` 只生成不带 `type` 的 `{ enum }`，Kimi 等服务商会拒绝（报 `type is not defined`），所以工具参数里不要用它，`subagent-schema.test.ts` 守护。校验用 `compile(schema).check`。
 - **契约**：`remote` 平铺声明，`params` 只含必填原语。避开保留成员 `state`、`release`、`retry`、`granted`；无参方法不传 `null`。服务端统一 `defineFacet` + `host.load`，资源经 `self.open` 管理。
 - **调用**：`Context`、`BACKGROUND_CONTEXT`、`withAbortSignal` 从 `@earendil-works/chord/context` 导入。`wrapClientRef` 默认使用本 host 的 root；需取消时用 `host.root(fn, withAbortSignal(signal, BACKGROUND_CONTEXT))`，勿跨 host 传 ctx。
 - **连接**：用 `createClientHost(link)` 启动链路。`host.get` 等首个快照；`host.hold` 立即返回引用，等 `live` 后使用。订阅复用 `watch.ts` 的 `subscribeState` / `subscribeNative`。跨包用 `isChordError`，`gone` 的业务码放 `details.reason`。
 - **兼容性**：区分 Chord 链路版本、`packages/core/src/application-version.ts` 的 `APPLICATION_PROTOCOL` 和[移动 API](../mobile/api-v1.md)。校验 `serverId`；协议不兼容不重试。Unix 与 WebSocket 都传二进制并双向限制 `MAX_LINK_BYTES`，WebSocket 不接受压缩帧。
 - **可选扩展**：`ChatView.queued`、`jobs`、`todos` 等列表缺省表示不支持，空列表表示支持但无内容。前端在 `client-session.ts` 用相应的 `*Client` 探测方法，不仅凭版本推断。破坏性变更需同步客户端、网关与重启提示。
+
+### 子智能体后台轮次
+
+旧委派省略 mode 时保持前台等待，显式 default 跟随设置。后台轮次以派发工具 ID 去重，运行、审批和配额判活使用会话所属的 runnerId。父工具返回后 runner 仍可恢复。跨任务 wait 用持久信号，不能直接 join 其他工具拥有的任务。等待消费与自动回报共享轮次标记，报告输入按轮去重。正常回答结束保留后台工作，显式停止或归档取消全部活动轮，单轮停止核对身份，已发生的修改不回滚。活动 Coder 阻止切入规划模式。
+
+回报投递：同一事务内按结束时间（再按 taskId）排序，先唤醒仍存活的 waiter，再把所有未通知的后台终态轮次合并成一个 followUp 输入（requestId `subagent-report:<首个 taskId>`），其 `InputData.subagentReport` 为 `SubagentReport[]`。`report_progress` 用 `whenBusy: "steer"`，steer 输入要等父工具调用返回才会被读到，所以任何一条汇报（进展或阻塞）都会在同一事务内把该轮的 waiter 记入 `interrupted`，让停放的 `wait` 提前结束；不这样做，汇报会被压到所有被等待轮次结束之后。汇报先于 `wait` 登记到达时没有 waiter 可记，`wait` 登记时改查父会话里 `progress:<id>` 的提交是否仍为 queued，是则同样立即返回。直接交付（`wait`/`result`）已结束轮次时，如果它的 followUp 还排着队，用 `harness.abortSubmission` 撤销，同批未交付的轮次清掉 `notified` 后由协调器以带后缀的 requestId 重新回报。`abort()` 里的 `stopBackground` 先清空各轮 `waiting`/`interrupted`，取消期间停放的 `wait` 不会醒来。`ChatItem` 的 system 项带 `subagentReport`，`text` 仍是纯文本形式。该字段随 `APPLICATION_PROTOCOL` 21 引入，旧输入的 `subagentReport: true` 仍投影为纯文本系统项。`send` 给运行中子智能体的指令是子会话 `pi.inbox` 里带 `subagentRoundId` 的 steer 输入；子智能体视图的 `queued` 会列出它们（`ChatView.queued` 的字段不变，父会话视图永远不含这类输入），读入后转为对话里的用户项。

@@ -47,21 +47,37 @@ export function userInputDraft(
 	};
 }
 
-/** A queued user input with its full text; system inputs (job reports, subagent rounds) and writes are `undefined`. */
-export function queuedUserInput(raw: unknown): (Omit<QueuedInput, "preview"> & { text: string }) | undefined {
+/**
+ * A queued input with its full text. `instructions` also admits the extra instructions the parent sent to a running
+ * subagent (`InputData.subagentRoundId`); they are shown but are not the user's drafts, so withdrawal and steering,
+ * which never pass it, leave them alone. System inputs (job reports, subagent reports) and writes are `undefined`.
+ */
+function queuedInput(
+	raw: unknown,
+	instructions: boolean,
+): (Omit<QueuedInput, "preview"> & { text: string }) | undefined {
 	const item = raw as { id: number; mode: string; content?: unknown; entry?: { kind?: string; data?: unknown } };
 	if (item.mode !== "steer" && item.mode !== "followUp") return undefined;
 	if (item.entry?.kind !== NekoInput.kind) return undefined;
 	const data = item.entry.data as InputData | undefined;
-	if (!data || data.jobReport || data.planDecision || data.subagentRoundId) return undefined;
+	if (!data || data.subagentReport || data.jobReport || data.planDecision) return undefined;
+	if (data.subagentRoundId && !instructions) return undefined;
 	return { id: item.id, mode: item.mode, ...userInputDraft(item.content, data) };
 }
 
-/** User inputs of `pi.inbox` in acceptance order, with a bounded preview. */
+/** A queued user input with its full text; system inputs (job reports, subagent rounds) and writes are `undefined`. */
+export function queuedUserInput(raw: unknown): (Omit<QueuedInput, "preview"> & { text: string }) | undefined {
+	return queuedInput(raw, false);
+}
+
+/**
+ * User inputs of `pi.inbox` in acceptance order, with a bounded preview. A subagent's view also lists the
+ * instructions sent to it, which stay queued until the child reaches its next boundary.
+ */
 export function projectQueued(view: ConversationView): QueuedInput[] {
 	const items = (view.docs["pi.inbox"] as { items?: unknown[] } | undefined)?.items ?? [];
 	return items.flatMap((raw) => {
-		const input = queuedUserInput(raw);
+		const input = queuedInput(raw, true);
 		if (!input) return [];
 		const { text, ...rest } = input;
 		return [{ ...rest, preview: clip(text) }];

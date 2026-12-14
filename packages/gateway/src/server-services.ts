@@ -39,6 +39,7 @@ import {
 	type NekoNetworkProxyState,
 	type NekoPermissionSettingsState,
 	NekoPermissions,
+	NekoRoles,
 	NekoSearchSettings,
 	type NekoSearchSettingsState,
 	NekoSessionDirectory,
@@ -244,6 +245,7 @@ export async function createNekoServerServices<
 	const credentialsHub = createStateHub<NekoCredentialState>({ revision: 1, statuses });
 	const searchSettingsHub = createStateHub<NekoSearchSettingsState>({ revision: 1, ...search });
 	const contextSettingsHub = createStateHub<NekoContextSettingsState>({ revision: 1, ...contextSettings0 });
+	const rolesHub = createStateHub({ revision: 1 });
 	const codemodeSettingsHub = createStateHub<NekoCodemodeSettingsState>({ revision: 1, ...codemodeSettings0 });
 	const toWirePermissionSettings = (
 		state: Awaited<ReturnType<NekoRuntime["permissionSettings"]>>,
@@ -536,6 +538,36 @@ export async function createNekoServerServices<
 				}),
 		}));
 
+		facetHost.serve(NekoRoles, (_input, principal, self) => {
+			if (principal.kind === "mobile") throw invalid("args", "Local settings only");
+			const check = async (workspace?: string) => {
+				if (workspace !== undefined && !(await runtime.listWorkspaces()).some((w) => w.path === workspace))
+					throw invalid("args", "Unknown workspace");
+			};
+			const save = (fn: () => Promise<void>) =>
+				serialize(async () => {
+					try {
+						await fn();
+						rolesHub.set({ revision: rolesHub.value.revision + 1 });
+						return null;
+					} catch (error) {
+						throw invalid("args", error instanceof Error ? error.message : "Cannot save the role settings");
+					}
+				});
+			return {
+				snapshot: watchHub(self, rolesHub),
+				read: async ({ workspace }) => {
+					await check(workspace);
+					return { policy: await runtime.roles.settings(), entries: await runtime.roles.list(workspace) };
+				},
+				policy: (input) => save(() => runtime.roles.policy(input, input.revision)),
+				change: (input) =>
+					save(async () => {
+						await check(input.workspace);
+						await runtime.roles.change(input, input.workspace);
+					}),
+			};
+		});
 		facetHost.serve(NekoCodemodeSettings, (_input, _principal, self) => ({
 			snapshot: watchHub(self, codemodeSettingsHub),
 			set: (input) =>
@@ -949,6 +981,7 @@ export async function createNekoServerServices<
 			credentialsHub.clear();
 			searchSettingsHub.clear();
 			contextSettingsHub.clear();
+			rolesHub.clear();
 			codemodeSettingsHub.clear();
 			permissionSettingsHub.clear();
 			networkProxyHub.clear();

@@ -19,6 +19,7 @@ import {
 	NekoModels,
 	NekoNetworkProxy,
 	NekoPermissions,
+	NekoRoles,
 	NekoSearchSettings,
 	NekoSessionDirectory,
 	NekoSessionManagement,
@@ -299,7 +300,7 @@ type ModelQuotaClient = {
 	request(provider: string, manual?: boolean): void;
 };
 
-// Probe once per connection, never as part of ready(). A protocol-20 peer may not serve quota.
+// Probe once per connection, never as part of ready(). A peer that predates quota may not serve it.
 function modelQuotaClient(hold: () => NekoModelQuota, keep: (() => void)[]): ModelQuotaClient {
 	const listeners = new Set<(state: QuotaState) => void>();
 	let current: QuotaState = { revision: 0, items: {} };
@@ -379,6 +380,7 @@ export type NekoGatewayConnection = {
 	readonly permissions: NekoPermissions;
 	readonly defaultModel: NekoDefaultModel;
 	readonly mcp: NekoMcp;
+	readonly roles: NekoRoles;
 	readonly storage: NekoStorage;
 	readonly networkProxy: NekoNetworkProxy;
 	readonly customProviders: NekoCustomProviders;
@@ -515,6 +517,7 @@ export function createGatewayConnection(
 			].map((ref) => waitForLive(ref, signal, readyTimeoutMs)),
 		);
 	};
+	let roles: NekoRoles | undefined;
 	let storage: NekoStorage | undefined;
 	let chat: NekoChat | undefined;
 	let attachment: NekoAttachment | undefined;
@@ -572,6 +575,11 @@ export function createGatewayConnection(
 		},
 		get mcp() {
 			return services().mcp;
+		},
+		get roles() {
+			services();
+			roles ??= get(NekoRoles);
+			return roles;
 		},
 		get storage() {
 			services();
@@ -639,6 +647,7 @@ export function createGatewayConnection(
 		async close() {
 			if (closing) return closing;
 			closed = true;
+			roles?.release();
 			storage?.release();
 			closing = (async () => {
 				stopView?.();

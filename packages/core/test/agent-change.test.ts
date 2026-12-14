@@ -59,11 +59,16 @@ it("derives the agent configuration for every combination of plan mode and codem
 	}
 });
 
-it("offers a subagent in only mode just the codemode tool", () => {
-	for (const plan of ["normal", "plan"] as const) expect(onlyModeTools(plan, "subagent")).toEqual(["codemode"]);
+it("offers a subagent in only mode the codemode tool and its progress report", () => {
+	for (const plan of ["normal", "plan"] as const)
+		expect(onlyModeTools(plan, "subagent")).toEqual(["codemode", "report_progress"]);
 	expect(
 		names(agentChangeFor({ plan: "normal", codemode: "only", role: "subagent" }).modelTools as ToolRegistration[]),
-	).toEqual(["codemode"]);
+	).toEqual(["codemode", "report_progress"]);
+	const child = { plan: "normal", codemode: "only", role: "subagent" } as const;
+	expect(
+		agentSyncChange(fakeAgent({ tools: ["codemode", "report_progress"], callable: ["read", "codemode"] }), child),
+	).toBeUndefined();
 	expect(CODEMODE_MODES).toHaveLength(3);
 });
 

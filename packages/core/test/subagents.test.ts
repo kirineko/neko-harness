@@ -88,6 +88,7 @@ it("limits foreground children, cancels queued/running delegates and keeps sibli
 		providers: [faux.provider],
 		model: { provider: "faux", modelId: "faux-1" },
 	});
+	await runtime.roles.policy({ enabled: true, mode: "background", limit: 3 }, 0);
 	const list = () => listDelegations(runtime.harness, runtime.root.id, runtime.context);
 	try {
 		const submission = await runtime.submit("Investigate four independent tasks");
@@ -151,6 +152,7 @@ it("closes promptly while a delegate waits for a slot and reports nothing for th
 		model: { provider: "faux", modelId: "faux-1" },
 		onReport: (error) => reports.push(error),
 	});
+	await runtime.roles.policy({ enabled: true, mode: "background", limit: 3 }, 0);
 	try {
 		await runtime.submit("Investigate four independent tasks");
 		await until(
@@ -195,7 +197,7 @@ it("forks child references at fixed history watermarks without inheriting writab
 	}
 }, 30000);
 
-it("serializes coders in the same workspace via slot signal wakeup one at a time and cleans up slots", async () => {
+it("runs coders concurrently in the same workspace and cleans up slots", async () => {
 	const faux = fauxProvider();
 	let releaseFirst!: () => void;
 	let releaseSecond!: () => void;
@@ -234,24 +236,12 @@ it("serializes coders in the same workspace via slot signal wakeup one at a time
 	try {
 		const submission = await runtime.submit("Make three independent changes");
 		const list = () => listDelegations(runtime.harness, runtime.root.id, runtime.context);
-		const initial = await until(list, (ds) => ds.length === 3 && ds.some((d) => d.status === "running"));
-		const queued = initial.filter((d) => d.status === "queued");
-		expect(queued).toHaveLength(2);
-		await until(async () => {
-			const states = await Promise.all(
-				queued.map((d) => runtime.harness.getTask(d.runnerId as never, runtime.context)),
-			);
-			return states.every((t) => t?.state.status === "sleeping");
-		}, Boolean);
-		releaseFirst();
-		const afterFirst = await until(
+		const initial = await until(
 			list,
-			(ds) => ds.some((d) => d.status === "completed") && ds.some((d) => d.status === "running"),
+			(ds) => ds.filter((d) => d.status === "running").length === 2 && ds.some((d) => d.status === "completed"),
 		);
-		expect(afterFirst.map((d) => d.status).sort()).toEqual(["completed", "queued", "running"]);
-		const stillQueued = afterFirst.find((d) => d.status === "queued")!;
-		const thirdRunner = await runtime.harness.getTask(stillQueued.runnerId as never, runtime.context);
-		expect(thirdRunner?.state.status).toBe("sleeping");
+		expect(initial).toHaveLength(3);
+		releaseFirst();
 		releaseSecond();
 		await submission.wait(runtime.context);
 		expect((await list()).map((d) => d.status)).toEqual(["completed", "completed", "completed"]);
@@ -294,6 +284,7 @@ it("parks parent tool in waiting, sleeps slot waiters without polling, and re-sl
 		providers: [faux.provider],
 		model: { provider: "faux", modelId: "faux-1" },
 	});
+	await runtime.roles.policy({ enabled: true, mode: "background", limit: 3 }, 0);
 	const list = () => listDelegations(runtime.harness, runtime.root.id, runtime.context);
 	try {
 		const submission = await runtime.submit("Investigate five tasks");

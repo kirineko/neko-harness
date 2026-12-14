@@ -1,11 +1,12 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { APPLICATION_PROTOCOL } from "@neko-harness/core/application-version";
 import { expect, it, vi } from "vitest";
 import type { QuotaState } from "../src/client-session.ts";
 import { NekoModelQuota } from "../src/contract.ts";
 import { MaintenanceGate } from "../src/maintenance.ts";
 import { cleanup, connectTestClient, connectTestWsClient, makeGateway, waitFor } from "./helpers.ts";
 
-it("keeps protocol 20 usable when the gateway has no quota contract", async () => {
+it("keeps the protocol usable when the gateway has no quota contract", async () => {
 	// Serve exactly the pre-quota set of services, with the real Chord missing-contract response.
 	const guard = vi.spyOn(MaintenanceGate.prototype, "guard").mockImplementation(
 		(host) =>
@@ -22,7 +23,7 @@ it("keeps protocol 20 usable when the gateway has no quota contract", async () =
 	const target = await makeGateway().finally(() => guard.mockRestore());
 	const web = await connectTestWsClient(target);
 	try {
-		expect(web.application.info.value.protocolVersion).toBe(20);
+		expect(web.application.info.value.protocolVersion).toBe(APPLICATION_PROTOCOL);
 		const receive = vi.fn();
 		web.modelQuota!.subscribe(receive);
 		expect(receive).toHaveBeenCalledWith({ revision: 0, items: {} });
@@ -64,7 +65,7 @@ it("binds only on demand, rejects malformed hints, ignores stale revisions and c
 	const legacy = await connectTestClient(target);
 	const web = await connectTestWsClient(target);
 	try {
-		expect(legacy.application.info.value.protocolVersion).toBe(20);
+		expect(legacy.application.info.value.protocolVersion).toBe(APPLICATION_PROTOCOL);
 		await legacy.credentials.save({ provider: "openrouter", key: "fixture" });
 		await legacy.models.list();
 		expect(snapshot).not.toHaveBeenCalled();

@@ -38,7 +38,7 @@ const liveStatus = (status: SubagentSummary["status"]): string =>
 export const subagentItems = (entries: readonly Delegation[], summaries = summarizeSubagents(entries)) =>
 	summaries.map((d) => ({
 		value: d.agentId,
-		label: `${d.role} · ${d.title}`,
+		label: `${d.profileId ?? d.role} · ${d.title}`,
 		description: `${d.historyThrough !== undefined ? t("subagent.snapshot") : ""}${d.taskTitle} · ${t("subagent.rounds", { count: d.roundCount })}`,
 		rightLabel: d.approvalCount ? t("footer.approval", { count: d.approvalCount }) : liveStatus(d.status),
 	}));
@@ -227,7 +227,7 @@ export class SubagentDetail implements PickerDetail {
 		const entry = this.entry;
 		const rows: string[] = entry
 			? [
-					theme.accent(`${entry.role} · ${this.identity?.title ?? entry.title}`),
+					theme.accent(`${entry.profileId ?? entry.role} · ${this.identity?.title ?? entry.title}`),
 					theme.dim(
 						`${entry.historyThrough !== undefined ? t("subagent.snapshot") : ""}${this.identity ? liveStatus(this.identity.status) : statusLabel(entry.status)} · ${Math.max(0, Math.round(((entry.endedAt ?? Date.now()) - entry.createdAt) / 1000))}s`,
 					),

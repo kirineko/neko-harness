@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import {
+	type CodemodeResult,
+	type CodemodeRun,
+	type CodemodeRunOptions,
+	CodemodeSandbox,
+	type CodemodeSandboxOptions,
+} from "@earendil-works/pi-codemode";
 import { defineDoc, type Extension, wrapTool } from "@earendil-works/pi-durable";
 import { createCodemodeExtension, createCodemodeTool } from "@earendil-works/pi-durable/codemode";
 import { CODEMODE_LIMITS, type CodemodeMode } from "./codemode-mode.ts";
@@ -131,6 +137,78 @@ export class WorkerLimiter {
 	}
 }
 
+/**
+ * A script that computes without calling a tool or going idle holds its worker for as long as it spins, and a
+ * scripted `start` run has no deadline of its own. Wall-clock time cannot bound it: a script also waits, legitimately
+ * and for a long time, for approvals, subagents and jobs. So this watches only the stretch in which the VM is busy
+ * (from a start or a delivered result until its next call or idle report). The VM clock stands still while it runs,
+ * so a script that busy-waits on `Date.now()` is the typical case.
+ */
+class SpinGuardSandbox extends CodemodeSandbox {
+	readonly #spinMs: number;
+
+	constructor(options: CodemodeSandboxOptions, spinMs: number) {
+		super(options);
+		this.#spinMs = spinMs;
+	}
+
+	override start(code: string, options: CodemodeRunOptions): CodemodeRun {
+		const spinMs = this.#spinMs;
+		const watchdog = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let spun = false;
+		let applied = 0;
+		const delivered = new Set<number>();
+		const disarm = () => clearTimeout(timer);
+		const arm = () => {
+			disarm();
+			timer = setTimeout(() => {
+				spun = true;
+				watchdog.abort(new Error("The script spun without calling a tool"));
+			}, spinMs);
+		};
+		const run = super.start(code, {
+			...options,
+			signal: options.signal ? AbortSignal.any([options.signal, watchdog.signal]) : watchdog.signal,
+			onCall: (call) => {
+				if (!spun) arm();
+				options.onCall(call);
+			},
+			onIdle: (seq, issued) => {
+				applied = seq;
+				delivered.delete(seq);
+				if (delivered.has(applied + 1)) arm();
+				else disarm();
+				options.onIdle?.(seq, issued);
+			},
+		});
+		arm();
+		const result: Promise<CodemodeResult> = run.result.then((settled) => {
+			disarm();
+			if (!spun || settled.ok || settled.error.kind !== "aborted") return settled;
+			const seconds = Math.round(spinMs / 1000);
+			return {
+				...settled,
+				error: {
+					kind: "timeout",
+					message: `the script computed for more than ${seconds} seconds without calling a tool or awaiting one. Date.now() does not advance inside a script, so a busy wait never ends: await a tool call (for a job, the job tool's output with waitSeconds) instead.`,
+				},
+			};
+		});
+		return {
+			result,
+			get finished() {
+				return run.finished;
+			},
+			deliver: (seq, now, id, outcome) => {
+				run.deliver(seq, now, id, outcome);
+				delivered.add(seq);
+				if (seq === applied + 1) arm();
+			},
+		};
+	}
+}
+
 export type CodemodeRuntime = {
 	readonly extension: Extension;
 	readonly limiter: WorkerLimiter;
@@ -142,13 +220,13 @@ export type CodemodeRuntime = {
  * catalog, classifiers or image generation, which would bypass the provider enablement and key checks.
  */
 export function createCodemodeRuntime(
-	limits: { maxWorkers: number; waitMs: number } = CODEMODE_LIMITS,
+	limits: { maxWorkers: number; waitMs: number; spinMs?: number } = CODEMODE_LIMITS,
 ): CodemodeRuntime {
 	const limiter = new WorkerLimiter(limits);
-	const sandbox = new CodemodeSandbox({
-		memoryLimitBytes: CODEMODE_LIMITS.memoryLimitBytes,
-		acquireWorker: limiter.acquireWorker,
-	});
+	const sandbox = new SpinGuardSandbox(
+		{ memoryLimitBytes: CODEMODE_LIMITS.memoryLimitBytes, acquireWorker: limiter.acquireWorker },
+		limits.spinMs ?? CODEMODE_LIMITS.spinMs,
+	);
 	const options = { sandbox, models: false } as const;
 	const base = createCodemodeExtension(options);
 	const reference = createCodemodeTool(options);

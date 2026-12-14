@@ -21,7 +21,7 @@ import {
 	type Wrap,
 	wrapTool,
 } from "@earendil-works/pi-durable";
-import { createBashTool, createEditTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { obj, oneOf } from "@earendil-works/pi-schema";
 import { enabledTools } from "./agent-change.ts";
 import type { McpManager } from "./mcp-manager.ts";
@@ -55,7 +55,7 @@ import {
 	matchShellPattern,
 	suggestShellRule,
 } from "./shell-parse.ts";
-import { DelegationsDoc, SubagentDoc, type SubagentRole, SubagentsDoc } from "./subagents.ts";
+import { activeRound, DelegationsDoc, SubagentDoc, type SubagentRole, SubagentsDoc } from "./subagents.ts";
 import { isProtectedPath } from "./workspace-files.ts";
 
 export const ROOT_CONVERSATION_ID = 1 as ConversationId;
@@ -180,7 +180,13 @@ function digestValues(parts: readonly unknown[]): string {
 
 async function live(tx: Tx, id: number): Promise<boolean> {
 	if (id <= 0) return true;
-	const task = await tx.task(id as TaskId);
+	let task = await tx.task(id as TaskId);
+	if (task?.state.status === "terminal") {
+		const round = (await tx.doc(DelegationsDoc, task.conversationId)).items.find(
+			(r) => r.taskId === id && r.background,
+		);
+		if (round?.runnerId) task = await tx.task(round.runnerId as TaskId);
+	}
 	return !!task && !task.abortRequested && task.state.status !== "terminal" && task.state.status !== "completing";
 }
 
@@ -1374,7 +1380,27 @@ function isControlledTool(name: string, args?: Record<string, unknown>): boolean
 	return false;
 }
 
+/** Files up to this size get a content hash as their baseline; larger ones are told apart by size and mtime. */
+const BASELINE_HASH_LIMIT = 4 * 1024 * 1024;
+/** What a caller recorded after reading a path that did not exist; a hash or `stat:` string never equals it. */
+const MISSING_BASELINE = "missing";
+
 export function createApprovalExtension(service: () => ToolApprovals) {
+	const baselines = new Map<string, string>();
+	const locks = new Map<string, Promise<void>>();
+	async function locked<T>(path: string, execute: () => Promise<T>) {
+		const previous = locks.get(path);
+		const { promise, resolve } = Promise.withResolvers<void>();
+		locks.set(path, promise);
+		try {
+			await previous;
+			return await execute();
+		} finally {
+			resolve();
+			if (locks.get(path) === promise) locks.delete(path);
+		}
+	}
+
 	return defineExtension({
 		name: APPROVAL_EXTENSION_NAME,
 		hooks: [
@@ -1463,17 +1489,77 @@ export function createApprovalExtension(service: () => ToolApprovals) {
 		wraps: (
 			[
 				[createBashTool(), "bash"],
+				[createReadTool(), "read"],
 				[createEditTool(), "edit"],
 				[createWriteTool(), "write"],
-			] as readonly [ToolRegistration, "bash" | "edit" | "write"][]
+			] as readonly [ToolRegistration, "bash" | "edit" | "write" | "read"][]
 		).map(
 			([reference, toolName]): Wrap =>
 				wrapTool(reference, (inner) => ({
 					...inner,
 					execute: async (args, api, context) => {
-						await service().assertAuthorized(toolName, args as Record<string, unknown>, api, context);
-						context.abortSignal?.throwIfAborted();
-						return inner.execute(args, api, context);
+						if (toolName !== "read")
+							await service().assertAuthorized(toolName, args as Record<string, unknown>, api, context);
+						const path = (args as { path?: string }).path;
+						const env = api.env;
+						if (!path || !env || toolName === "bash") return inner.execute(args, api, context);
+						const cwd = (await api.agent(context)).cwd ?? process.cwd();
+						const { canonicalTarget: target } = await canonicalizeTargetPath(path, cwd, cwd);
+						const key = `${api.conversationId}:${target}`;
+						const version = async () => {
+							// Hash in chunks so a partial read of a large file never buffers it in full.
+							const opened = await env.openBinaryReader(target, undefined, context);
+							if (!opened.ok) return opened.error.code === "not_found" ? null : undefined;
+							const reader = opened.value;
+							try {
+								const info = await reader.info(context);
+								if (!info.ok || info.value.kind !== "file") return undefined;
+								// A file this large is rarely edited and a read is paged, so size and mtime stand in for a hash.
+								if (info.value.size > BASELINE_HASH_LIMIT) return `stat:${info.value.size}:${info.value.mtimeMs}`;
+								const digest = createHash("sha256");
+								for (let offset = 0; offset < info.value.size; ) {
+									const chunk = await reader.read(offset, Math.min(65536, info.value.size - offset), context);
+									if (!chunk.ok || !chunk.value.length) return undefined;
+									digest.update(chunk.value);
+									offset += chunk.value.length;
+								}
+								return digest.digest("hex");
+							} finally {
+								await reader.close(context);
+							}
+						};
+						const remember = (value: string) => {
+							if (baselines.size >= 4096) baselines.delete(baselines.keys().next().value!);
+							baselines.set(key, value);
+						};
+						return locked(target, async () => {
+							context.abortSignal?.throwIfAborted();
+							const before = await version();
+							const expected = baselines.get(key);
+							// Reading a path that is not there is a baseline too: a file created afterwards must be read first.
+							if (toolName === "read" && before === null) remember(MISSING_BASELINE);
+							if (toolName !== "read") {
+								const parent =
+									(await api.snapshot(SubagentDoc, api.conversationId, context))?.parentId ?? api.conversationId;
+								const parallel = (await api.snapshot(DelegationsDoc, parent as ConversationId, context))?.items.some(
+									(r) => r.role === "coder" && r.historyThrough === undefined && activeRound(r),
+								);
+								if (parallel || expected !== undefined) {
+									const current =
+										before === null
+											? expected === undefined || expected === MISSING_BASELINE
+											: before !== undefined && before === expected;
+									if (!current) throw new Error(`File conflict: read ${path} again before writing.`);
+								}
+							}
+							const result = await inner.execute(args, api, context);
+							if (result.kind === undefined && !result.isError) {
+								const after = await version();
+								if (after && (toolName !== "read" || before === after)) remember(after);
+								else baselines.delete(key);
+							}
+							return result;
+						});
 					},
 				})),
 		),
@@ -1493,7 +1579,10 @@ export async function prepareApprovalConversations(
 		if (!conv) continue;
 		const agent = await conv.agent(context);
 		const hasExt = agent.extensions.some((e) => e.name === APPROVAL_EXTENSION_NAME);
-		const needsBash = role === "explore" && !enabledTools(agent).some((t) => t.name === "bash");
+		const needsBash =
+			role === "explore" &&
+			!(await harness.snapshot(SubagentDoc, id, context))?.allowed &&
+			!enabledTools(agent).some((t) => t.name === "bash");
 		if (hasExt && !needsBash) continue;
 		await harness.commit(
 			(tx) =>

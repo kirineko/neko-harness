@@ -608,7 +608,7 @@ class _ToolCardState extends State<ToolCard> {
                   Expanded(
                     child: Text(
                       linked != null
-                          ? '${linked.role} · ${linked.status}'
+                          ? '${linked.profileId ?? linked.role} · ${linked.status}'
                           : interaction != null
                           ? interactionSummary(context.l10n, interaction)
                           : tool.summary,

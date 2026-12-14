@@ -109,7 +109,7 @@ import {
 	type TodoList,
 	validatePlanDecision,
 } from "./interactions.ts";
-import { JobManager } from "./job-engine.ts";
+import { JobManager, takeOverJob } from "./job-engine.ts";
 import { type JobOutputRead, type JobSummary, JobsDoc, summarizeJobRecord } from "./jobs.ts";
 import { McpManager, type McpTransportFactory } from "./mcp-manager.ts";
 import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts";
@@ -152,13 +152,17 @@ import {
 	type SearchSettings,
 } from "./search-providers.ts";
 import { mergeUsage, SessionMetadataDoc, SessionMetadataManager } from "./session-metadata.ts";
+import { RoleStore } from "./subagent-profiles.ts";
 import { subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 import {
+	activeRound,
 	createSubagentExtension,
 	DelegationsDoc,
 	installSubagentCoordinator,
 	refreshDelegations,
 	removeMainOnlyTools,
+	sendRound,
+	stopBackground,
 } from "./subagents.ts";
 import { createTodoExtension, TodosDoc } from "./todos.ts";
 import {
@@ -287,7 +291,11 @@ export type NekoRuntimeOptions = {
 	/** Shortens built-in waits so tests need not sit through them; not exposed by the CLI or the config file. */
 	readonly timings?: NekoRuntimeTimings;
 	/** Overrides the codemode worker cap and wait; tests use small values. Not exposed by the CLI or the config file. */
-	readonly codemodeLimits?: { readonly maxWorkers?: number; readonly waitMs?: number };
+	readonly codemodeLimits?: {
+		readonly maxWorkers?: number;
+		readonly waitMs?: number;
+		readonly spinMs?: number;
+	};
 	/** Override global mcp.json path; defaults to `<dirname(storagePath)>/mcp.json` (isolated for memory storage). */
 	readonly mcpConfigPath?: string;
 	/** Override global mcp-auth.json path; defaults to `<dirname(storagePath)>/mcp-auth.json`. */
@@ -366,7 +374,11 @@ export type NekoSession = {
 	jobs(): Promise<JobSummary[]>;
 	/** Bounded output of one job, resuming after `since`; rejects for an unknown job. */
 	jobOutput(jobId: string, since?: number): Promise<{ job: JobSummary; output: JobOutputRead }>;
-	/** Stop one job of this session; an ended job is returned as it is, an unknown one rejects. */
+	/** Deliver a follow-up once to the specified active round. */
+	sendRound(roundId: number, message: string, key: string): Promise<void>;
+	/** Transfer a running job from its round to this session. */
+	takeOverJob(roundId: number, jobId: string): Promise<void>;
+	/** Stop one job of this session. An ended job is returned as it is, an unknown one rejects. */
 	stopJob(jobId: string): Promise<JobSummary>;
 	/** The model-maintained todo list; empty before the first `todo` call. */
 	todos(): Promise<TodoList>;
@@ -586,6 +598,7 @@ const ActivityDoc = defineDoc<{ lastUsedAt: number }>({
 
 /** A running neko-harness runtime: one open storage and its conversations, root plus created ones. */
 export type NekoRuntime = {
+	readonly roles: RoleStore;
 	readonly workspaceFiles: WorkspaceFiles;
 	/** Windows command shell state (undefined on other platforms); `refresh` re-probes instead of using the cache. */
 	shellStatus(options?: { readonly refresh?: boolean }): WindowsShellSummary | undefined;
@@ -944,14 +957,39 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const resourceSnapshots = createResourceSnapshots(loadResources, (id, requestId) =>
 		storage.submissionByRequest(id, requestId, context),
 	);
-	registry.install(createNekoPrompt(resourceSnapshots.current));
+	const roles = new RoleStore(memMcpDir ?? dirname(storagePath), () => openedHarness!, context);
+	registry.install(createNekoPrompt(resourceSnapshots.current, process.platform, roles));
 	registry.install(
 		createSubagentExtension(
 			async (id, requestId, cwd) => {
 				resourceSnapshots.stage(id, requestId, cwd, await loadResources(cwd));
 			},
 			resourceSnapshots.discard,
-			(ref) => guardProvider(ref),
+			async (ref, fromRole) => {
+				await guardProvider(ref);
+				// The guard only checks the provider; a role can name a model that provider never had or has dropped.
+				if (fromRole && !unmanagedProviderIds.has(ref.provider) && !models.getModel(ref.provider, ref.modelId))
+					throw new Error(
+						`PROVIDER_NOT_FOUND: ${ref.provider}/${ref.modelId} named by this subagent role does not exist. Change the role's model in Web settings.`,
+					);
+			},
+			() => openedHarness!,
+			async (id, round) =>
+				jobs.stopRound(
+					{
+						commit: (change) => openedHarness!.commit(change, context),
+						state: () => openedHarness!.snapshot(JobsDoc, id, context),
+					},
+					id,
+					round,
+				),
+			roles,
+			(model, level, explicit) => {
+				if (!explicit && !models.getModel(model.provider, model.modelId)) return level;
+				const resolved = resolveLevel(model, level);
+				if (explicit && resolved !== level) throw new Error("Unsupported thinking level");
+				return resolved;
+			},
 		),
 	);
 	let approvals!: ToolApprovals;
@@ -973,6 +1011,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const codemode = createCodemodeRuntime({
 		maxWorkers: options.codemodeLimits?.maxWorkers ?? CODEMODE_LIMITS.maxWorkers,
 		waitMs: options.codemodeLimits?.waitMs ?? CODEMODE_LIMITS.waitMs,
+		spinMs: options.codemodeLimits?.spinMs ?? CODEMODE_LIMITS.spinMs,
 	});
 	registry.install(codemode.extension);
 	const syncMcpExtensions = () => {
@@ -1492,6 +1531,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		jobOutput(jobId, since) {
 			return jobs.readOutput(jobIo(target.id), target.id, jobId, since);
 		},
+		sendRound: (round, message, key) => sendRound(harness, target.id, round, message, key, context),
+		takeOverJob: (round, jobId) => takeOverJob(jobIo(target.id), target.id, jobId, round),
 		async stopJob(jobId) {
 			const job = await jobs.stop(jobIo(target.id), target.id, jobId, "user", context);
 			return summarizeJobRecord(job);
@@ -1519,6 +1560,13 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			if (mode !== "normal" && mode !== "plan") throw new Error("Unknown plan mode.");
 			return admit(target.id, async () => {
 				if (await isRunning(target.id)) throw new Error(PLAN_BUSY);
+				if (
+					mode === "plan" &&
+					(await harness.snapshot(DelegationsDoc, target.id, context))?.items.some(
+						(r) => r.historyThrough === undefined && r.role === "coder" && activeRound(r),
+					)
+				)
+					throw new Error(PLAN_BUSY);
 				await plans.setMode(target.id, mode);
 				await syncAgent(target);
 				return plans.view(target.id);
@@ -1618,7 +1666,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			});
 		},
 		async abort() {
+			await stopBackground(harness, target.id, context);
 			await target.abort(context);
+			await stopBackground(harness, target.id, context);
 			await questions.reconcile(target.id, context);
 			await approvals.reconcile(target.id, context);
 			await plans.cancelPending(target.id);
@@ -1917,6 +1967,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		return { session: makeSession(child), ...(restored ? { restored } : {}) };
 	};
 	return {
+		roles,
 		context,
 		async compact(instructions, id) {
 			await (await sessionFor(id)).compact(instructions);

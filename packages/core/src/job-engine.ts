@@ -1,14 +1,16 @@
 import { type Context, withAbortSignal } from "@earendil-works/chord/context";
+import { StringEnum } from "@earendil-works/pi-ai";
 import {
 	type ConversationId,
 	defineExtension,
 	defineTask,
 	defineTool,
 	type Extension,
+	LiveDoc,
 	type ToolExecutionApi,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { int, lit, num, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { NekoInput } from "./input.ts";
 import {
 	isTerminalJob,
@@ -24,11 +26,11 @@ import {
 	reportTail,
 	summarizeJobRecord,
 } from "./jobs.ts";
-import { SubagentDoc } from "./subagents.ts";
+import { activeRound, DelegationsDoc, SubagentDoc, SubagentsDoc } from "./subagents.ts";
 
 type RunnerInput = { jobId: string; command: string; cwd: string; timeoutSeconds?: number };
 type RunnerState = { phase: "start" } | { phase: "exec" };
-type ReporterInput = { jobId: string; text: string; status: JobStatus; exitCode: number | null };
+type ReporterInput = { roundId?: number; jobId: string; text: string; status: JobStatus; exitCode: number | null };
 
 /** Commit and read access for one conversation's jobs, from a tool call or from the host. */
 export type JobIo = {
@@ -141,7 +143,13 @@ async function settleJob(
 	if (!quiet && (job.status !== "stopped" || job.stopOrigin === "user"))
 		job.reporterId = await tx.createTask(
 			reporter,
-			{ jobId, text: reportText(job, tail.text), status: job.status, exitCode: job.exitCode },
+			{
+				...(job.roundId ? { roundId: job.roundId } : {}),
+				jobId,
+				text: reportText(job, tail.text),
+				status: job.status,
+				exitCode: job.exitCode,
+			},
 			{ ownership: { kind: "conversation" }, conversationId, background: true },
 		);
 	const terminal = state.items.filter((item) => isTerminalJob(item.status));
@@ -164,6 +172,45 @@ function createReporter() {
 		initial: () => ({ phase: "report" }),
 		phases: {
 			report: async (task, runtime, ctx) => {
+				if (task.input.roundId) {
+					const round = (await runtime.snapshot(DelegationsDoc, runtime.conversationId, ctx))?.items.find(
+						(r) => r.taskId === task.input.roundId,
+					);
+					if (round && activeRound(round)) {
+						const child = await runtime.conversation(round.childId as ConversationId, ctx);
+						if (child)
+							await runtime.commit(async (tx) => {
+								const current = (await tx.doc(DelegationsDoc, runtime.conversationId)).items.find(
+									(r) => r.taskId === round.taskId,
+								);
+								if (current && activeRound(current) && (await tx.doc(LiveDoc, child.id)).run !== undefined)
+									await child.admit(tx, {
+										type: "input",
+										content: task.input.text,
+										whenBusy: "steer",
+										whenIdle: "reject",
+										requestId: `job-report:${task.input.jobId}`,
+										entry: {
+											kind: NekoInput.kind,
+											data: {
+												at: Date.now(),
+												prompt: task.input.text,
+												images: [],
+												jobReport: {
+													jobId: task.input.jobId,
+													status: task.input.status,
+													exitCode: task.input.exitCode,
+												},
+											},
+										},
+									});
+								return { status: "terminal", outcome: { status: "completed", result: null } };
+							}, ctx);
+						if (child) return;
+					}
+					await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), ctx);
+					return;
+				}
 				const target = (await runtime.conversation(runtime.conversationId, ctx))!;
 				// A repeat returns the first submission, so a job is reported at most once, restarts included.
 				await target.submit(
@@ -203,15 +250,21 @@ const delay = (ms: number, signal?: AbortSignal) =>
 		else signal?.addEventListener("abort", done, { once: true });
 	});
 
-const action = union([lit("start"), lit("output"), lit("stop"), lit("list")]);
+const action = StringEnum(["takeover", "start", "output", "stop", "list"]);
 const parameters = obj(
 	{
 		action,
+		roundId: opt(int()),
 		command: opt(str({ description: "start: shell command to run in the session's working directory." })),
 		title: opt(str({ description: "start: short label shown in the job list." })),
 		timeout: opt(num({ description: "start: optional timeout in seconds; no default timeout." })),
 		jobId: opt(str({ description: "output/stop: the job id returned by start or list." })),
 		since: opt(int({ description: "output: resume after this offset, as returned by the previous output call." })),
+		waitSeconds: opt(
+			num({
+				description: `output: when nothing new is there yet, wait up to this many seconds (max ${JOB_LIMITS.maxWaitSeconds}) for new output or for the job to end.`,
+			}),
+		),
 	},
 	{ open: true },
 );
@@ -222,7 +275,7 @@ const stringField = (value: unknown, name: string) => {
 	return value;
 };
 
-type StartArgs = { command: string; title: string; timeoutSeconds?: number };
+type StartArgs = { roundId?: number; command: string; title: string; timeoutSeconds?: number };
 
 type JobAuthGuard = (args: Record<string, unknown>, api: ToolExecutionApi, context: Context) => Promise<void>;
 
@@ -344,17 +397,32 @@ export class JobManager {
 				defineTool({
 					name: "job",
 					description:
-						"Run long-lived commands (dev servers, watchers, long builds) in the background. start: command (optional title, timeout seconds) returns a jobId immediately; the command has no stdin. output: jobId (optional since offset) reads the output tail or what is new. stop: jobId terminates the whole process tree. list: show this session's jobs. When a job ends you receive a report; do not poll. At most 4 jobs run at once.",
+						"Run long-lived commands (dev servers, watchers, long builds) in the background. start: command (optional title, timeout seconds) returns a jobId immediately; the command has no stdin. output: jobId (optional since offset) reads the output tail or what is new; waitSeconds waits for new output or the end of the job, so use it instead of polling or looping in a script (a script's clock does not advance). stop: jobId terminates the whole process tree. list: show permitted jobs. Parent only: takeover with jobId and roundId before a coder finishes, otherwise its jobs stop. When a job ends you receive a report; do not poll. At most 4 jobs run at once.",
 					parameters,
 					replay: "unsafe",
 					execute: async (input, api, context) => {
 						const args = input as Record<string, unknown>;
-						if ((await api.snapshot(SubagentDoc, api.conversationId, context))?.role)
-							throw new Error("Subagents cannot use jobs.");
+						const owner = await api.snapshot(SubagentDoc, api.conversationId, context);
+						if (owner?.role && (owner.role !== "coder" || (owner.allowed && !owner.allowed.includes("job"))))
+							throw new Error("Only coder subagents can use jobs.");
+						const parent = (owner?.parentId ?? api.conversationId) as ConversationId;
+						const roundId = owner?.role
+							? (await api.snapshot(SubagentsDoc, parent, context))?.items.find((a) => a.childId === api.conversationId)
+									?.activeRoundId
+							: undefined;
+						if (owner?.role && !roundId) throw new Error("Missing active coder round");
 						const io: JobIo = {
 							commit: (change) => api.commit(change, context),
-							state: async () => api.snapshot(JobsDoc, api.conversationId, context),
+							state: async () => {
+								const state = await api.snapshot(JobsDoc, parent, context);
+								return state && roundId ? { ...state, items: state.items.filter((j) => j.roundId === roundId) } : state;
+							},
 						};
+						if (args.action === "takeover") {
+							if (roundId) throw new Error("Only parent can take over jobs");
+							await takeOverJob(io, parent, stringField(args.jobId, "jobId"), Number(args.roundId));
+							return this.#text("Job transferred to parent.");
+						}
 						const kind = args.action;
 						if (kind === "list") return this.#text(this.#listText((await io.state())?.items ?? []));
 						if (kind === "output") {
@@ -362,11 +430,22 @@ export class JobManager {
 							const since = args.since;
 							if (since !== undefined && (!Number.isInteger(since) || (since as number) < 0))
 								throw new Error("Invalid job arguments: since must be a non-negative integer.");
-							return this.#text(await this.output(io, api.conversationId, jobId, since as number | undefined));
+							const waitSeconds = args.waitSeconds;
+							if (
+								waitSeconds !== undefined &&
+								(typeof waitSeconds !== "number" || !Number.isFinite(waitSeconds) || waitSeconds < 0)
+							)
+								throw new Error("Invalid job arguments: waitSeconds must be a non-negative number of seconds.");
+							return this.#text(
+								await this.output(io, parent, jobId, since as number | undefined, {
+									ms: Math.min(waitSeconds ?? 0, JOB_LIMITS.maxWaitSeconds) * 1000,
+									...(context.abortSignal ? { signal: context.abortSignal } : {}),
+								}),
+							);
 						}
 						if (kind === "stop") {
 							const jobId = stringField(args.jobId, "jobId");
-							const job = await this.stop(io, api.conversationId, jobId, "model", context);
+							const job = await this.stop(io, parent, jobId, "model", context, roundId ?? undefined);
 							return this.#text(`Job ${job.jobId} ${describe(job)}.`);
 						}
 						if (kind !== "start") throw new Error("Invalid job arguments: action must be start, output, stop or list.");
@@ -388,10 +467,11 @@ export class JobManager {
 						return this.#text(
 							await this.start(
 								io,
-								api.conversationId,
+								parent,
 								agent.cwd ?? "",
 								{
 									command,
+									...(roundId ? { roundId } : {}),
 									title: title.slice(0, JOB_LIMITS.titleChars),
 									...(timeout === undefined ? {} : { timeoutSeconds: timeout as number }),
 								},
@@ -410,7 +490,12 @@ export class JobManager {
 
 	#listText(items: JobRecord[]) {
 		if (!items.length) return "No jobs.";
-		return items.map((job) => `${job.jobId} [${describe(job)}] "${job.title}" — ${job.command}`).join("\n");
+		return items
+			.map(
+				(job) =>
+					`${job.jobId}${job.roundId ? ` (round ${job.roundId})` : ""} [${describe(job)}] "${job.title}" — ${job.command}`,
+			)
+			.join("\n");
 	}
 
 	async start(io: JobIo, conversationId: ConversationId, cwd: string, args: StartArgs, context: Context) {
@@ -425,7 +510,13 @@ export class JobManager {
 						`Too many running jobs (limit ${JOB_LIMITS.maxRunning}). Stop one with the job tool's stop action first.`,
 					);
 				const jobId = `job-${state.next++}`;
+				if (
+					args.roundId &&
+					!(await tx.doc(DelegationsDoc, conversationId)).items.some((r) => r.taskId === args.roundId && activeRound(r))
+				)
+					throw new Error("Inactive round");
 				const record: JobRecord = {
+					...(args.roundId ? { roundId: args.roundId } : {}),
 					jobId,
 					title: args.title,
 					command: args.command,
@@ -475,9 +566,28 @@ export class JobManager {
 		return lines.join("\n");
 	}
 
-	async output(io: JobIo, conversationId: ConversationId, jobId: string, since?: number) {
-		const job = await this.#find(io, jobId);
-		const output = this.read(conversationId, job, since);
+	/** With `wait`, a running job that has nothing new yet is awaited until it prints, ends, or the time is up. */
+	async output(
+		io: JobIo,
+		conversationId: ConversationId,
+		jobId: string,
+		since?: number,
+		wait?: { ms: number; signal?: AbortSignal },
+	) {
+		let job = await this.#find(io, jobId);
+		let output = this.read(conversationId, job, since);
+		const entry = this.registry.get(conversationId, jobId);
+		if (wait && wait.ms > 0 && entry && !isTerminalJob(job.status) && !output.text) {
+			const over = new AbortController();
+			const signal = wait.signal ? AbortSignal.any([wait.signal, over.signal]) : over.signal;
+			try {
+				await Promise.race([entry.exited, entry.buffer.next(signal), delay(wait.ms, signal)]);
+			} finally {
+				over.abort();
+			}
+			job = await this.#find(io, jobId);
+			output = this.read(conversationId, job, since);
+		}
 		return this.#render(job, output.text, output.offset, output.dropped);
 	}
 
@@ -506,13 +616,20 @@ export class JobManager {
 	}
 
 	/** Stop one job, only that run; an already ended job is returned as it is. */
-	async stop(io: JobIo, conversationId: ConversationId, jobId: string, origin: JobStopOrigin, context?: Context) {
+	async stop(
+		io: JobIo,
+		conversationId: ConversationId,
+		jobId: string,
+		origin: JobStopOrigin,
+		context?: Context,
+		roundId?: number,
+	) {
 		// The live entry stays outside the commit result, which is structured-cloned.
 		let live: JobEntry | undefined;
 		const found = await io.commit(async (tx) => {
 			live = undefined;
 			const job = (await tx.doc(JobsDoc, conversationId)).items.find((item) => item.jobId === jobId);
-			if (!job) throw new Error(`Unknown job ${jobId}.`);
+			if (!job || (roundId && job.roundId !== roundId)) throw new Error(`Unknown job ${jobId}.`);
 			if (isTerminalJob(job.status)) return { job: plain(job) };
 			job.stopOrigin ??= origin;
 			live = this.registry.get(conversationId, jobId);
@@ -538,6 +655,18 @@ export class JobManager {
 		return found.job;
 	}
 
+	/** Stop jobs that still belong to the ending round, respecting concurrent transfers. */
+	async stopRound(io: JobIo, id: ConversationId, round: number) {
+		for (const j of (await io.state())?.items ?? [])
+			if (j.roundId === round && j.status === "running") {
+				try {
+					await this.stop(io, id, j.jobId, "archive", undefined, round);
+				} catch (error) {
+					if ((await io.state())?.items.some((x) => x.jobId === j.jobId && x.roundId === round)) throw error;
+				}
+			}
+	}
+
 	/** Stop every running job of a conversation without reporting, as an archive does. */
 	async stopAll(io: JobIo, conversationId: ConversationId, origin: JobStopOrigin = "archive") {
 		const running = ((await io.state())?.items ?? []).filter((item) => item.status === "running");
@@ -549,4 +678,21 @@ export class JobManager {
 		this.#closing = true;
 		this.registry.abortAll();
 	}
+}
+
+export async function takeOverJob(io: JobIo, id: ConversationId, jobId: string, roundId: number) {
+	await io.commit(async (tx) => {
+		const job = (await tx.doc(JobsDoc, id)).items.find((j) => j.jobId === jobId);
+		if (
+			!roundId ||
+			job?.roundId !== roundId ||
+			job.status !== "running" ||
+			job.stopOrigin ||
+			!(await tx.doc(DelegationsDoc, id)).items.some(
+				(r) => r.taskId === roundId && r.historyThrough === undefined && activeRound(r),
+			)
+		)
+			throw new Error("Inactive job or round");
+		delete job.roundId;
+	});
 }

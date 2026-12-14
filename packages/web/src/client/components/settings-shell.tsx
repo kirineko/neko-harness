@@ -7,6 +7,7 @@ export type SettingsSection =
 	| "credentials"
 	| "search"
 	| "context"
+	| "roles"
 	| "codemode"
 	| "mcp"
 	| "permissions"
@@ -26,6 +27,7 @@ const MENU: readonly {
 	{ key: "credentials", label: "settings.menu.credentials", icon: "key", to: "/settings" },
 	{ key: "search", label: "settings.menu.search", icon: "search", to: "/settings/search" },
 	{ key: "context", label: "settings.menu.context", icon: "layers", to: "/settings/context" },
+	{ key: "roles", label: "settings.menu.roles", icon: "layers", to: "/settings/subagents" },
 	{ key: "codemode", label: "settings.menu.codemode", icon: "code", to: "/settings/codemode" },
 	{ key: "mcp", label: "settings.menu.mcp", icon: "plug", to: "/settings/mcp" },
 	{ key: "permissions", label: "settings.menu.permissions", icon: "shield", to: "/settings/permissions" },

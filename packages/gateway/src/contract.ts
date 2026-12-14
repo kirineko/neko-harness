@@ -116,6 +116,20 @@ const usage = obj(
 	{ input: number, output: number, cacheRead: number, cacheWrite: number, cost: number },
 	{ open: true },
 );
+const SubagentReportSchema = obj(
+	{
+		kind: oneOf(["final", "progress", "blocked"]),
+		agentId: text,
+		roundId: integer,
+		title: text,
+		role: text,
+		profileId: opt(text),
+		status: oneOf(["running", "completed", "failed", "cancelled"]),
+		report: text,
+		truncated: opt(boolean),
+	},
+	{ open: true },
+);
 const image = obj(
 	{
 		name: text,
@@ -173,6 +187,10 @@ export const DelegationSchema = obj(
 		agentId: opt(text),
 		round: opt(integer),
 		runnerId: opt(integer),
+		background: opt(boolean),
+		profileId: opt(text),
+		progress: opt(arr(obj({ id: integer, text }))),
+		sent: opt(arr(obj({ requestId: text, state: oneOf(["queued", "delivered", "undelivered"]) }))),
 		inputEntryId: opt(integer),
 		answerEntryId: opt(integer),
 		roundUsage: opt(union([usage, nil])),
@@ -202,6 +220,7 @@ export const SubagentSummarySchema = obj(
 		status: oneOf(["idle", "queued", "running"]),
 		activeRoundId: union([integer, nil]),
 		lastRoundId: integer,
+		profileId: opt(text),
 		lastReport: opt(nullableString),
 		roundCount: integer,
 		taskTitle: text,
@@ -217,6 +236,7 @@ const jobStatus = oneOf(["running", "exited", "failed", "stopped", "lost"]);
 export const JobSummarySchema = obj(
 	{
 		jobId: text,
+		roundId: opt(integer),
 		title: text,
 		command: text,
 		cwd: text,
@@ -687,6 +707,7 @@ export const ChatViewSchema = obj(
 						text: text,
 						jobId: opt(text),
 						planDecision: opt(obj({ version: text, kind: oneOf(["approve", "revise"]) })),
+						subagentReport: opt(arr(SubagentReportSchema)),
 					},
 					{ open: true },
 				),
@@ -909,6 +930,8 @@ export const NekoChat = remote("neko.chat", {
 		changeGet: method(obj({ path: text }), union([ChangeDetailSchema, nil])),
 		skills: method(undefined, arr(obj({ name: text, description: text, location: text, level }, { open: true }))),
 		jobOutput: method(obj({ jobId: text, since: opt(integer) }), JobOutputSchema),
+		sendRound: method(obj({ roundId: integer, message: text, key: text }), nil),
+		takeOverJob: method(obj({ roundId: integer, jobId: text }), nil),
 		jobStop: method(obj({ jobId: text }), JobSummarySchema),
 		configure: method(change, nil),
 		compact: method(obj({ instructions: opt(text) }), nil),
@@ -1120,6 +1143,54 @@ export const NekoContextSettings = remote("neko.context-settings", {
 	},
 });
 
+const profileFields = {
+	base: oneOf(["explore", "plan", "coder"]),
+	enabled: boolean,
+	description: text,
+	prompt: text,
+	tools: opt(arr(text)),
+	maxTurns: opt(integer),
+	model: opt(modelInput),
+	thinking: opt(thinking),
+};
+const policyFields = {
+	revision: integer,
+	enabled: boolean,
+	mode: oneOf(["foreground", "background"]),
+	limit: integer,
+};
+// Requests stay closed so a typo cannot slip into the saved profile; results stay open so a newer host can add fields.
+const profileSchema = obj(profileFields);
+const policySchema = obj(policyFields);
+const roleEntry = obj(
+	{ id: text, version: text, trusted: boolean, profile: obj(profileFields, { open: true }) },
+	{ open: true },
+);
+export const NekoRoles = remote("neko.subagent-settings", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: obj({ revision: integer }) },
+	methods: {
+		read: method(
+			obj({ workspace: opt(text) }),
+			obj({ policy: obj(policyFields, { open: true }), entries: arr(roleEntry) }, { open: true }),
+		),
+		policy: method(policySchema, nil),
+		change: method(
+			obj({
+				workspace: opt(text),
+				action: oneOf(["save", "trust", "revoke", "delete"]),
+				id: text,
+				version: text,
+				profile: opt(profileSchema),
+			}),
+			nil,
+		),
+	},
+});
+export type NekoRoles = ClientRef<typeof NekoRoles>;
+export type WireRole = Static<typeof roleEntry>;
 export const CodemodeSettingsStateSchema = obj(
 	{
 		revision: integer,

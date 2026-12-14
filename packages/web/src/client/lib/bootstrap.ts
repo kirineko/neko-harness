@@ -195,6 +195,8 @@ export const appActions = {
 	jobOutput(sessionId: string, jobId: string, since?: number) {
 		return requireConnection().jobOutput(sessionId, jobId, since);
 	},
+	roles: () => connection?.roles(),
+	roundAction: (...args: Parameters<GatewayConnection["roundAction"]>) => requireConnection().roundAction(...args),
 	jobStop(sessionId: string, jobId: string) {
 		return requireConnection().jobStop(sessionId, jobId);
 	},

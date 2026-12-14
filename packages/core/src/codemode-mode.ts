@@ -33,6 +33,8 @@ export const CODEMODE_LIMITS = {
 	maxWorkers: 2,
 	/** How long a script waits for a free worker before it fails with "sandbox busy". */
 	waitMs: 60_000,
+	/** How long a script may compute without calling a tool or awaiting one before it fails as timed out. */
+	spinMs: 30_000,
 } as const;
 
 /** Bounds of the nested call list shown to clients. */

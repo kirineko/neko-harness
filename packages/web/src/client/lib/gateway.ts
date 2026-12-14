@@ -665,6 +665,16 @@ export class GatewayConnection {
 	async jobOutput(sessionId: string, jobId: string, since?: number) {
 		return this.#jobs(sessionId).output(jobId, since);
 	}
+	roles() {
+		return this.#client?.roles;
+	}
+	async roundAction(sessionId: string, roundId: number, action: { message: string; key: string } | { jobId: string }) {
+		if (!this.ready || sessionId !== this.#currentSessionId || !this.#chat)
+			throw new Error(getT()("gw.sessionChangedDraft"));
+		return "message" in action
+			? this.#chat.sendRound({ roundId, ...action })
+			: this.#chat.takeOverJob({ roundId, ...action });
+	}
 	async jobStop(sessionId: string, jobId: string) {
 		return this.#jobs(sessionId).stop(jobId);
 	}

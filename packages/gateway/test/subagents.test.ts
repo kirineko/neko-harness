@@ -2,6 +2,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { obj } from "@earendil-works/pi-schema";
 import { totalUsage } from "@neko-harness/core";
 import { expect, it } from "vitest";
+import { subscribeState } from "../src/client-session.ts";
 import { cleanup, connectTestClient, makeGateway, waitFor } from "./helpers.ts";
 
 it("publishes child history through a read-only service and rejects stale attachment", async () => {
@@ -398,7 +399,10 @@ it("groups continued rounds into one agent, accounts once and binds stop to the 
 		expect(chat.view.value!.agents![0]!.status).toBe("running");
 		await child.stop({ taskId: second.taskId });
 		await waitFor(
-			() => chat.view.value?.agents?.[0]?.status === "idle" && otherChat.view.value?.agents?.[0]?.status === "idle",
+			() =>
+				!chat.view.value?.busy &&
+				chat.view.value?.agents?.[0]?.status === "idle" &&
+				otherChat.view.value?.agents?.[0]?.status === "idle",
 			"both clients idle",
 		);
 		await waitFor(
@@ -407,6 +411,7 @@ it("groups continued rounds into one agent, accounts once and binds stop to the 
 		);
 		expect(child.view.value!.rounds![0]!.report).toBe("First report");
 		const total = totalUsage(await target.gateway.runtime.globalUsage());
+		await waitFor(() => chat.view.value?.taskUsage?.input === total.input, "settled usage");
 		expect(chat.view.value!.taskUsage!.input).toBe(total.input);
 		expect(chat.view.value!.taskUsage!.cost).toBe(total.cost.total);
 		const roundUsage = child.view.value!.rounds![0]!.roundUsage!;
@@ -479,6 +484,78 @@ it("adds main and unique child costs as 0.19 rather than summing each round's cu
 		expect(chat.view.value!.subagents).toHaveLength(3);
 		expect(chat.view.value!.taskUsage!.cost).toBeCloseTo(0.19, 10);
 	} finally {
+		await client.close();
+		await cleanup(target);
+	}
+}, 30000);
+
+it("synchronizes settings and rejects stale and foreign updates", async () => {
+	const target = await makeGateway();
+	const first = await connectTestClient(target);
+	const other = await connectTestClient(target);
+	const stop = subscribeState(other.roles.snapshot, () => {});
+	try {
+		const { policy, entries } = await first.roles.read({});
+		expect(entries.map((e) => e.id)).toContain("coder");
+		await first.roles.policy({ ...policy, limit: 2 });
+		await waitFor(() => other.roles.snapshot.value?.revision === 2, "policy updated");
+		expect((await other.roles.read({})).policy.limit).toBe(2);
+		await expect(other.roles.policy(policy)).rejects.toThrow();
+		await expect(other.roles.read({ workspace: "/unregistered" })).rejects.toThrow();
+		const chat = await first.attach(String(target.gateway.runtime.root.id));
+		await expect(chat.sendRound({ roundId: 123, message: "foreign", key: "id" })).rejects.toThrow();
+		await expect(chat.takeOverJob({ roundId: 123, jobId: "job-1" })).rejects.toThrow();
+	} finally {
+		stop();
+		await first.close();
+		await other.close();
+		await cleanup(target);
+	}
+});
+
+it("shows an instruction sent to a running child as queued in its view until the child places it", async () => {
+	const target = await makeGateway();
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	target.faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("subagent", { type: "explore", title: "Slow", task: "Inspect files" })], {
+			stopReason: "toolUse",
+		}),
+		async () => {
+			await gate;
+			return fauxAssistantMessage("first answer");
+		},
+		fauxAssistantMessage("second answer"),
+		fauxAssistantMessage("integrated"),
+	]);
+	const client = await connectTestClient(target);
+	let stop = () => {};
+	try {
+		const chat = await client.attach(String(target.gateway.runtime.root.id));
+		await chat.submit({ content: "Investigate" });
+		await waitFor(() => chat.view.value?.subagents?.[0]?.status === "running", "child running");
+		const entry = chat.view.value!.subagents![0]!;
+		const child = client.subagent(entry.taskId);
+		stop = child.view.subscribe(() => {});
+		await waitFor(() => child.view.value?.queued !== undefined, "child view");
+		expect(child.view.value!.queued).toEqual([]);
+
+		await chat.sendRound({ roundId: entry.taskId, message: "also check the docs", key: "k1" });
+		await waitFor(() => child.view.value?.queued?.length === 1, "instruction queued");
+		expect(child.view.value!.queued![0]).toMatchObject({ mode: "steer", preview: "also check the docs", images: 0 });
+		expect(chat.view.value!.queued).toEqual([]);
+
+		release();
+		await waitFor(() => child.view.value?.queued?.length === 0, "instruction placed");
+		await waitFor(
+			() => child.view.value?.items.some((i) => i.type === "user" && i.text === "also check the docs") ?? false,
+			"instruction in the transcript",
+		);
+	} finally {
+		release();
+		stop();
 		await client.close();
 		await cleanup(target);
 	}

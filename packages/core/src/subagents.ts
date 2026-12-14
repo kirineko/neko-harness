@@ -12,6 +12,7 @@ import {
 	type Extension,
 	type Harness,
 	LiveDoc,
+	type SubmissionId,
 	SubmissionSettled,
 	type TaskId,
 	type TaskOutcome,
@@ -21,25 +22,28 @@ import {
 	UsageDoc,
 	type UsageState,
 } from "@earendil-works/pi-durable";
-import { arr, compile, int, lit, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, compile, int, lit, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
 import { agentChangeFor, enabledTools } from "./agent-change.ts";
 import { CodemodeDoc } from "./codemode.ts";
-import { CODEMODE_NAME } from "./codemode-mode.ts";
 import { onCommits } from "./commits.ts";
 import { NekoInput } from "./input.ts";
 import { MCP_EXTENSION_NAME, TOOL_SEARCH_EXTENSION_NAME } from "./mcp-tools.ts";
 import { PLAN_CODER_BLOCKED, PlanDoc } from "./plan-doc.ts";
 import type { UsageTotals } from "./projection.ts";
+import type { Profile, RoleStore } from "./subagent-profiles.ts";
+import { boundedReport, type SubagentReport, subagentReportPrompt } from "./subagent-report.ts";
+import { SUBAGENT_READ_TOOLS, type SubagentBase } from "./subagent-tools.ts";
 import { emptySubagentUsage, subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
 import { cancelRoundApprovals } from "./tool-approvals.ts";
 
-export type SubagentRole = "explore" | "plan" | "coder";
+export type SubagentRole = SubagentBase;
 export type Delegation = {
 	parentId: number;
 	taskId: number;
 	callId: string;
 	childId: number;
 	role: SubagentRole;
+	profileId?: string;
 	title: string;
 	createdAt: number;
 	startedAt: number | null;
@@ -49,6 +53,14 @@ export type Delegation = {
 	agentId?: string;
 	round?: number;
 	runnerId?: number;
+	background?: boolean;
+	notified?: boolean;
+	waiting?: number[];
+	interrupted?: number[];
+	/** The queued automatic report that carries this round's outcome; dropped when the model fetches the outcome itself. */
+	reportSubmission?: number;
+	sent?: { requestId: string; state: "queued" | "delivered" | "undelivered" }[];
+	progress?: { id: number; text: string }[];
 	inputEntryId?: number;
 	answerEntryId?: number;
 	usageStart?: UsageState;
@@ -63,6 +75,7 @@ export type SubagentIdentity = {
 	parentId: number;
 	childId: number;
 	role: SubagentRole;
+	profileId?: string;
 	cwd: string;
 	title: string;
 	createdAt: number;
@@ -73,6 +86,7 @@ export type SubagentSummary = {
 	parentId: number;
 	childId: number;
 	role: SubagentRole;
+	profileId?: string;
 	title: string;
 	status: "idle" | "queued" | "running";
 	activeRoundId: number | null;
@@ -104,7 +118,12 @@ export const SubagentsDoc = defineDoc<{ items: SubagentIdentity[] }>({
 	fork: "initial",
 	initial: () => ({ items: [] }),
 });
-export const SubagentDoc = defineDoc<{ role: SubagentRole | null; parentId: number | null }>({
+export const SubagentDoc = defineDoc<{
+	role: SubagentRole | null;
+	prompt?: string;
+	allowed?: string[];
+	parentId: number | null;
+}>({
 	kind: "app.neko.subagent",
 	checkpointWhen: () => false,
 	version: 1,
@@ -113,15 +132,25 @@ export const SubagentDoc = defineDoc<{ role: SubagentRole | null; parentId: numb
 	fork: "initial",
 	initial: () => ({ role: null, parentId: null }),
 });
-export type SlotItem = { taskId: number; runnerId?: number; parentId: number; cwd: string; coder: boolean };
-export type SlotWaiter = {
-	runnerId: number;
-	taskId: number;
-	parentId: number;
-	cwd: string;
-	coder: boolean;
-	wakeSeq: number;
+export type SlotItem = { taskId: number; runnerId?: number; parentId: number };
+export type SlotWaiter = { runnerId: number; taskId: number; parentId: number; wakeSeq: number };
+/** Delegation settings of a session that never saved any. */
+export const ORCHESTRATION_DEFAULTS = { limit: 4, enabled: true, mode: "background" } as const;
+export type Orchestration = {
+	overrides?: Record<string, Profile>;
+	trust?: Record<string, string>;
+	revision?: number;
+	limit: number;
+	enabled: boolean;
+	mode: "foreground" | "background";
 };
+export const OrchestrationDoc = defineDoc<Orchestration>({
+	kind: "app.neko.orchestration",
+	version: 1,
+	scope: "session",
+	checkpointWhen: () => false,
+	initial: () => ({ ...ORCHESTRATION_DEFAULTS }),
+});
 export const SlotsDoc = defineDoc<{ items: SlotItem[]; waiters?: SlotWaiter[] }>({
 	kind: "app.neko.subagent-slots",
 	checkpointWhen: () => false,
@@ -143,12 +172,20 @@ export const ROLE_PROMPTS: Record<SubagentRole, string> = {
 	coder:
 		"You are neko's coding subagent. Implement only the assigned scope and verify it. Coordinate through the main agent; do not overwrite unrelated changes. Report changed files and verification results.",
 };
+/** What the main agent reads when choosing a role, until the user writes their own. */
+export const ROLE_DESCRIPTIONS: Record<SubagentRole, string> = {
+	explore:
+		"Read-only investigation: finds files, symbols and behavior and reports findings with paths and line numbers. Bash needs the user's approval for each call.",
+	plan: "Read-only planning: studies the evidence and proposes implementation steps, trade-offs and verification. Never edits files or runs commands.",
+	coder:
+		"Implements and verifies a scoped change: edits files, runs commands and background jobs. Give concurrent coders disjoint files.",
+};
 export const SUBAGENT_DELIVERY =
-	" Work from the assigned task, your own prior conversation context and project resources; you cannot see the main conversation. Do not delegate or ask the user directly. Your final message must be a self-contained delivery to the main agent, including evidence, results and limitations. Skills never expand your allowed tools.";
+	" Work from the assigned task, your own prior conversation context and project resources; you cannot see the main conversation. Do not delegate or ask the user directly. The main agent may send extra instructions while you work; they arrive as new messages and update your assignment. Your final message must be a self-contained delivery to the main agent, including evidence, results and limitations. Skills never expand your allowed tools.";
 /** Tools only the main agent may use: a subagent reports to its parent instead of planning for or asking the user. */
 export const MAIN_ONLY_TOOLS: ReadonlySet<string> = new Set(["todo", "ask_user", "submit_plan"]);
 export const MAIN_ONLY_EXTENSIONS: ReadonlySet<string> = new Set(["neko-todos", "neko-questions", "neko-plan"]);
-const READ_TOOLS = new Set(["read", "find_files", "search_text", "web_search", "web_extract", CODEMODE_NAME]);
+const READ_TOOLS: ReadonlySet<string> = new Set(SUBAGENT_READ_TOOLS);
 
 export async function refreshDelegations(tx: Tx, id: ConversationId): Promise<Delegation[]> {
 	const doc = await tx.doc(DelegationsDoc, id);
@@ -160,6 +197,12 @@ export async function refreshDelegations(tx: Tx, id: ConversationId): Promise<De
 		if (item.inputEntryId === undefined) {
 			const submission = await tx.submissionByRequest(item.childId as ConversationId, `subagent:${item.taskId}`);
 			if (submission?.type === "input" && submission.entry !== undefined) item.inputEntryId = submission.entry;
+		}
+		for (const message of item.sent ?? []) {
+			if (message.state !== "queued") continue;
+			const status = await tx.submissionByRequest(item.childId as ConversationId, message.requestId);
+			if (status?.type === "input" && status.entry !== undefined) message.state = "delivered";
+			else if (!activeRound(item) || status?.status === "unanswered") message.state = "undelivered";
 		}
 		let identity = identities.items.find((a) => a.childId === item.childId);
 		if (!identity) {
@@ -178,7 +221,7 @@ export async function refreshDelegations(tx: Tx, id: ConversationId): Promise<De
 			identities.items.push(identity);
 			identity = identities.items.at(-1)!;
 		}
-		const task = await tx.task(item.taskId as TaskId);
+		const task = await tx.task(executionId(item));
 		const runner = item.runnerId === undefined ? undefined : await tx.task(item.runnerId as TaskId);
 		const live = await tx.doc(LiveDoc, item.childId as ConversationId);
 		const idle = live.run === undefined && !live.compactions?.length;
@@ -214,6 +257,7 @@ export function summarizeSubagents(
 			parentId: first.parentId,
 			childId: first.childId,
 			role: first.role,
+			...(first.profileId ? { profileId: first.profileId } : {}),
 			title: identity?.title ?? first.title,
 			status: active ? (active.status === "queued" ? "queued" : "running") : "idle",
 			activeRoundId: active?.taskId ?? null,
@@ -230,16 +274,25 @@ export function summarizeSubagents(
 	});
 }
 
+/** A report steered into the parent is only read once its current tool call returns, so until then it is unread. */
+async function hasUnreadReport(tx: Tx, parent: ConversationId, rounds: readonly Delegation[]): Promise<boolean> {
+	for (const round of rounds) {
+		if (round.historyThrough !== undefined) continue;
+		for (const note of round.progress ?? []) {
+			const submission = await tx.submissionByRequest(parent, `progress:${note.id}`);
+			if (submission?.type === "input" && submission.status === "queued") return true;
+		}
+	}
+	return false;
+}
+
 async function taskLive(tx: Tx, id: number): Promise<boolean> {
 	const task = await tx.task(id as TaskId);
 	return !!task && !task.abortRequested && task.state.status !== "terminal" && task.state.status !== "completing";
 }
 
-function canAcquire(items: readonly SlotItem[], candidate: { parentId: number; cwd: string; coder: boolean }): boolean {
-	return (
-		items.filter((slot) => slot.parentId === candidate.parentId).length < 3 &&
-		(!candidate.coder || !items.some((slot) => slot.coder && slot.cwd === candidate.cwd))
-	);
+function canAcquire(items: readonly SlotItem[], parentId: number, limit: number): boolean {
+	return items.filter((slot) => slot.parentId === parentId).length < limit;
 }
 
 async function readLiveSlots(tx: Tx, freedTaskId?: number) {
@@ -247,23 +300,22 @@ async function readLiveSlots(tx: Tx, freedTaskId?: number) {
 	const liveItems: SlotItem[] = [];
 	for (const slot of slots.items) {
 		if (slot.taskId === freedTaskId) continue;
-		if ((await taskLive(tx, slot.taskId)) && (slot.runnerId === undefined || (await taskLive(tx, slot.runnerId)))) {
+		if (await taskLive(tx, slot.runnerId ?? slot.taskId)) {
 			liveItems.push({ ...slot });
 		}
 	}
 	const liveWaiters: SlotWaiter[] = [];
 	for (const waiter of slots.waiters ?? []) {
 		if (waiter.taskId === freedTaskId) continue;
-		if ((await taskLive(tx, waiter.taskId)) && (await taskLive(tx, waiter.runnerId))) {
+		if (await taskLive(tx, waiter.runnerId)) {
 			liveWaiters.push({ ...waiter });
 		}
 	}
 	return { slots, liveItems, liveWaiters };
 }
 
-async function acquireOrParkSlot(tx: Tx, round: Delegation, runnerId: number, cwd: string): Promise<number | null> {
+async function acquireOrParkSlot(tx: Tx, round: Delegation, runnerId: number): Promise<number | null> {
 	const { slots, liveItems, liveWaiters } = await readLiveSlots(tx);
-	const coder = round.role === "coder";
 	const held = liveItems.find((slot) => slot.taskId === round.taskId);
 	if (held) {
 		held.runnerId = runnerId;
@@ -271,8 +323,8 @@ async function acquireOrParkSlot(tx: Tx, round: Delegation, runnerId: number, cw
 		slots.waiters = liveWaiters.filter((w) => w.runnerId !== runnerId && w.taskId !== round.taskId);
 		return null;
 	}
-	if (canAcquire(liveItems, { parentId: round.parentId, cwd, coder })) {
-		liveItems.push({ taskId: round.taskId, runnerId, parentId: round.parentId, cwd, coder });
+	if (canAcquire(liveItems, round.parentId, (await tx.doc(OrchestrationDoc)).limit)) {
+		liveItems.push({ taskId: round.taskId, runnerId, parentId: round.parentId });
 		slots.items = liveItems;
 		slots.waiters = liveWaiters.filter((w) => w.runnerId !== runnerId && w.taskId !== round.taskId);
 		return null;
@@ -280,41 +332,26 @@ async function acquireOrParkSlot(tx: Tx, round: Delegation, runnerId: number, cw
 	const existing = liveWaiters.find((w) => w.runnerId === runnerId);
 	let seq: number;
 	if (existing) {
-		existing.cwd = cwd;
-		existing.coder = coder;
 		existing.wakeSeq += 1;
 		seq = existing.wakeSeq;
 	} else {
 		seq = 1;
-		liveWaiters.push({
-			runnerId,
-			taskId: round.taskId,
-			parentId: round.parentId,
-			cwd,
-			coder,
-			wakeSeq: seq,
-		});
+		liveWaiters.push({ runnerId, taskId: round.taskId, parentId: round.parentId, wakeSeq: seq });
 	}
 	slots.items = liveItems;
 	slots.waiters = liveWaiters;
 	return seq;
 }
 
-async function releaseAndWakeSlots(tx: Tx, freedTaskId?: number): Promise<void> {
+export async function releaseAndWakeSlots(tx: Tx, freedTaskId?: number): Promise<void> {
 	const { slots, liveItems, liveWaiters } = await readLiveSlots(tx, freedTaskId);
 	slots.items = liveItems;
 	slots.waiters = liveWaiters;
 	const projected: SlotItem[] = [...liveItems];
 	const toWake: SlotWaiter[] = [];
 	for (const waiter of liveWaiters) {
-		if (canAcquire(projected, waiter)) {
-			projected.push({
-				taskId: waiter.taskId,
-				runnerId: waiter.runnerId,
-				parentId: waiter.parentId,
-				cwd: waiter.cwd,
-				coder: waiter.coder,
-			});
+		if (canAcquire(projected, waiter.parentId, (await tx.doc(OrchestrationDoc)).limit)) {
+			projected.push({ taskId: waiter.taskId, runnerId: waiter.runnerId, parentId: waiter.parentId });
 			toWake.push(waiter);
 		}
 	}
@@ -344,15 +381,38 @@ type SubagentToolDetails = {
 	title: string;
 	status?: RoundResult["status"];
 };
+// Moonshot rejects property schemas without `type`, which `oneOf` omits; every model-visible enum goes through StringEnum.
+const mode = opt(
+	StringEnum(["foreground", "background", "default"], {
+		description:
+			"create/continue only. background returns a receipt at once; foreground blocks for the final report; default follows the user's setting (normally background). Omitted means foreground.",
+	}),
+);
+const roundIds = arr(int({ minimum: 1 }), {
+	minItems: 1,
+	maxItems: 100,
+	description: "wait only: the rounds to wait for.",
+});
+const policy = opt(
+	StringEnum(["any", "all"], {
+		description: "wait only. any returns once one round has ended; all waits for every round. Defaults to any.",
+	}),
+);
 const actionParameters = union([
+	obj({ action: lit("send"), roundId: int(), message: str({ minLength: 1, maxLength: 8192 }) }),
+	obj({ action: lit("wait"), roundIds, policy }),
+	obj({ action: lit("stop"), roundId: int({ minimum: 1 }) }),
+	obj({ action: lit("result"), roundId: int({ minimum: 1 }) }),
 	obj({
 		action: opt(lit("create")),
-		type: oneOf(["explore", "plan", "coder"]),
+		mode,
+		type: str({ minLength: 1, maxLength: 80 }),
 		title: str({ minLength: 1, maxLength: 80 }),
 		task: str({ minLength: 1, maxLength: 32768 }),
 	}),
 	obj({
 		action: lit("continue"),
+		mode,
 		agentId: str(),
 		title: str({ minLength: 1, maxLength: 80 }),
 		task: str({ minLength: 1, maxLength: 32768 }),
@@ -369,16 +429,45 @@ const isActionParameters = compile(actionParameters).check;
 // Providers require an object at the tool-schema root. Keep action-specific
 // validation local so invalid combinations cannot reach the admission transaction.
 const parameters = obj({
-	action: opt(StringEnum(["create", "continue", "list"], { description: "Defaults to create." })),
-	type: opt(StringEnum(["explore", "plan", "coder"], { description: "Required for create only." })),
+	action: opt(
+		StringEnum(["create", "continue", "list", "wait", "result", "stop", "send"], {
+			description: "Defaults to create.",
+		}),
+	),
+	message: opt(str({ description: "send only: the instruction for the running round." })),
+	mode,
+	roundId: opt(int({ description: "send, result and stop: the target round, from a receipt, a report or list." })),
+	roundIds: opt(roundIds),
+	policy,
+	type: opt(str({ description: "Required for create only: a role id from the available list in the system prompt." })),
 	agentId: opt(str({ description: "Required for continue only; use an ID returned by create/list." })),
-	title: opt(str({ minLength: 1, maxLength: 80, description: "Required for create/continue." })),
-	task: opt(str({ minLength: 1, maxLength: 32768, description: "Required for create/continue." })),
+	title: opt(str({ minLength: 1, maxLength: 80, description: "Required for create/continue: a short label." })),
+	task: opt(
+		str({
+			minLength: 1,
+			maxLength: 32768,
+			description:
+				"Required for create/continue. The subagent cannot see this conversation, so state the goal, relevant paths, constraints and the report you expect.",
+		}),
+	),
 	cursor: opt(int({ minimum: 0, description: "List pagination cursor only." })),
 	limit: opt(int({ minimum: 1, maximum: 100, description: "List page size only." })),
 });
 
 const structuredOutputSchema = union([
+	obj({ agentId: str(), roundId: int(), status: str() }),
+	obj({ roundId: int(), queued: lit(true) }),
+	obj({
+		rounds: arr(
+			obj({
+				agentId: str(),
+				roundId: int(),
+				status: oneOf(["queued", "running", "completed", "failed", "cancelled"]),
+				report: union([str(), nul()]),
+			}),
+		),
+		early: bool(),
+	}),
 	obj({
 		agentId: str(),
 		roundId: int(),
@@ -392,6 +481,7 @@ const structuredOutputSchema = union([
 				parentId: int(),
 				childId: int(),
 				role: oneOf(["explore", "plan", "coder"]),
+				profileId: opt(str()),
 				title: str(),
 				status: oneOf(["idle", "queued", "running"]),
 				activeRoundId: union([int(), nul()]),
@@ -438,10 +528,115 @@ function formatRoundOutcome(
 	};
 }
 
+/** The mechanics of each action, read by the model on every request; strategy lives in the prompt's subagent guideline. */
+const SUBAGENT_TOOL_DESCRIPTION = [
+	"Delegate work to persistent subagents. They run in their own context and cannot see this conversation, so make each task self-contained. An agent (agentId) keeps its context across rounds; each dispatch is one round (roundId).",
+	"create (default): type is a role id from the available list in the system prompt (built in: explore = read-only research, plan = read-only planning, coder = edits files, runs commands and jobs), title, task. continue: agentId, title, task; reuses the agent's context and role, only while it is idle. list: discover this session's agents, optional cursor/limit.",
+	"mode: background returns {agentId, roundId, status} at once while the round keeps running; foreground blocks until the final report; default follows the user's setting (normally background); omitted means foreground.",
+	'Reports arrive on their own as a message like "Subagent agent-N round R completed: ...": the final report of a background round, plus progress or blocked notes a subagent sends mid-round. Do not poll. Long reports are truncated; read the rest with result.',
+	"wait: roundIds and policy any/all; blocks until those rounds end, and ends early when a subagent reports, so handle the report and wait again if the rounds are still needed. result: roundId; reads a round's report without blocking (partial while it runs). stop: roundId; cancels a round, edits already made stay. send: roundId and message; adds an instruction to a running round, delivered at its next step, and is rejected once the round has ended.",
+	"A few rounds run at once (default 4, set by the user); the rest queue. Coders share the working directory: give them disjoint files, because a write to a file that changed since it was read is rejected and must be re-read. A job a coder started stops when its round ends unless you take it over with the job tool's takeover (jobId, roundId). Explore's bash needs per-call user approval. Subagents cannot delegate.",
+].join(" ");
+const WAIT_INTERRUPTED =
+	"The wait ended early because a subagent reported; the report follows. Handle it, then wait again if the rounds above are still needed.";
+
+/**
+ * A round per block, headed by its identity, so several outcomes stay apart and multi-line reports read as written.
+ * `early` marks a wait that a report ended while a round still runs.
+ */
+function roundsOutcome(rounds: readonly Delegation[], early: boolean): ToolExecutionResult<SubagentToolDetails> {
+	const text = rounds
+		.map((r) => {
+			const head = `Round ${r.taskId} · ${r.agentId ?? agentIdFor(r.childId)} · ${r.status}`;
+			const body = r.report?.trim() || (activeRound(r) ? "(still running; no report yet)" : "(no report)");
+			return `${head}\n${body}`;
+		})
+		.join("\n\n");
+	const interrupted = early && rounds.some(activeRound);
+	return {
+		output: [{ type: "text", text: interrupted ? `${text}\n\n${WAIT_INTERRUPTED}` : text }],
+		structuredOutput: {
+			rounds: rounds.map((r) => ({
+				agentId: r.agentId ?? agentIdFor(r.childId),
+				roundId: r.taskId,
+				status: r.status,
+				report: r.report,
+			})),
+			early: interrupted,
+		},
+	};
+}
+const RoundWake = defineSignal({ name: "app.neko.round-ready", version: 1, schema: obj({ seq: int() }) });
+export const activeRound = (r: Delegation) => r.status === "queued" || r.status === "running";
+export const executionId = (r: Delegation) => (r.background ? r.runnerId! : r.taskId) as TaskId;
+
+export async function stopBackground(harness: Harness, id: ConversationId, ctx: Context) {
+	const ids = await harness.commit(async (tx) => {
+		const ids: TaskId[] = [];
+		for (const r of (await tx.doc(DelegationsDoc, id)).items) {
+			if (!r.background || r.historyThrough !== undefined) continue;
+			r.notified = true;
+			// The parent is being cancelled: a parked wait must not wake when the first round stops, ahead of its own abort.
+			r.waiting = [];
+			r.interrupted = [];
+			if (activeRound(r)) ids.push(executionId(r));
+		}
+		return ids;
+	}, ctx);
+	await Promise.all(
+		ids.map(async (task) => {
+			await harness.abortTask(task, ctx);
+			await harness.waitForTask(task, ctx);
+		}),
+	);
+}
+
+export async function sendRound(
+	h: Harness,
+	parent: ConversationId,
+	id: number,
+	message: string,
+	key: string,
+	ctx: Context,
+) {
+	if (!message.trim() || message.length > 8192 || !key || key.length > 128) throw new Error("Invalid message");
+	const round = (await h.snapshot(DelegationsDoc, parent, ctx))?.items.find(
+		(r) => r.taskId === id && r.historyThrough === undefined,
+	);
+	if (!round) throw new Error("Unknown round");
+	const child = await h.conversation(round.childId as ConversationId, ctx);
+	if (!child) throw new Error("Unknown child");
+	await h.commit(async (tx) => {
+		const requestId = `subagent-send:${id}:${key}`;
+		if (await tx.submissionByRequest(child.id, requestId)) return;
+		const r = (await tx.doc(DelegationsDoc, parent)).items.find((x) => x.taskId === id);
+		if (r?.status !== "running" || !(await taskLive(tx, executionId(r)))) throw new Error("Inactive round");
+		r.sent = [...(r.sent ?? []).slice(-19), { requestId, state: "queued" }];
+		await child.admit(tx, {
+			type: "input",
+			whenBusy: "steer",
+			whenIdle: "reject",
+			requestId,
+			content: message,
+			entry: { kind: NekoInput.kind, data: { at: Date.now(), prompt: message, images: [], subagentRoundId: id } },
+		});
+	}, ctx);
+}
+
 export function createSubagentExtension(
 	prepare: (id: ConversationId, requestId: string, cwd: string) => Promise<void>,
 	discard: (id: ConversationId, requestId: string) => void,
-	guard?: (model: { provider: string; modelId: string }) => Promise<void>,
+	/** `fromRole` marks a model the role itself names: unlike an inherited one, nothing has proven it exists. */
+	guard?: (model: { provider: string; modelId: string }, fromRole: boolean) => Promise<void>,
+	getHarness?: () => Harness,
+	cleanup?: (id: ConversationId, round: number) => Promise<void>,
+	profiles?: RoleStore,
+	/** Settles the child's thinking level for its model: a level the role set itself must be supported, an inherited one is clamped. */
+	resolveThinking?: (
+		model: { provider: string; modelId: string },
+		level: NonNullable<Profile["thinking"]>,
+		explicit: boolean,
+	) => NonNullable<Profile["thinking"]>,
 ): Extension {
 	const finish = async (tx: Tx, input: RoundInput, status: RoundResult["status"], report: string) => {
 		await cancelRoundApprovals(tx, input.parentId as ConversationId, input.taskId);
@@ -472,14 +667,11 @@ export function createSubagentExtension(
 		initial: () => ({ phase: "admission" }),
 		phases: {
 			admission: async (task, runtime, ctx) => {
-				const env = await runtime.env(ctx);
-				const canonical = env && (await env.canonicalPath(task.input.cwd, ctx));
-				const slotCwd = canonical?.ok ? canonical.value : task.input.cwd;
 				await runtime.commit(async (tx) => {
 					const round = (await tx.doc(DelegationsDoc, task.input.parentId as ConversationId)).items.find(
 						(r) => r.taskId === task.input.taskId,
 					)!;
-					const waitSeq = await acquireOrParkSlot(tx, round, runtime.taskId, slotCwd);
+					const waitSeq = await acquireOrParkSlot(tx, round, runtime.taskId);
 					if (waitSeq !== null) {
 						return {
 							status: "sleeping",
@@ -542,6 +734,7 @@ export function createSubagentExtension(
 					discard(input.childId as ConversationId, requestId);
 					if (ctx.abortSignal?.aborted) throw error;
 					await child.abort(ctx);
+					await cleanup?.(input.parentId as ConversationId, input.taskId);
 					const report = `Subagent failed: ${String(error)}`;
 					await runtime.commit(async (tx) => {
 						await finish(tx, input, "failed", report);
@@ -565,6 +758,7 @@ export function createSubagentExtension(
 					settled = current.status === "done" || current.status === "unanswered" ? current : await submission.wait(ctx);
 				}
 				await child.waitForIdle(ctx);
+				await cleanup?.(input.parentId as ConversationId, input.taskId);
 				await runtime.commit(async (tx) => {
 					let report = "";
 					let status: RoundResult["status"] = "failed";
@@ -573,8 +767,14 @@ export function createSubagentExtension(
 					)!;
 					if (settled.type === "input" && settled.entry !== undefined) round.inputEntryId = settled.entry;
 					if (settled.status === "done" && settled.type === "input") {
-						round.answerEntryId = settled.answer;
-						const message = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0];
+						// An instruction sent mid-round is answered by its own submission, after the first answer settled.
+						let answer = settled.answer;
+						for (const message of round.sent ?? []) {
+							const sent = await tx.submissionByRequest(input.childId as ConversationId, message.requestId);
+							if (sent?.type === "input" && sent.status === "done" && sent.answer > answer) answer = sent.answer;
+						}
+						round.answerEntryId = answer;
+						const message = (await tx.entry(AssistantEntry, answer))?.model?.[0];
 						report =
 							message?.role === "assistant"
 								? message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("")
@@ -597,11 +797,54 @@ export function createSubagentExtension(
 					(a) => a.childId === input.childId && a.activeRoundId === input.taskId,
 				);
 			}, ctx);
-			if (own) await (await runtime.conversation(input.childId as ConversationId, ctx))?.abort(ctx);
+			if (own) {
+				await (await runtime.conversation(input.childId as ConversationId, ctx))?.abort(ctx);
+				await cleanup?.(input.parentId as ConversationId, input.taskId);
+			}
 			await runtime.commit(async (tx) => {
 				await finish(tx, input, "cancelled", "Subagent cancelled");
 				return { status: "terminal", outcome: { status: "aborted" } };
 			}, ctx);
+		},
+	});
+	const report = defineTool({
+		name: "report_progress",
+		description:
+			"Send an interim message to the main agent without ending your assignment. kind=blocked: you cannot continue without its decision or input; keep going on whatever does not depend on it, and if nothing is left, end with a final report that states the blocker. kind=progress (default): a finding or milestone it should know before your final report. Not for routine status: your final message is the delivery.",
+		replay: "safe",
+		callers: ["model"],
+		deferred: true,
+		parameters: obj({
+			message: str({ minLength: 1, maxLength: 4096 }),
+			kind: opt(StringEnum(["progress", "blocked"])),
+		}),
+		execute: async ({ message, kind }, api, ctx) => {
+			const id = (await api.snapshot(SubagentDoc, api.conversationId, ctx))?.parentId as ConversationId | undefined;
+			if (!id) throw new Error("Subagents only");
+			const parent = await getHarness!().conversation(id, ctx);
+			if (!parent) throw new Error("Unknown parent");
+			await api.commit(async (tx) => {
+				const r = (await tx.doc(DelegationsDoc, id)).items.find(
+					(r) => r.childId === api.conversationId && r.historyThrough === undefined && r.status === "running",
+				);
+				if (!r) throw new Error("Inactive round");
+				const requestId = `progress:${api.taskId}`;
+				if (await tx.submissionByRequest(id, requestId)) return;
+				// A steered report is only read once the parent's tool call returns, so a parked wait must end now or a
+				// report would sit unread until every awaited round finished.
+				if (r.waiting?.length) r.interrupted = [...r.waiting];
+				const reports = [reportOf(r, kind === "blocked" ? "blocked" : "progress", message)];
+				const prompt = subagentReportPrompt(reports);
+				r.progress = [...(r.progress ?? []).slice(-9), { id: api.taskId, text: message }];
+				await parent.admit(tx, {
+					type: "input",
+					whenBusy: "steer",
+					requestId,
+					content: prompt,
+					entry: { kind: NekoInput.kind, data: { at: Date.now(), prompt, images: [], subagentReport: reports } },
+				});
+			}, ctx);
+			return { output: [{ type: "text", text: "Reported" }] };
 		},
 	});
 	const extension: Extension = defineExtension({
@@ -610,8 +853,7 @@ export function createSubagentExtension(
 		tools: [
 			defineTool<typeof parameters, SubagentToolDetails, SubagentParkCheckpoint>({
 				name: "subagent",
-				description:
-					"Manage persistent foreground subagents. create (default): type explore/plan/coder, title, task. continue: agentId, title, task; reuses its own context, only while idle. list: discover this session's agents, optional cursor/limit. Explore Bash requires per-call user approval. Keep constraints explicit; verify and integrate final reports. Subagents cannot delegate.",
+				description: SUBAGENT_TOOL_DESCRIPTION,
 				parameters,
 				structuredOutputSchema,
 				replay: "safe",
@@ -649,19 +891,124 @@ export function createSubagentExtension(
 						const result = { items, next: offset + items.length < list.length ? offset + items.length : null };
 						return { output: [{ type: "text", text: JSON.stringify(result) }], structuredOutput: result };
 					}
+					if (args.action === "send") {
+						await sendRound(getHarness!(), api.conversationId, args.roundId, args.message, String(api.taskId), context);
+						return {
+							output: [{ type: "text", text: "Message queued" }],
+							structuredOutput: { roundId: args.roundId, queued: true },
+						};
+					}
+					if (args.action === "wait" || args.action === "result" || args.action === "stop") {
+						const ids = args.action === "wait" ? [...new Set(args.roundIds)] : [args.roundId];
+						const selected = await api.commit(async (tx) => {
+							const records = (await tx.doc(DelegationsDoc, api.conversationId)).items;
+							const rounds = ids.map((id) => {
+								const r = records.find((x) => x.taskId === id && x.historyThrough === undefined);
+								if (!r) throw new Error("Unknown subagent round");
+								return r;
+							});
+							const pending = rounds.filter(activeRound);
+							// A report that arrived before this wait registered cannot wake it, so the wait must not park on it.
+							const early =
+								rounds.some((r) => r.interrupted?.includes(api.taskId)) ||
+								(args.action === "wait" &&
+									pending.length > 0 &&
+									(await hasUnreadReport(tx, api.conversationId, records)));
+							const park =
+								!early &&
+								args.action === "wait" &&
+								pending.length > 0 &&
+								(args.policy === "all" || pending.length === rounds.length);
+							const queued = new Map<number, number[]>();
+							for (const r of rounds) {
+								if (r.interrupted) r.interrupted = r.interrupted.filter((id) => id !== api.taskId);
+								r.waiting = r.waiting?.filter((id) => id !== api.taskId) ?? [];
+								if (park && activeRound(r)) r.waiting.push(api.taskId);
+								// The model already has this outcome in hand, so the coordinator need not report it again.
+								if (args.action === "stop" || !activeRound(r)) r.notified = true;
+								if (!activeRound(r) && r.reportSubmission !== undefined)
+									queued.set(r.reportSubmission, [...(queued.get(r.reportSubmission) ?? []), r.taskId]);
+							}
+							return {
+								park,
+								early,
+								queued: [...queued],
+								rounds: JSON.parse(JSON.stringify(rounds)) as Delegation[],
+							};
+						}, context);
+						if (selected.park)
+							return {
+								kind: "sleep",
+								signals: selected.rounds.filter(activeRound).map((r) => RoundWake.key(String(r.taskId))),
+							};
+						for (const [submission, delivered] of selected.queued)
+							await retractReport(getHarness!(), api.conversationId, submission, delivered, context);
+						if (args.action === "stop" && activeRound(selected.rounds[0]!)) {
+							const h = getHarness!();
+							const id = executionId(selected.rounds[0]!);
+							await h.abortTask(id, context);
+							await h.waitForTask(id, context);
+							selected.rounds = (await listDelegations(h, api.conversationId, context)).filter((r) =>
+								ids.includes(r.taskId),
+							);
+						}
+						return roundsOutcome(selected.rounds, selected.early);
+					}
 					if (!args.task.trim() || !args.title.trim() || Buffer.byteLength(args.task) > 32768)
 						throw new Error("Task/title must be nonempty; task limit is 32 KiB.");
 					const agent = await api.agent(context);
-					if (agent.model) await guard?.(agent.model);
+					const previous =
+						args.action === "continue"
+							? (await api.snapshot(SubagentsDoc, api.conversationId, context))?.items.find(
+									(a) => a.agentId === args.agentId,
+								)
+							: undefined;
+					// A committed receipt survives role changes and must remain replayable.
+					const accepted = (await api.snapshot(DelegationsDoc, api.conversationId, context))?.items.find(
+						(r) => r.taskId === api.taskId && r.runnerId !== undefined,
+					);
+					const profileId = args.action === "continue" ? (previous?.profileId ?? previous?.role) : args.type;
+					const entry = accepted ? undefined : (await profiles?.list(agent.cwd))?.find((e) => e.id === profileId);
+					if (
+						!accepted &&
+						profileId &&
+						(profiles ? !entry?.trusted || !entry.profile.enabled : !Object.hasOwn(ROLE_PROMPTS, profileId))
+					)
+						throw new Error("Unknown, disabled or untrusted subagent role");
+					const profile: Profile | undefined =
+						entry?.profile ??
+						(profileId && Object.hasOwn(ROLE_PROMPTS, profileId)
+							? {
+									base: profileId as SubagentRole,
+									enabled: true,
+									description: ROLE_DESCRIPTIONS[profileId as SubagentRole],
+									prompt: ROLE_PROMPTS[profileId as SubagentRole],
+								}
+							: undefined);
+					const childAgent =
+						previous && getHarness
+							? await (await getHarness().conversation(previous.childId as ConversationId, context))?.agent(context)
+							: undefined;
+					const model = childAgent?.model ?? profile?.model ?? agent.model;
+					if (!accepted && model) await guard?.(model, !childAgent?.model && profile?.model !== undefined);
+					const requestedThinking = childAgent?.thinkingLevel ?? profile?.thinking ?? agent.thinkingLevel;
+					const thinkingLevel =
+						model && requestedThinking && !childAgent
+							? (resolveThinking?.(model, requestedThinking, profile?.thinking !== undefined) ?? requestedThinking)
+							: requestedThinking;
+
 					const round = await api.commit(async (tx) => {
 						const rounds = await refreshDelegations(tx, api.conversationId);
 						const receipt = rounds.find((r) => r.taskId === api.taskId);
 						if (receipt?.runnerId !== undefined) return receipt;
+						const settings = await tx.doc(OrchestrationDoc);
+						if (!settings.enabled) throw new Error("Delegation disabled");
 						const identities = await tx.doc(SubagentsDoc, api.conversationId);
 						let identity: SubagentIdentity | undefined;
 						// A coder writes files, so plan mode must not start or resume one; a started round is not re-checked.
 						const planning = !receipt && (await tx.doc(PlanDoc, api.conversationId)).mode === "plan";
-						if (planning && args.action !== "continue" && args.type === "coder") throw new Error(PLAN_CODER_BLOCKED);
+						if (planning && args.action !== "continue" && profile?.base === "coder")
+							throw new Error(PLAN_CODER_BLOCKED);
 						if (args.action === "continue") {
 							identity = identities.items.find((a) => a.agentId === args.agentId);
 							if (!identity) throw new Error("Unknown subagent or it belongs to another conversation.");
@@ -680,35 +1027,47 @@ export function createSubagentExtension(
 						if (!identity) {
 							const created =
 								child ?? (await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } }));
-							const role = args.action === "continue" ? "explore" : args.type;
+							const role = profile!.base;
 							const codemode = (await tx.doc(CodemodeDoc, api.conversationId)).mode;
 							(await tx.doc(CodemodeDoc, created.id)).mode = codemode;
 							// The parent's offered tools can be narrowed to codemode; the child starts from everything enabled.
 							const enabled = enabledTools(agent);
 							await configure(tx, created.id, {
-								model: agent.model,
-								thinkingLevel: agent.thinkingLevel,
+								model,
+								thinkingLevel,
 								cwd: agent.cwd,
 								// The parent's turn limit, set from the configuration when it was created.
-								maxTurns: agent.maxTurns ?? null,
+								maxTurns: profile?.maxTurns ?? agent.maxTurns ?? null,
 								extensions: agent.extensions.filter(
 									(e) =>
-										e.name !== extension.name &&
 										!MAIN_ONLY_EXTENSIONS.has(e.name) &&
 										(role === "coder" || (e.name !== MCP_EXTENSION_NAME && e.name !== TOOL_SEARCH_EXTENSION_NAME)),
 								),
-								modelTools: agentChangeFor({ plan: "normal", codemode, role: "subagent" }).modelTools,
-								tools: enabled.filter(
-									(t) =>
-										t.name !== "subagent" &&
-										t.name !== "job" &&
-										!MAIN_ONLY_TOOLS.has(t.name) &&
-										(role === "coder" || READ_TOOLS.has(t.name) || (role === "explore" && t.name === "bash")),
-								),
+								modelTools:
+									codemode === "only"
+										? agentChangeFor({ plan: "normal", codemode, role: "subagent" }).modelTools
+										: { add: [report] },
+								tools: [
+									report,
+									...enabled.filter(
+										(t) =>
+											t.name !== "report_progress" &&
+											t.name !== "subagent" &&
+											(!profile?.tools || profile.tools.includes(t.name)) &&
+											!MAIN_ONLY_TOOLS.has(t.name) &&
+											(role === "coder" || READ_TOOLS.has(t.name) || (role === "explore" && t.name === "bash")),
+									),
+								],
 							});
-							Object.assign(await tx.doc(SubagentDoc, created.id), { role, parentId: api.conversationId });
+							Object.assign(await tx.doc(SubagentDoc, created.id), {
+								role,
+								parentId: api.conversationId,
+								prompt: profile!.prompt,
+								...(profile?.tools ? { allowed: profile.tools } : {}),
+							});
 							identity = {
 								agentId: agentIdFor(created.id),
+								profileId: profileId!,
 								parentId: api.conversationId,
 								childId: created.id,
 								role,
@@ -721,12 +1080,14 @@ export function createSubagentExtension(
 						}
 						const record: Delegation = receipt ?? {
 							parentId: api.conversationId,
+							background: args.mode === "background" || (args.mode === "default" && settings.mode === "background"),
 							taskId: api.taskId,
 							callId: api.callId,
 							childId: identity.childId,
 							agentId: identity.agentId,
 							round: rounds.filter((r) => r.childId === identity!.childId).length + 1,
 							role: identity.role,
+							...(identity.profileId ? { profileId: identity.profileId } : {}),
 							title: args.title,
 							createdAt: Date.now(),
 							startedAt: null,
@@ -744,7 +1105,9 @@ export function createSubagentExtension(
 								task: args.task,
 								cwd: identity.cwd || agent.cwd || "",
 							},
-							{ ownership: { kind: "task", taskId: api.taskId } },
+							record.background
+								? { ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true }
+								: { ownership: { kind: "task", taskId: api.taskId } },
 						);
 						record.runnerId = runner;
 						const doc = await tx.doc(DelegationsDoc, api.conversationId);
@@ -770,6 +1133,10 @@ export function createSubagentExtension(
 						role: round.role,
 						title: round.title,
 					};
+					if (round.background) {
+						const receipt = { agentId: cp.agentId, roundId: cp.roundId, status: round.status };
+						return { output: [{ type: "text", text: JSON.stringify(receipt) }], structuredOutput: receipt };
+					}
 					const current = await api.getTask(cp.runnerId as TaskId<RoundResult>, context);
 					if (current?.state.status === "terminal") {
 						return formatRoundOutcome(cp, current.state.outcome);
@@ -777,6 +1144,7 @@ export function createSubagentExtension(
 					return { kind: "wait", on: [cp.runnerId as TaskId], policy: "allSettled", checkpoint: cp };
 				},
 			}),
+			report,
 		],
 	});
 	return extension;
@@ -787,7 +1155,7 @@ export async function listDelegations(harness: Harness, parent: ConversationId, 
 	// Reconcile an unexpectedly ended driver/legacy invocation before unlocking its reusable conversation.
 	for (const round of rounds) {
 		if (round.historyThrough !== undefined) continue;
-		const task = await harness.getTask(round.taskId as TaskId, context);
+		const task = await harness.getTask(executionId(round), context);
 		if (task?.state.status !== "terminal") continue;
 		const child = await harness.conversation(round.childId as ConversationId, context);
 		const live = await harness.snapshot(LiveDoc, round.childId as ConversationId, context);
@@ -815,6 +1183,90 @@ export async function removeMainOnlyTools(harness: Harness, ids: ConversationId[
 		);
 	}
 }
+function reportOf(r: Delegation, kind: SubagentReport["kind"], text: string): SubagentReport {
+	return {
+		kind,
+		agentId: r.agentId ?? agentIdFor(r.childId),
+		roundId: r.taskId,
+		title: r.title,
+		role: r.role,
+		...(r.profileId ? { profileId: r.profileId } : {}),
+		status: kind === "final" ? (r.status === "queued" || r.status === "running" ? "failed" : r.status) : "running",
+		...boundedReport(text),
+	};
+}
+
+/** A round has something to deliver: a parked waiter to wake, or a background outcome the parent has not seen. */
+const needsNotice = (r: Delegation) =>
+	r.historyThrough === undefined &&
+	(!activeRound(r) || !!r.interrupted?.length) &&
+	(!!r.waiting?.length || (!!r.background && !r.notified));
+
+async function notifyRounds(h: Harness, id: ConversationId, ctx: Context) {
+	if (!(await listDelegations(h, id, ctx)).some(needsNotice)) return;
+	const parent = await h.conversation(id, ctx);
+	if (!parent) return;
+	await h.commit(async (tx) => {
+		const batch: Delegation[] = [];
+		// Reports reach the parent in the order the rounds ended, whatever order they were created or listed in.
+		const rounds = (await tx.doc(DelegationsDoc, id)).items
+			.filter(needsNotice)
+			.sort((a, b) => (a.endedAt ?? a.createdAt) - (b.endedAt ?? b.createdAt) || a.taskId - b.taskId);
+		for (const r of rounds) {
+			const live: number[] = [];
+			for (const waiter of r.waiting ?? []) if (await taskLive(tx, waiter)) live.push(waiter);
+			if (live.length) {
+				await Promise.all(
+					live.map((task) => tx.signal(task as TaskId, RoundWake, String(r.taskId), { seq: r.taskId })),
+				);
+				continue;
+			}
+			if (!activeRound(r) && r.background && !r.notified) batch.push(r);
+		}
+		if (!batch.length) return;
+		// Rounds that ended together share one turn, so the parent answers them once instead of once per round.
+		const reports = batch.map((r) => reportOf(r, "final", r.report ?? ""));
+		const prompt = subagentReportPrompt(reports);
+		const base = `subagent-report:${batch[0]!.taskId}`;
+		let requestId = base;
+		// A withdrawn report keeps its request id, so the rounds it carried need a fresh one to be reported again.
+		for (let n = 2; (await tx.submissionByRequest(id, requestId))?.status === "unanswered"; n++)
+			requestId = `${base}:${n}`;
+		const submission = await parent.admit(tx, {
+			type: "input",
+			content: prompt,
+			whenBusy: "followUp",
+			requestId,
+			entry: { kind: NekoInput.kind, data: { prompt, at: Date.now(), images: [], subagentReport: reports } },
+		});
+		for (const r of batch) {
+			r.notified = true;
+			r.reportSubmission = submission;
+		}
+	}, ctx);
+}
+
+/**
+ * The model fetched these rounds' outcomes itself (wait, result), so a report of them still queued behind its current
+ * turn would show it the same outcomes again. Rounds that report carried but were not fetched are reported afresh.
+ */
+export async function retractReport(
+	h: Harness,
+	parent: ConversationId,
+	submission: number,
+	delivered: readonly number[],
+	ctx: Context,
+) {
+	if ((await h.abortSubmission(submission as SubmissionId, ctx, parent)) !== "aborted") return;
+	await h.commit(async (tx) => {
+		for (const r of (await tx.doc(DelegationsDoc, parent)).items) {
+			if (r.reportSubmission !== submission) continue;
+			delete r.reportSubmission;
+			if (!delivered.includes(r.taskId)) r.notified = false;
+		}
+	}, ctx);
+	await notifyRounds(h, parent, ctx);
+}
 export async function installSubagentCoordinator(harness: Harness, parents: ConversationId[], context: Context) {
 	const known = new Set(parents);
 	let running = false;
@@ -834,7 +1286,7 @@ export async function installSubagentCoordinator(harness: Harness, parents: Conv
 		try {
 			do {
 				dirty = false;
-				for (const id of known) await listDelegations(harness, id, context);
+				for (const id of known) await notifyRounds(harness, id, context);
 				await reconcileSlots();
 			} while (dirty);
 		} finally {
@@ -860,5 +1312,6 @@ export async function installSubagentCoordinator(harness: Harness, parents: Conv
 				known.add(c.conversationId as ConversationId);
 		if (changes.some((c) => c.type === "task" && c.value.state.status === "terminal")) void reconcile().catch(() => {});
 	});
+	await reconcile();
 	harness.closed.finally(stop).catch(() => {});
 }

@@ -60,8 +60,8 @@ it("sends a provider-compatible object schema on ordinary DeepSeek messages thro
 		for (const schema of schemas) {
 			expect(schema.additionalProperties).toBe(false);
 			expect(schema.properties).toMatchObject({
-				action: { type: "string", enum: ["create", "continue", "list"] },
-				type: { type: "string", enum: ["explore", "plan", "coder"] },
+				action: { type: "string", enum: ["create", "continue", "list", "wait", "result", "stop", "send"] },
+				type: { type: "string" },
 				agentId: { type: "string" },
 			});
 		}
@@ -102,4 +102,75 @@ it.each(invalidArguments)("rejects invalid action fields before creating a child
 	} finally {
 		await runtime.close();
 	}
+});
+
+type JsonSchema = Record<string, unknown>;
+/** Moonshot rejects a property whose schema names no type, whether it is a plain enum or a union without one. */
+function untypedProperties(schema: unknown, path: string): string[] {
+	if (schema === null || typeof schema !== "object") return [];
+	const node = schema as JsonSchema;
+	const found: string[] = [];
+	const typed = (value: unknown): boolean => {
+		if (value === null || typeof value !== "object") return false;
+		const candidate = value as JsonSchema;
+		if (typeof candidate.type === "string" || Array.isArray(candidate.type) || typeof candidate.$ref === "string")
+			return true;
+		const branches = (candidate.anyOf ?? candidate.oneOf) as unknown[] | undefined;
+		return Array.isArray(branches) && branches.length > 0 && branches.every(typed);
+	};
+	for (const [name, property] of Object.entries((node.properties ?? {}) as Record<string, unknown>)) {
+		if (!typed(property)) found.push(`${path}.properties.${name}`);
+		found.push(...untypedProperties(property, `${path}.properties.${name}`));
+	}
+	if (node.items) found.push(...untypedProperties(node.items, `${path}.items`));
+	for (const key of ["anyOf", "oneOf", "allOf"] as const)
+		for (const [index, branch] of ((node[key] ?? []) as unknown[]).entries())
+			found.push(...untypedProperties(branch, `${path}.${key}[${index}]`));
+	return found;
+}
+
+it("describes every property of every tool the model sees with a type, for providers like Moonshot", async () => {
+	const seen = new Map<string, unknown>();
+	const record = (context: { messages: { role: string; toolsAdded?: { name: string; parameters: unknown }[] }[] }) => {
+		for (const message of context.messages)
+			if (message.role === "system") for (const tool of message.toolsAdded ?? []) seen.set(tool.name, tool.parameters);
+	};
+	const faux = fauxProvider();
+	faux.setResponses([
+		(context) => {
+			record(context);
+			return fauxAssistantMessage(
+				[fauxToolCall("subagent", { type: "coder", title: "Inspect", task: "Look", mode: "foreground" })],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			record(context);
+			return fauxAssistantMessage("child done");
+		},
+		(context) => {
+			record(context);
+			return fauxAssistantMessage("main done");
+		},
+	]);
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		credentials: new InMemoryCredentialStore(),
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		codemodeSettings: { mode: "on" },
+	});
+	try {
+		await runtime.waitAnswer(await runtime.submit("go"));
+		expect([...seen.keys()]).toEqual(expect.arrayContaining(["subagent", "job", "report_progress", "codemode"]));
+		const untyped = [...seen].flatMap(([name, schema]) => untypedProperties(schema, name));
+		expect(untyped).toEqual([]);
+	} finally {
+		await runtime.close();
+	}
+});
+
+it("flags the untyped enum schema that made Moonshot reject the subagent tool", () => {
+	expect(untypedProperties({ properties: { mode: { enum: ["a", "b"] } } }, "t")).toEqual(["t.properties.mode"]);
+	expect(untypedProperties({ properties: { mode: { type: "string", enum: ["a"] } } }, "t")).toEqual([]);
 });

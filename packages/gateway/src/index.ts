@@ -54,6 +54,7 @@ export {
 	type NekoNetworkProxyState,
 	type NekoPermissionSettingsState,
 	NekoPermissions,
+	NekoRoles,
 	NekoSearchSettings,
 	type NekoSearchSettingsState,
 	NekoSessionDirectory,
@@ -67,6 +68,7 @@ export {
 	type StorageSelection,
 	type StorageSummary,
 	type WireApprovalDecisionResult,
+	type WireRole,
 	type WireSessionPermissionView,
 	wrapClientRef,
 } from "./contract.ts";
