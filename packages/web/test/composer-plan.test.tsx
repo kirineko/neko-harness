@@ -97,9 +97,7 @@ it("toggles out of plan mode and shows the accessible mode indicator while in it
 	expect(indicator.textContent).toBe("规划模式（只读）");
 	expect(indicator.closest("output")).not.toBeNull();
 	const area = await type(host, "/plan");
-	// The first Enter accepts the highlighted menu entry, the second submits the command.
-	await enter(area);
-	expect(modes).toEqual([]);
+	// Enter executes the highlighted /plan entry immediately (Tab only completes without executing).
 	await enter(area);
 	expect(modes.map((m) => m[1])).toEqual(["normal"]);
 	expect(submits).toEqual([]);

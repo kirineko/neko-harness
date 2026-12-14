@@ -192,6 +192,7 @@ describe("Web permissions & unified approval UI", () => {
 			"/permission auto-edit",
 		]);
 		expect(commandSuggestions("/permission au", []).map((s) => s.label)).toEqual(["/permission auto-edit"]);
+		expect(commandSuggestions("/permission edit", []).map((s) => s.label)).toEqual(["/permission auto-edit"]);
 		expect(commandSuggestions("/permission zzz", [])).toEqual([]);
 		expect(
 			commandSuggestions("/permission ", [], { permissions: false }).some((s) => s.label.startsWith("/permission ")),

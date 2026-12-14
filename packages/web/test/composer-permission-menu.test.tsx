@@ -94,24 +94,40 @@ it("continues from /permission into the mode choices and applies the chosen mode
 
 	await type(host, "/permission au");
 	expect(options()).toHaveLength(1);
-	await key(area, "Enter");
+	// Tab completes into the input box without executing.
+	await key(area, "Tab");
 	expect(area.value).toBe("/permission auto-edit ");
 	expect(options()).toHaveLength(0);
+	expect(modes).toEqual([]);
 
+	// Enter on a highlighted mode executes immediately and clears the slash draft.
+	await type(host, "/permission edit");
+	expect(options()).toHaveLength(1);
 	await key(area, "Enter");
 	expect(modes).toEqual([[expect.stringContaining("perm-menu-"), "auto-edit"]]);
+	expect(area.value).toBe("");
 	expect(submits).toEqual([]);
 	await act(async () => root.unmount());
 });
 
 it("does not send a mistyped mode to the model but sends multi-word text", async () => {
 	const { host, root } = await mount();
+	// Fuzzy matching suggests `ask` for `ak`, while dismissing the menu keeps the mistyped mode from reaching the model.
 	const area = await type(host, "/permission ak");
+	expect(options().some((o) => o.startsWith("/permission ask"))).toBe(true);
+	await key(area, "Escape");
 	expect(options()).toHaveLength(0);
 	await key(area, "Enter");
 	expect(modes).toEqual([]);
 	expect(submits).toEqual([]);
 	expect(area.value).toBe("/permission ak");
+
+	await type(host, "/permission zzz");
+	expect(options()).toHaveLength(0);
+	await key(area, "Enter");
+	expect(modes).toEqual([]);
+	expect(submits).toEqual([]);
+	expect(area.value).toBe("/permission zzz");
 
 	await type(host, "/permission denied when I run foo");
 	await key(area, "Enter");

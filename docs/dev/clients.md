@@ -42,6 +42,7 @@ sources:
 | `neko.panelWidth` | `lib/layout.ts`、`lib/panel-width.ts` | 工作区、任务、子 agent 互斥且共用宽度。拖动只改内存，结束才持久化。窄屏抽屉不用该宽度 |
 | `neko.sidebarWorkspaces` | `lib/sidebar-state.ts` | 默认只展开当前工作区；切换用 `follow`，成功移除后 `forget` |
 | `neko.workspaceFilter` | `lib/workspace-filter.ts` | 先筛选再搜索，始终保留当前工作区。近 7 天边界、活跃时间与分组和排序共用 |
+| `neko.commandHistory` | `lib/command-history.ts` | 斜杠命令与技能的最近使用记录（最多 20 条，仅存 key，不存参数）；用于空查询置顶与搜索同层加权 |
 
 - **主题**：组件用 token，禁止 `text-white` / `bg-white` 等字面量色（二维码除外）。默认色阶在 `@theme` 与 light 块保持一致；阴影在各主题块写字面量。改色跑 `theme-contrast.test.ts`。
 - **右面板**：复用 `components/resize-handle.tsx`，保留键盘、双击恢复与 ARIA。根元素 `lg:relative` 贴右，`lg:max-w-[60vw]` 兜底，调整柄仅宽屏显示。

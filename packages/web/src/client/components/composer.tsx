@@ -16,7 +16,15 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { appActions } from "../lib/bootstrap";
-import { commandSuggestions, isCommandMenuQuery } from "../lib/command-suggestions";
+import { commandHistoryStore, useCommandHistory } from "../lib/command-history.ts";
+import {
+	type CommandQueryToken,
+	commandQueryAt,
+	commandSuggestions,
+	isCommandQuery,
+	leadingCommandToken,
+	replaceCommandToken,
+} from "../lib/command-suggestions.ts";
 import { fitHeight } from "../lib/composer-height";
 import { desktopUpdateErrorText, getDesktopBridge, isDesktopHost } from "../lib/desktop-bridge.ts";
 import { localizeCoreError, localizeCoreText } from "../lib/i18n/core-text.ts";
@@ -53,6 +61,8 @@ type Draft = { text: string; files: Attachment[]; requestId: string };
 const drafts = new Map<string, Draft>();
 const draftListeners = new Set<() => void>();
 const submitting = new Set<string>();
+const skillCache = new Map<string, readonly NekoSkillInfo[]>();
+const COMMAND_PAGE_STEP = 6;
 /** The session whose input takes focus once it is enabled, set by a fork that handed text back. */
 let focusRequest: string | null = null;
 /**
@@ -259,20 +269,42 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	const [error, setError] = useState("");
 	const [note, setNote] = useState("");
 	const [withdrawing, setWithdrawing] = useState<number | null>(null);
-	const [menu, setMenu] = useState(false);
-	const [skills, setSkills] = useState<readonly NekoSkillInfo[]>([]);
-	const [commandSelected, setCommandSelected] = useState(0);
+	const [menuMode, setMenuMode] = useState<"closed" | "slash" | "button">("closed");
+	const [menuFilter, setMenuFilter] = useState("");
+	const [buttonSubMode, setButtonSubMode] = useState<"commands" | "permission-mode">("commands");
+	const [chainedSlashRange, setChainedSlashRange] = useState<{ readonly start: number; readonly end: number } | null>(
+		null,
+	);
+	const [menuOpenEpoch, setMenuOpenEpoch] = useState(0);
+	const [commandCursor, setCommandCursor] = useState(draft.text.length);
+	const [skills, setSkills] = useState<readonly NekoSkillInfo[]>(() => skillCache.get(props.sessionId) ?? []);
+	const [skillsLoaded, setSkillsLoaded] = useState<boolean>(() => skillCache.has(props.sessionId));
+	const [skillsLoading, setSkillsLoading] = useState(false);
+	const [selectedCommandKey, setSelectedCommandKey] = useState<string | null>(null);
 	const [skillStatus, setSkillStatus] = useState<PlainKey | "">("");
+	const commandHistory = useCommandHistory();
 	const commandId = useId();
 	const [drag, setDrag] = useState(false);
 	const [permMenuAnchor, setPermMenuAnchor] = useState<HTMLElement | null>(null);
 	const [permBusy, setPermBusy] = useState(false);
 	const permButton = useRef<HTMLButtonElement>(null);
+	const menuButton = useRef<HTMLButtonElement>(null);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const card = useRef<HTMLDivElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const current = useRef(draft);
 	current.current = draft;
+	const menuOpen = menuMode !== "closed";
+	const openMenu = (next: "closed" | "slash" | "button") => {
+		if (next !== "closed" && menuMode === "closed") setMenuOpenEpoch((n) => n + 1);
+		if (next === "closed" || next === "button" || menuMode === "closed") {
+			setMenuFilter("");
+			setButtonSubMode("commands");
+			setChainedSlashRange(null);
+			setSelectedCommandKey(null);
+		}
+		setMenuMode(next);
+	};
 	// The input is disabled while the fork is still being opened, so focus waits until it is enabled.
 	useEffect(() => {
 		const el = textarea.current;
@@ -285,9 +317,17 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	const history = useMemo(() => promptHistory(view?.items ?? []), [view?.items]);
 	const browse = useRef<HistoryBrowse | null>(null);
 	const recalled = useRef<"start" | "end" | null>(null);
+	const pendingCursor = useRef<number | null>(null);
 	useLayoutEffect(() => {
 		const el = textarea.current;
-		if (!recalled.current || !el) return;
+		if (!el) return;
+		if (pendingCursor.current !== null) {
+			const at = Math.max(0, Math.min(pendingCursor.current, el.value.length));
+			pendingCursor.current = null;
+			el.setSelectionRange(at, at);
+			return;
+		}
+		if (!recalled.current) return;
 		const at = recalled.current === "start" ? 0 : el.value.length;
 		recalled.current = null;
 		el.setSelectionRange(at, at);
@@ -316,7 +356,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		if (!step) return false;
 		browse.current = step.browse;
 		recalled.current = step.caret;
-		setMenu(false);
+		openMenu("closed");
 		edit({ text: step.text });
 		return true;
 	};
@@ -373,32 +413,51 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		},
 		[],
 	);
+	// 会话级 SWR 技能缓存：就绪时预热，每次打开静默刷新以实时反映磁盘变更，期间保留既有列表不闪烁。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: menuOpenEpoch 专门用于在每次重新展开菜单时触发后台刷新。
 	useEffect(() => {
-		setSkills([]);
-		setCommandSelected(0);
-		if (!menu) return;
 		if (props.sessionId.startsWith("none:")) {
+			setSkills([]);
+			setSkillsLoaded(false);
+			setSkillsLoading(false);
 			setSkillStatus("composer.skills.newSession");
 			return;
 		}
 		if (phase !== "ready" || operating) {
-			setSkillStatus("composer.skills.waiting");
+			if (!skillCache.has(props.sessionId)) setSkillStatus("composer.skills.waiting");
 			return;
 		}
+		const cached = skillCache.get(props.sessionId);
+		if (cached !== undefined) {
+			setSkills(cached);
+			setSkillsLoaded(true);
+		}
+		const shouldFetch = menuOpen || cached === undefined;
+		if (!shouldFetch) return;
+
 		const controller = new AbortController();
-		setSkillStatus("composer.skills.loading");
+		setSkillsLoading(true);
+		if (cached === undefined) setSkillStatus("composer.skills.loading");
 		void appActions
 			.listSkills(props.sessionId, controller.signal)
 			.then((list) => {
 				if (controller.signal.aborted) return;
+				skillCache.set(props.sessionId, list);
 				setSkills(list);
+				setSkillsLoaded(true);
+				setSkillsLoading(false);
 				setSkillStatus(list.length ? "" : "composer.skills.empty");
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) setSkillStatus("composer.skills.failed");
+				if (controller.signal.aborted) return;
+				setSkillsLoading(false);
+				setSkillStatus("composer.skills.failed");
 			});
-		return () => controller.abort();
-	}, [props.sessionId, phase, operating, menu]);
+		return () => {
+			controller.abort();
+			setSkillsLoading(false);
+		};
+	}, [props.sessionId, phase, operating, menuOpen, menuOpenEpoch]);
 	const mentions = useFileMentions(textarea, card, workspaceRoot, phase === "ready" && !operating, (item, token) => {
 		const before = current.current;
 		if (item.kind === "file" && /\.(png|jpe?g|webp)$/i.test(item.path)) {
@@ -511,13 +570,14 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		drafts.set(props.sessionId, before);
 		try {
 			await appActions.compact(instructions, props.sessionId);
+			commandHistoryStore().record("compact");
 			if (
 				current.current === before &&
 				drafts.get(props.sessionId) === before &&
 				compactInstructions(before.text) !== null
 			)
 				update({ ...before, text: "", requestId: crypto.randomUUID() });
-			setMenu(false);
+			openMenu("closed");
 		} catch (e) {
 			setError(e instanceof Error ? localizeCoreError(e.message) : t("composer.compactFailed"));
 		} finally {
@@ -528,7 +588,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	};
 	const plan = planState({ view, phase, operating });
 	// Handled before any busy queueing: the command is never a message, never history, never sent to the model.
-	const togglePlan = async (args: string) => {
+	const togglePlan = async (args: string, clearMode: "command-match" | "always" | "never" = "command-match") => {
 		if (locked.current || props.disabled) return;
 		setError("");
 		setNote("");
@@ -553,9 +613,12 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		const before = current.current;
 		try {
 			await appActions.planMode(props.sessionId, plan.mode === "plan" ? "normal" : "plan");
-			if (current.current === before && drafts.get(props.sessionId) === before && planCommandArgs(before.text) !== null)
+			commandHistoryStore().record("plan");
+			const shouldClear =
+				clearMode === "always" || (clearMode === "command-match" && planCommandArgs(before.text) !== null);
+			if (shouldClear && current.current === before && drafts.get(props.sessionId) === before)
 				update({ ...before, text: "", requestId: crypto.randomUUID() });
-			setMenu(false);
+			openMenu("closed");
 		} catch (e) {
 			const text = planErrorText(e);
 			(isPlanBusy(e) ? setNote : setError)(text);
@@ -566,7 +629,10 @@ function SessionComposer(props: Props & { sessionId: string }) {
 	};
 	const sessionPerm = view?.permissions;
 	const currentPermMode: PermissionMode = sessionPerm?.mode ?? "yolo";
-	const switchPermissionMode = async (mode: PermissionMode, fromCommand = false) => {
+	const switchPermissionMode = async (
+		mode: PermissionMode,
+		draftCleanup: "none" | "clear" | { readonly start: number; readonly end: number } = "none",
+	) => {
 		if (permBusy || props.disabled) return;
 		setError("");
 		setNote("");
@@ -578,10 +644,18 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		const before = current.current;
 		try {
 			const res = await appActions.setSessionPermissionMode(props.sessionId, mode);
+			commandHistoryStore().record(`permission:${mode}`);
 			setPermMenuAnchor(null);
-			setMenu(false);
-			if (fromCommand && current.current === before && drafts.get(props.sessionId) === before) {
-				update({ ...before, text: "", requestId: crypto.randomUUID() });
+			openMenu("closed");
+			if (draftCleanup !== "none" && current.current === before && drafts.get(props.sessionId) === before) {
+				if (draftCleanup === "clear") {
+					update({ ...before, text: "", requestId: crypto.randomUUID() });
+				} else {
+					const after = before.text.slice(draftCleanup.end);
+					const stripEnd = after[0] === " " || after[0] === "\t" ? draftCleanup.end + 1 : draftCleanup.end;
+					const nextText = before.text.slice(0, draftCleanup.start) + before.text.slice(stripEnd);
+					update({ ...before, text: nextText, requestId: crypto.randomUUID() });
+				}
 			}
 			const modeText = t(PERMISSION_MODE_TEXT[res.view.mode].short);
 			setNote(
@@ -623,7 +697,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 				if (current.current === before && drafts.get(props.sessionId) === before) {
 					update({ ...before, text: "", requestId: crypto.randomUUID() });
 				}
-				setMenu(false);
+				openMenu("closed");
 				return;
 			}
 			setNote(t("permission.command.usage"));
@@ -634,7 +708,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			setNote(t("permission.command.usage"));
 			return;
 		}
-		await switchPermissionMode(mode, true);
+		await switchPermissionMode(mode, "clear");
 	};
 	const submit = async () => {
 		const instructions = compactInstructions(current.current.text);
@@ -684,7 +758,12 @@ function SessionComposer(props: Props & { sessionId: string }) {
 				drafts.set(target, before);
 				for (const listener of draftListeners) listener();
 			}
-			await appActions.submit(before.text.trim(), files, before.requestId, target);
+			const submittedText = before.text.trim();
+			await appActions.submit(submittedText, files, before.requestId, target);
+			if (files.length === 0) {
+				const skillMatch = /^\/skill:([^\s]+)/.exec(submittedText);
+				if (skillMatch?.[1]) commandHistoryStore().record(`skill:${skillMatch[1]}`);
+			}
 			questionUi.clearSessionNotice(target);
 			if (target !== props.sessionId) {
 				drafts.set(target, { text: "", files: [], requestId: crypto.randomUUID() });
@@ -707,20 +786,203 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			submitting.delete(props.sessionId);
 		}
 	};
-	const menuItems = commandSuggestions(draft.text, skills, {
-		plan: plan !== null,
-		permissions: view?.permissions !== undefined,
-	});
-	const selectedCommand = Math.min(commandSelected, Math.max(0, menuItems.length - 1));
-	const acceptCommand = (index = selectedCommand) => {
+	const activeToken = useMemo(
+		() => (menuMode === "slash" ? commandQueryAt(draft.text, commandCursor) : null),
+		[menuMode, draft.text, commandCursor],
+	);
+	const menuItems = useMemo(
+		() =>
+			menuMode === "button"
+				? commandSuggestions(draft.text, skills, {
+						plan: plan !== null,
+						permissions: view?.permissions !== undefined,
+						rawQuery: menuFilter,
+						mode: buttonSubMode,
+						recentKeys: commandHistory,
+					})
+				: commandSuggestions(draft.text, skills, {
+						plan: plan !== null,
+						permissions: view?.permissions !== undefined,
+						cursor: commandCursor,
+						recentKeys: commandHistory,
+					}),
+		[menuMode, draft.text, skills, plan, view?.permissions, menuFilter, buttonSubMode, commandCursor, commandHistory],
+	);
+	const selectedCommand = useMemo(() => {
+		if (menuItems.length === 0) return 0;
+		if (selectedCommandKey !== null) {
+			const idx = menuItems.findIndex((item) => item.key === selectedCommandKey);
+			if (idx !== -1) return idx;
+		}
+		return 0;
+	}, [menuItems, selectedCommandKey]);
+	// Lock the implicit first highlighted item by key so background SWR skill refreshes do not shift selection.
+	useEffect(() => {
+		if (menuOpen && selectedCommandKey === null && menuItems.length > 0) {
+			setSelectedCommandKey(menuItems[0]!.key);
+		}
+	}, [menuOpen, selectedCommandKey, menuItems]);
+	const applyCommandText = (token: CommandQueryToken | null, label: string, options?: { trailingSpace?: boolean }) => {
+		const before = current.current.text;
+		const replacement = replaceCommandToken(before, token, label, options);
+		const el = textarea.current;
+		pendingCursor.current = replacement.cursor;
+		setCommandCursor(replacement.cursor);
+		if (el) {
+			el.focus();
+			el.setSelectionRange(replacement.replaceStart, replacement.replaceEnd);
+			const usedNative =
+				typeof document.execCommand === "function" && document.execCommand("insertText", false, replacement.inserted);
+			if (usedNative && el.value === replacement.text) edit({ text: el.value });
+			else edit({ text: replacement.text });
+		} else {
+			edit({ text: replacement.text });
+		}
+	};
+	const acceptCommand = (index = selectedCommand, trigger: "enter" | "tab" | "click" = "enter") => {
 		const item = menuItems[index];
 		if (!item) return;
-		edit({ text: `${item.label} ` });
-		// `/permission ` continues straight into the mode choices.
-		setCommandSelected(0);
-		setMenu(item.key === "permission");
-		textarea.current?.focus();
+		const shouldExecute = trigger !== "tab" && item.action === "execute";
+		if (shouldExecute) {
+			const draftText = current.current.text;
+			if (item.key === "plan") {
+				if (menuMode === "slash") {
+					const trailing = activeToken ? draftText.slice(activeToken.end).trim() : "";
+					openMenu("closed");
+					textarea.current?.focus();
+					void togglePlan(trailing, trailing === "" ? "always" : "never");
+					return;
+				}
+				const matchesPlanDraft = planCommandArgs(draftText) === "";
+				openMenu("closed");
+				textarea.current?.focus();
+				void togglePlan("", matchesPlanDraft ? "always" : "never");
+				return;
+			}
+			if (item.key.startsWith("permission:")) {
+				const mode = parsePermissionCommandMode(item.key.slice("permission:".length));
+				const stripRange = chainedSlashRange;
+				let cleanup: "none" | "clear" | { readonly start: number; readonly end: number } = "none";
+				if (menuMode === "slash") {
+					const trailing = activeToken ? draftText.slice(activeToken.end).trim() : "";
+					if (activeToken !== null && trailing === "") cleanup = "clear";
+				} else if (stripRange !== null) {
+					cleanup = stripRange;
+				} else if (mode) {
+					const permArgs = permissionCommandArgs(draftText);
+					if (permArgs === "" || (permArgs !== null && parsePermissionCommandMode(permArgs) === mode)) {
+						cleanup = "clear";
+					}
+				}
+				openMenu("closed");
+				textarea.current?.focus();
+				if (mode) void switchPermissionMode(mode, cleanup);
+				return;
+			}
+		}
+		if (item.action === "chain") {
+			const draftText = current.current.text;
+			const hasSlashTrailingBody =
+				menuMode === "slash" && activeToken !== null && draftText.slice(activeToken.end).trim() !== "";
+			const canReplaceIntoSlash = draftText.trim() === "" || isCommandQuery(draftText);
+			if ((menuMode === "button" && (trigger !== "tab" || !canReplaceIntoSlash)) || hasSlashTrailingBody) {
+				setChainedSlashRange(
+					hasSlashTrailingBody && activeToken ? { start: activeToken.start, end: activeToken.end } : null,
+				);
+				setMenuMode("button");
+				setButtonSubMode("permission-mode");
+				setMenuFilter("");
+				setSelectedCommandKey(null);
+				return;
+			}
+			const targetToken = menuMode === "slash" ? activeToken : leadingCommandToken(draftText);
+			applyCommandText(targetToken, item.label);
+			setChainedSlashRange(null);
+			setSelectedCommandKey(null);
+			setMenuMode("slash");
+			return;
+		}
+		if (item.action === "complete") commandHistoryStore().record(item.key);
+		const targetToken = menuMode === "slash" ? activeToken : leadingCommandToken(current.current.text);
+		applyCommandText(targetToken, item.label);
+		openMenu("closed");
 	};
+	const syncSlashMenu = (el: HTMLTextAreaElement, resetSelection = false) => {
+		const cursor = el.selectionStart ?? el.value.length;
+		setCommandCursor(cursor);
+		const token = commandQueryAt(el.value, cursor);
+		if (token !== null) {
+			if (resetSelection) setSelectedCommandKey(null);
+			if (menuMode !== "slash") openMenu("slash");
+		} else if (menuMode === "slash") {
+			openMenu("closed");
+		}
+	};
+	const handleCommandMenuKeyDown = (
+		e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>,
+		source: "textarea" | "search",
+	): boolean => {
+		if (e.nativeEvent.isComposing || menuMode === "closed") return false;
+		if (e.key === "Escape") {
+			e.preventDefault();
+			openMenu("closed");
+			if (source === "search") textarea.current?.focus();
+			return true;
+		}
+		const len = menuItems.length;
+		const isNext = e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "n");
+		const isPrev = e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "p");
+		if (isNext || isPrev) {
+			e.preventDefault();
+			if (len > 0) {
+				const next = (selectedCommand + (isNext ? 1 : -1) + len) % len;
+				setSelectedCommandKey(menuItems[next]?.key ?? null);
+			}
+			return true;
+		}
+		if (e.key === "PageDown" || e.key === "PageUp") {
+			e.preventDefault();
+			if (len > 0) {
+				const delta = e.key === "PageDown" ? COMMAND_PAGE_STEP : -COMMAND_PAGE_STEP;
+				const next = Math.max(0, Math.min(len - 1, selectedCommand + delta));
+				setSelectedCommandKey(menuItems[next]?.key ?? null);
+			}
+			return true;
+		}
+		if (e.key === "Tab") {
+			if (!e.shiftKey && len > 0) {
+				e.preventDefault();
+				acceptCommand(selectedCommand, "tab");
+				return true;
+			}
+			openMenu("closed");
+			return false;
+		}
+		if (e.key === "Enter" && !e.shiftKey) {
+			if (len > 0) {
+				e.preventDefault();
+				acceptCommand(selectedCommand, "enter");
+				return true;
+			}
+			if (source === "textarea" && menuMode === "slash" && skillsLoading && !skillsLoaded) {
+				e.preventDefault();
+				return true;
+			}
+			if (source === "search") {
+				e.preventDefault();
+				return true;
+			}
+		}
+		return false;
+	};
+	const groupLabels = useMemo(
+		() => ({
+			recent: t("command.group.recent"),
+			commands: t("command.group.commands"),
+			skills: t("command.group.skills"),
+		}),
+		[t],
+	);
 	const qUi = useQuestionUi();
 	const queued = view?.queued ?? [];
 	const waitingQuestions = filterPendingQuestions(props.sessionId, view?.questions?.pending ?? [], qUi.settled);
@@ -906,33 +1168,40 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						aria-label={t("composer.input")}
 						data-composer-input
 						aria-autocomplete="list"
-						aria-controls={mentions.controls ?? (menu ? commandId : undefined)}
+						aria-controls={mentions.controls ?? (menuMode === "slash" ? commandId : undefined)}
 						aria-activedescendant={
-							mentions.active ?? (menu && menuItems.length ? `${commandId}-${selectedCommand}` : undefined)
+							mentions.active ??
+							(menuMode === "slash" && menuItems.length ? `${commandId}-${selectedCommand}` : undefined)
 						}
 						onClick={(e) => {
 							mentions.refresh();
-							setMenu(isCommandMenuQuery(e.currentTarget.value));
+							syncSlashMenu(e.currentTarget, false);
+						}}
+						onKeyUp={(e) => {
+							if (e.nativeEvent.isComposing) return;
+							if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+								syncSlashMenu(e.currentTarget, false);
+							}
 						}}
 						onBlur={() => {
 							mentions.close();
-							setMenu(false);
+							if (menuMode === "slash") openMenu("closed");
 						}}
 						onCompositionStart={() => {
 							mentions.close();
-							setMenu(false);
 						}}
 						onCompositionEnd={(e) => {
 							mentions.refresh();
-							setMenu(isCommandMenuQuery(e.currentTarget.value));
+							syncSlashMenu(e.currentTarget, true);
 						}}
 						className="composer-input max-h-40 min-h-10 min-w-0 w-full resize-none bg-transparent px-4 py-2 text-ink-900 focus:outline-none"
 						onChange={(e) => {
 							browse.current = null;
 							edit({ text: e.target.value });
-							setCommandSelected(0);
-							setMenu(!(e.nativeEvent as InputEvent).isComposing && isCommandMenuQuery(e.target.value));
-							if (!(e.nativeEvent as InputEvent).isComposing) mentions.refresh();
+							if (!(e.nativeEvent as InputEvent).isComposing) {
+								syncSlashMenu(e.currentTarget, true);
+								mentions.refresh();
+							}
 						}}
 						onPaste={(e) => {
 							const files = Array.from(e.clipboardData.files);
@@ -944,28 +1213,13 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						onKeyDown={(e) => {
 							if (e.nativeEvent.isComposing) return;
 							if (mentions.keyDown(e)) return;
-							if (e.key === "Escape" && menu) {
-								e.preventDefault();
-								setMenu(false);
-							} else if (menu && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-								e.preventDefault();
-								setCommandSelected(
-									Math.max(0, Math.min(menuItems.length - 1, selectedCommand + (e.key === "ArrowDown" ? 1 : -1))),
-								);
-							} else if (menu && e.key === "Tab") {
-								if (!e.shiftKey && menuItems.length) {
-									e.preventDefault();
-									acceptCommand();
-								} else setMenu(false);
-							} else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !menu && recallHistory(e)) {
+							if (menuMode === "slash" && handleCommandMenuKeyDown(e, "textarea")) return;
+							if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !menuOpen && recallHistory(e)) {
 								e.preventDefault();
 							} else if (e.key === "Enter" && !e.shiftKey) {
 								e.preventDefault();
-								if (menu && menuItems.length) acceptCommand();
-								else {
-									setMenu(false);
-									void submit();
-								}
+								openMenu("closed");
+								void submit();
 							}
 						}}
 					/>
@@ -993,14 +1247,19 @@ function SessionComposer(props: Props & { sessionId: string }) {
 							<Icon name="plus" />
 						</button>
 						<button
+							ref={menuButton}
 							type="button"
 							aria-label={t("composer.menu")}
-							aria-expanded={menu}
+							aria-expanded={menuOpen}
 							className="focus-neko inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-500 hover:bg-sakura-50"
 							onClick={() => {
 								mentions.close();
-								setMenu(!menu);
-								textarea.current?.focus();
+								if (menuMode === "button") {
+									openMenu("closed");
+									textarea.current?.focus();
+								} else {
+									openMenu("button");
+								}
 							}}
 						>
 							<Icon name="more" />
@@ -1184,16 +1443,46 @@ function SessionComposer(props: Props & { sessionId: string }) {
 						</div>
 					</Popover>
 				)}
-				{menu && !mentions.open && (
+				{menuOpen && !mentions.open && (
 					<ComposerSuggestions
 						anchor={card}
 						id={commandId}
 						title={t("composer.commandTitle")}
+						hint={t("command.hint")}
 						items={menuItems}
 						selected={selectedCommand}
-						onSelect={setCommandSelected}
-						message={skillStatus ? t(skillStatus) : menuItems.length ? undefined : t("composer.noCommands")}
-						onAccept={acceptCommand}
+						groupLabels={groupLabels}
+						onSelect={(index) => setSelectedCommandKey(menuItems[index]?.key ?? null)}
+						message={
+							menuItems.length === 0
+								? skillsLoading && !skillsLoaded
+									? t("composer.skills.loading")
+									: skillStatus
+										? t(skillStatus)
+										: t("composer.noCommands")
+								: skillStatus
+									? t(skillStatus)
+									: undefined
+						}
+						onAccept={(index) => acceptCommand(index, "click")}
+						search={
+							menuMode === "button"
+								? {
+										value: menuFilter,
+										label: t("command.searchLabel"),
+										placeholder: t("command.searchPlaceholder"),
+										triggerRef: menuButton,
+										onChange: (next) => {
+											setMenuFilter(next);
+											setSelectedCommandKey(null);
+										},
+										onKeyDown: (event) => {
+											handleCommandMenuKeyDown(event, "search");
+										},
+										onClose: () => openMenu("closed"),
+									}
+								: undefined
+						}
 					/>
 				)}
 			</div>
