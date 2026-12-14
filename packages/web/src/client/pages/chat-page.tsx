@@ -212,7 +212,11 @@ export function ChatPage() {
 					onToggleJobs={() => toggleRight("jobs")}
 					workspace={
 						view?.changes !== undefined
-							? { open: workspaceOpen, count: view.changes.files, onToggle: () => toggleRight("workspace") }
+							? {
+									open: workspaceOpen,
+									count: view.gitChanges?.available ? view.gitChanges.files : view.changes.files,
+									onToggle: () => toggleRight("workspace"),
+								}
 							: undefined
 					}
 				/>
@@ -294,6 +298,7 @@ export function ChatPage() {
 					open={workspaceOpen}
 					onClose={() => setRightFor(null)}
 					changes={view?.changes}
+					gitChanges={view?.gitChanges}
 				/>
 			)}
 		</div>

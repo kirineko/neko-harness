@@ -1,5 +1,6 @@
+import { realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename, extname, resolve } from "node:path";
 import {
 	broken,
 	ChordError,
@@ -16,6 +17,7 @@ import {
 	ApprovalsDoc,
 	type ChatView,
 	compactSettledApproval,
+	type GitSummary,
 	type JobSummary,
 	listDelegations,
 	mergeUsage,
@@ -64,12 +66,117 @@ const clipJob = (job: JobSummary): JobSummary =>
 		? { ...job, command: `${job.command.slice(0, JOB_COMMAND_PREVIEW_CHARS)}…` }
 		: job;
 
+const INITIAL_GIT_SUMMARY: GitSummary = {
+	available: false,
+	branch: null,
+	headOid: null,
+	detached: false,
+	unborn: false,
+	ahead: 0,
+	behind: 0,
+	files: 0,
+	staged: 0,
+	unstaged: 0,
+	untracked: 0,
+	conflicts: 0,
+	added: null,
+	removed: null,
+	revision: 0,
+};
+
+function canonicalPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+function sameGitSummary(a: GitSummary, b: GitSummary): boolean {
+	return (
+		a.available === b.available &&
+		a.reason === b.reason &&
+		a.branch === b.branch &&
+		a.headOid === b.headOid &&
+		a.detached === b.detached &&
+		a.unborn === b.unborn &&
+		a.ahead === b.ahead &&
+		a.behind === b.behind &&
+		a.files === b.files &&
+		a.staged === b.staged &&
+		a.unstaged === b.unstaged &&
+		a.untracked === b.untracked &&
+		a.conflicts === b.conflicts &&
+		a.added === b.added &&
+		a.removed === b.removed &&
+		a.revision === b.revision
+	);
+}
+
 /** The resource has one native view subscription for all attachments, released with its last hold. */
 async function openProjection(runtime: NekoRuntime, session: NekoSession, context: Context) {
 	const view = await session.follow();
 	let changed: ((event: null) => void) | undefined;
 	const stop = view.subscribe(() => changed?.(null));
 	const stopMetadata = runtime.onDirectoryChange(() => changed?.(null));
+	let cachedGit: GitSummary = INITIAL_GIT_SUMMARY;
+	let lastChangesRev = -1;
+	let lastCwd = "";
+	let lastCwdCanonical = "";
+	let watchedCwd = "";
+	let stopWorkspaceWatch: (() => void) | undefined;
+	let closed = false;
+	let gitRefreshing = false;
+	let gitRefreshQueued = false;
+	const gitAbort = new AbortController();
+
+	const ensureWorkspaceWatch = (cwd: string) => {
+		if (!cwd || cwd === watchedCwd || closed) return;
+		stopWorkspaceWatch?.();
+		watchedCwd = cwd;
+		stopWorkspaceWatch = runtime.watchWorkspace(cwd);
+	};
+
+	const releaseWorkspaceWatch = () => {
+		stopWorkspaceWatch?.();
+		stopWorkspaceWatch = undefined;
+		watchedCwd = "";
+	};
+
+	const scheduleGitRefresh = () => {
+		if (closed) return;
+		if (gitRefreshing) {
+			gitRefreshQueued = true;
+			return;
+		}
+		gitRefreshing = true;
+		void (async () => {
+			try {
+				do {
+					gitRefreshQueued = false;
+					const next = await session.gitSummary(gitAbort.signal).catch(() => null);
+					if (next && !closed) {
+						if (next.available && lastCwd) ensureWorkspaceWatch(lastCwd);
+						else if (!next.available) releaseWorkspaceWatch();
+						if (!sameGitSummary(cachedGit, next)) {
+							cachedGit = next;
+							changed?.(null);
+						}
+					}
+				} while (gitRefreshQueued && !closed);
+			} finally {
+				gitRefreshing = false;
+				if (gitRefreshQueued && !closed) scheduleGitRefresh();
+			}
+		})();
+	};
+
+	const stopGit = runtime.onGitChange((ws) => {
+		if (!lastCwd || ws === lastCwd || canonicalPath(ws) === lastCwdCanonical) {
+			scheduleGitRefresh();
+		}
+	});
+	scheduleGitRefresh();
 	let childIds = new Set<number>();
 	const stopChildren = onCommits(runtime.harness, ({ changes }) => {
 		if (
@@ -133,6 +240,15 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 				session.permissions(),
 			]);
 			const changes = await session.changeSummary().catch(() => undefined);
+			if (projected.cwd !== lastCwd) {
+				lastCwd = projected.cwd;
+				lastCwdCanonical = projected.cwd ? canonicalPath(projected.cwd) : "";
+				if (cachedGit.available && projected.cwd) ensureWorkspaceWatch(projected.cwd);
+			}
+			if (changes && changes.revision !== lastChangesRev) {
+				lastChangesRev = changes.revision;
+				scheduleGitRefresh();
+			}
 			const subagents = await listDelegations(runtime.harness, session.id, context);
 			const allApprovals = await runtime.approvals.list(session.id, context);
 			const pendingApprovals = allApprovals.filter((a) => a.status === "pending");
@@ -168,6 +284,7 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 				permissions,
 				approvals,
 				...(changes ? { changes } : {}),
+				...(cachedGit ? { gitChanges: cachedGit } : {}),
 				agents: summarizeSubagents(
 					subagents,
 					(await runtime.harness.snapshot(SubagentsDoc, session.id, context))?.items,
@@ -190,8 +307,12 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 			return view.entry(id);
 		},
 		close() {
+			closed = true;
+			gitAbort.abort();
+			releaseWorkspaceWatch();
 			stop();
 			stopMetadata();
+			stopGit();
 			stopChildren();
 			view.dispose();
 		},
@@ -209,6 +330,8 @@ const NO_ARG_CHAT_METHODS = new Set<string>([
 	"continueRun",
 	"skills",
 	"changesList",
+	"gitStatus",
+	"gitGenerateCommitMessage",
 	"usage",
 	"clearSessionPermissionRules",
 ]);
@@ -232,13 +355,12 @@ export function registerSessionServices(
 		if (!session) throw new ChordError({ code: "gone", message: "Session unavailable" });
 		const opened = await openProjection(runtime, session, context);
 		try {
-			const initial = await opened.project();
-			const hub = createStateHub<ChatView>(initial);
 			let stopped = false;
 			let running = false;
 			let dirty = false;
+			let hub: StateHub<ChatView> | undefined;
 			const pump = () => {
-				if (running || stopped) return;
+				if (running || stopped || !hub) return;
 				running = true;
 				void (async () => {
 					try {
@@ -256,6 +378,7 @@ export function registerSessionServices(
 				})();
 			};
 			let primed = false;
+			// Subscribe before the initial async projection so commits arriving mid-projection are never dropped.
 			const unsubscribe = opened.subscribe(() => {
 				if (!primed) {
 					primed = true;
@@ -264,6 +387,9 @@ export function registerSessionServices(
 				dirty = true;
 				pump();
 			});
+			const initial = await opened.project();
+			hub = createStateHub<ChatView>(initial);
+			if (dirty && !stopped) pump();
 			return {
 				hub,
 				opened,
@@ -571,6 +697,69 @@ export function registerSessionServices(
 			},
 			changesList: async () => handle.value.session.changes(),
 			changeGet: async ({ path }) => (await handle.value.session.change(path)) ?? null,
+			gitStatus: async (ctx) => {
+				try {
+					return await handle.value.session.gitStatus(ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot read Git status");
+				}
+			},
+			gitDiff: async ({ path, scope }, ctx) => {
+				try {
+					return await handle.value.session.gitDiff(path, scope, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot read Git diff");
+				}
+			},
+			gitStage: async ({ paths, all }, ctx) => {
+				try {
+					return await handle.value.session.gitStage(
+						{ ...(paths !== undefined ? { paths } : {}), ...(all !== undefined ? { all } : {}) },
+						ctx.abortSignal,
+					);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot stage files");
+				}
+			},
+			gitUnstage: async ({ paths, all }, ctx) => {
+				try {
+					return await handle.value.session.gitUnstage(
+						{ ...(paths !== undefined ? { paths } : {}), ...(all !== undefined ? { all } : {}) },
+						ctx.abortSignal,
+					);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot unstage files");
+				}
+			},
+			gitDiscard: async ({ path, paths, scope, confirmUntracked }, ctx) => {
+				try {
+					return await handle.value.session.gitDiscard(
+						{
+							...(path !== undefined ? { path } : {}),
+							...(paths !== undefined ? { paths } : {}),
+							scope,
+							...(confirmUntracked !== undefined ? { confirmUntracked } : {}),
+						},
+						ctx.abortSignal,
+					);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot discard changes");
+				}
+			},
+			gitCommit: async ({ message }, ctx) => {
+				try {
+					return await handle.value.session.gitCommit(message, ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot commit staged changes");
+				}
+			},
+			gitGenerateCommitMessage: async (ctx) => {
+				try {
+					return await handle.value.session.gitGenerateCommitMessage(ctx.abortSignal);
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot generate commit message");
+				}
+			},
 			jobOutput: async ({ jobId, since }) => {
 				try {
 					const { job, output } = await handle.value.session.jobOutput(jobId, since);

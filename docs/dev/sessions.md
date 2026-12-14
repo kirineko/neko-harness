@@ -3,7 +3,7 @@ title: 模型、会话与工作区约定
 type: reference
 audience: [A2, A3]
 runs: no
-verified_on: 2026-12-13
+verified_on: 2026-12-14
 sources:
   - packages/core/src/runtime.ts
   - packages/core/src/credential-providers.ts
@@ -13,6 +13,8 @@ sources:
   - packages/core/src/session-metadata.ts
   - packages/core/src/workspace.ts
   - packages/core/src/file-changes.ts
+  - packages/core/src/git-ops.ts
+  - packages/core/src/workspace-git.ts
 ---
 
 # 模型、会话与工作区约定
@@ -55,6 +57,7 @@ Web 与 TUI 分叉入口须明确「只回退对话，不还原磁盘文件」�
 - **移除**：按 `WORKSPACE_UNKNOWN` → `WORKSPACE_LAST` → `WORKSPACE_BUSY` 校验。只移除登记，不删文件、不归档会话。目录过滤墓碑路径，显式加回后恢复。Web 移除成功后才切换，启动目录和最后一个工作区不可移除。
 - **浏览**：根目录取会话 cwd，只收相对路径。复用 `WorkspaceFiles`、`relativeQuery` 和 `workspaceTarget`，保留 realpath 越界检查。遵循 gitignore，不列 `.git`，不跟随符号链接；受保护文件只见不读。目录子项超 `BROWSE_LIMITS.children` 标记 `limited`；底层枚举截断标记 `incomplete`。
 - **本次改动**：`ChangeTracker` 按 callId 配对成功的 `edit` / `write`，含子 agent 与 [Codemode 嵌套调用](tools.md)。不含 bash；`write` 缺旧内容时按整文件新增。revision 按成功次数累计，超 `CHANGE_LIMITS` 标记截断。
+- **工作区 Git**：`git-ops.ts` 通过 `LocalExecutionEnv.exec(argv)` 参数数组直接调用 `git`（Windows 独立解析受信任绝对路径、单文件命令启用 `--literal-pathspecs`、注入 `GIT_TERMINAL_PROMPT=0` / `LC_ALL=C`，只读附加 `GIT_OPTIONAL_LOCKS=0`）并按同步解析的规范化 `.git` 目录 FIFO 串行化写操作；`workspace-git.ts` 解析子目录前缀、`porcelain=v2 -z` 与 `numstat -z`，按仓库级重命名关系传播凭据保护至全部范围及 AI 输入，未追踪符号链接经 `lstat` + `readlink` 合成 `120000` 预览且删除只 unlink 链接项，单文件路径做段级规范化（拒绝目录及 `dir/.`、放行合法特殊字符如 `"`），子目录提交用索引查询并在截断时安全拒绝，暂存撤销通过 `lstat` 与子树检查保护目录及 `.gitignore` 替代文件，取消暂存区分 `R`/`C`；`summary()` 仅做轻量 porcelain 探测（`added`/`removed` 为 `null`），网关投影异步刷新 `ChatView.gitChanges` 并通过 `watchWorkspace` 独立监听实际 `.git` 目录（含子目录与 worktree，不提升 `APPLICATION_PROTOCOL`）。
 
 ### 子智能体角色
 

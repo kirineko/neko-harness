@@ -353,6 +353,84 @@ export const ChangeSummarySchema = obj(
 	{ revision: integer, files: integer, added: integer, removed: integer },
 	{ open: true },
 );
+
+export const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "C", "?", "U"]);
+export const GitScopeSchema = oneOf(["staged", "unstaged", "untracked"]);
+export const GitUnavailableReasonSchema = oneOf(["not_repo", "git_unavailable", "error"]);
+
+export const GitFileEntrySchema = obj(
+	{
+		path: text,
+		origPath: opt(text),
+		status: GitFileStatusCodeSchema,
+		added: union([integer, nil]),
+		removed: union([integer, nil]),
+		binary: opt(lit(true)),
+		protected: opt(lit(true)),
+	},
+	{ open: true },
+);
+
+const gitSummaryFields = {
+	available: boolean,
+	reason: opt(GitUnavailableReasonSchema),
+	branch: nullableString,
+	headOid: opt(nullableString),
+	detached: boolean,
+	unborn: boolean,
+	ahead: integer,
+	behind: integer,
+	files: integer,
+	staged: integer,
+	unstaged: integer,
+	untracked: integer,
+	conflicts: integer,
+	added: union([integer, nil]),
+	removed: union([integer, nil]),
+	revision: integer,
+};
+
+export const GitSummarySchema = obj(gitSummaryFields, { open: true });
+
+export const GitStatusSchema = obj(
+	{
+		...gitSummaryFields,
+		added: integer,
+		removed: integer,
+		stagedFiles: arr(GitFileEntrySchema),
+		unstagedFiles: arr(GitFileEntrySchema),
+		untrackedFiles: arr(GitFileEntrySchema),
+		conflictFiles: arr(GitFileEntrySchema),
+		truncated: boolean,
+	},
+	{ open: true },
+);
+
+export const GitDiffSchema = obj(
+	{
+		path: text,
+		scope: GitScopeSchema,
+		kind: oneOf(["diff", "binary", "protected", "empty"]),
+		diff: text,
+		added: integer,
+		removed: integer,
+		truncated: boolean,
+		size: opt(integer),
+	},
+	{ open: true },
+);
+
+export const GitCommitResultSchema = obj(
+	{
+		sha: text,
+		summary: text,
+		status: GitStatusSchema,
+	},
+	{ open: true },
+);
+
+export const GitCommitMessageResultSchema = obj({ message: text }, { open: true });
+
 export const ChangedFileSchema = obj({
 	path: text,
 	outside: opt(lit(true)),
@@ -583,6 +661,8 @@ export const ChatViewSchema = obj(
 		plan: opt(PlanViewSchema),
 		/** Absent on a gateway without file change tracking; zero files means supported with none. */
 		changes: opt(ChangeSummarySchema),
+		/** Absent on a gateway without workspace Git integration; `available: false` outside a Git repo. */
+		gitChanges: opt(GitSummarySchema),
 		/** Active session permission mode, source and session-scoped allow rules. */
 		permissions: opt(SessionPermissionViewSchema),
 		/** Unified pending and recent settled tool approvals across main session and subagents. */
@@ -928,6 +1008,21 @@ export const NekoChat = remote("neko.chat", {
 		workspaceFile: method(obj({ path: text }), WorkspaceFileSchema),
 		changesList: method(undefined, ChangeListSchema),
 		changeGet: method(obj({ path: text }), union([ChangeDetailSchema, nil])),
+		gitStatus: method(undefined, GitStatusSchema),
+		gitDiff: method(obj({ path: text, scope: GitScopeSchema }), GitDiffSchema),
+		gitStage: method(obj({ paths: opt(arr(text, { maxItems: 500 })), all: opt(boolean) }), GitStatusSchema),
+		gitUnstage: method(obj({ paths: opt(arr(text, { maxItems: 500 })), all: opt(boolean) }), GitStatusSchema),
+		gitDiscard: method(
+			obj({
+				path: opt(text),
+				paths: opt(arr(text, { maxItems: 500 })),
+				scope: GitScopeSchema,
+				confirmUntracked: opt(boolean),
+			}),
+			GitStatusSchema,
+		),
+		gitCommit: method(obj({ message: str({ maxLength: 4096 }) }), GitCommitResultSchema),
+		gitGenerateCommitMessage: method(undefined, GitCommitMessageResultSchema),
 		skills: method(undefined, arr(obj({ name: text, description: text, location: text, level }, { open: true }))),
 		jobOutput: method(obj({ jobId: text, since: opt(integer) }), JobOutputSchema),
 		sendRound: method(obj({ roundId: integer, message: text, key: text }), nil),
@@ -1686,6 +1781,14 @@ export type WireWorkspaceFile = Static<typeof WorkspaceFileSchema>;
 export type WireChangeSummary = Static<typeof ChangeSummarySchema>;
 export type WireChangeList = Static<typeof ChangeListSchema>;
 export type WireChangeDetail = Static<typeof ChangeDetailSchema>;
+export type WireGitScope = Static<typeof GitScopeSchema>;
+export type WireGitFileStatusCode = Static<typeof GitFileStatusCodeSchema>;
+export type WireGitFileEntry = Static<typeof GitFileEntrySchema>;
+export type WireGitSummary = Static<typeof GitSummarySchema>;
+export type WireGitStatus = Static<typeof GitStatusSchema>;
+export type WireGitDiff = Static<typeof GitDiffSchema>;
+export type WireGitCommitResult = Static<typeof GitCommitResultSchema>;
+export type WireGitCommitMessageResult = Static<typeof GitCommitMessageResultSchema>;
 export type NekoWorkspaces = ClientRef<typeof NekoWorkspaces>;
 export type NekoWorkspaceFiles = ClientRef<typeof NekoWorkspaceFiles>;
 export type NekoCredentials = ClientRef<typeof NekoCredentials>;

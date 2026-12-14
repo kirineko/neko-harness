@@ -126,3 +126,77 @@ it("extracts the target path from tool summaries", () => {
 	expect(diffPathFromSummary("edit", "no suffix")).toBeNull();
 	expect(diffPathFromSummary("bash", "ls -la")).toBeNull();
 });
+
+it("parses unified git diff with hunks, dual line numbers, meta lines, and intra-line word diff", () => {
+	const unified = [
+		"diff --git a/src/app.ts b/src/app.ts",
+		"index 1111111..2222222 100644",
+		"--- a/src/app.ts",
+		"+++ b/src/app.ts",
+		"@@ -10,4 +10,4 @@ export function greet() {",
+		" const prefix = 'hi';",
+		"-const target = 'oldName';",
+		"+const target = 'newName';",
+		" return prefix + target;",
+		"\\ No newline at end of file",
+	].join("\n");
+
+	const { kind: mode, rows } = renderDiffRows(unified, "ts", "git");
+	expect(mode).toBe("highlighted");
+	expect(rows.map((r) => r.kind)).toEqual(["hunk", "context", "removed", "added", "context", "meta"]);
+	expect(rows[0]?.html).toContain("@@ -10,4 +10,4 @@");
+	expect(rows[1]).toMatchObject({ oldLine: "10", newLine: "10", sign: " " });
+	expect(rows[2]).toMatchObject({ oldLine: "11", newLine: "", sign: "-" });
+	expect(rows[3]).toMatchObject({ oldLine: "", newLine: "11", sign: "+" });
+	expect(rows[4]).toMatchObject({ oldLine: "12", newLine: "12", sign: " " });
+	expect(rows[5]?.kind).toBe("meta");
+	expect(rows[2]?.html).toContain('<mark class="diff-word-del">');
+	expect(rows[2]?.html).toContain("old");
+	expect(rows[3]?.html).toContain('<mark class="diff-word-add">');
+	expect(rows[3]?.html).toContain("new");
+	// Tags stay properly nested: every opening <mark> has a matching </mark>.
+	expect((rows[2]?.html.match(/<mark /g) ?? []).length).toBe((rows[2]?.html.match(/<\/mark>/g) ?? []).length);
+	expect((rows[3]?.html.match(/<mark /g) ?? []).length).toBe((rows[3]?.html.match(/<\/mark>/g) ?? []).length);
+});
+
+it("skips intra-line word diff on overlong lines to stay responsive", () => {
+	const longOld = `-${"a".repeat(1200)}old`;
+	const longNew = `+${"a".repeat(1200)}new`;
+	const unified = `@@ -1,1 +1,1 @@\n${longOld}\n${longNew}`;
+	const { rows } = renderDiffRows(unified, undefined, "git");
+	expect(rows[1]?.html).not.toContain("diff-word-del");
+	expect(rows[2]?.html).not.toContain("diff-word-add");
+});
+
+it("renders metadata-only git changes as meta rows instead of an empty diff", () => {
+	const modeDiff = ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755"].join("\n");
+	const modeResult = renderDiffRows(modeDiff, "sh", "git");
+	expect(modeResult.rows.map((r) => r.kind)).toEqual(["meta", "meta"]);
+	expect(modeResult.rows.map((r) => r.html)).toEqual(["old mode 100644", "new mode 100755"]);
+
+	const emptyNewDiff = ["diff --git a/empty.txt b/empty.txt", "new file mode 100644", "index 0000000..e69de29"].join(
+		"\n",
+	);
+	const emptyResult = renderDiffRows(emptyNewDiff, undefined, "git");
+	expect(emptyResult.rows.map((r) => r.kind)).toEqual(["meta"]);
+	expect(emptyResult.rows[0]?.html).toBe("new file mode 100644");
+
+	const pureRename = ["diff --git a/a.ts b/b.ts", "similarity index 100%", "rename from a.ts", "rename to b.ts"].join(
+		"\n",
+	);
+	const renameResult = renderDiffRows(pureRename, "ts", "git");
+	expect(renameResult.rows.map((r) => r.kind)).toEqual(["meta", "meta", "meta"]);
+	expect(renameResult.rows.map((r) => r.html)).toEqual(["similarity index 100%", "rename from a.ts", "rename to b.ts"]);
+});
+
+it("keeps Unicode surrogate pairs intact in intra-line word highlights", () => {
+	const unified = ["@@ -1,1 +1,1 @@", "-hello 😀", "+hello 😃"].join("\n");
+	const { rows } = renderDiffRows(unified, undefined, "git");
+	expect(rows[1]?.html).toBe('hello <mark class="diff-word-del">😀</mark>');
+	expect(rows[2]?.html).toBe('hello <mark class="diff-word-add">😃</mark>');
+	// Ensure no lone UTF-16 surrogates exist anywhere in the rendered HTML
+	const hasLoneSurrogate = (s: string) =>
+		/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+	expect(hasLoneSurrogate(rows[1]?.html ?? "")).toBe(false);
+	expect(hasLoneSurrogate(rows[2]?.html ?? "")).toBe(false);
+});

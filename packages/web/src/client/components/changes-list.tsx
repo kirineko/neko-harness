@@ -7,8 +7,8 @@ import { DiffView } from "./diff-view";
 import type { WorkspaceApi } from "./file-tree";
 
 const counts = (added: number, removed: number) => (
-	<span className="shrink-0 font-mono text-xs">
-		<span className="text-[#117555]">+{added}</span> <span className="text-sakura-800">-{removed}</span>
+	<span className="shrink-0 font-mono text-xs tabular-nums">
+		<span className="text-diff-add">+{added}</span> <span className="text-diff-del">-{removed}</span>
 	</span>
 );
 

@@ -1,5 +1,5 @@
-import { open, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { open, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import {
 	ExecutionError,
@@ -100,7 +100,13 @@ class ShellUnavailableEnv extends LocalExecutionEnv {
 	}
 }
 
-type WorkspaceWatch = { users: Set<Cached>; controller: AbortController; work: Promise<void>; watcher?: FileWatcher };
+type WorkspaceWatch = {
+	users: Set<Cached>;
+	holders: Set<symbol>;
+	controller: AbortController;
+	work: Promise<void>;
+	watcher?: FileWatcher;
+};
 
 /** One local helper and bounded directory snapshots, shared across all frontend queries. */
 export class WorkspaceFiles {
@@ -115,6 +121,7 @@ export class WorkspaceFiles {
 	#closing?: Promise<void>;
 	#active = 0;
 	#waiting = new Set<() => void>();
+	#listeners = new Set<(root: string) => void>();
 	#timer: ReturnType<typeof setInterval>;
 	private limits: typeof FILE_CACHE_LIMITS;
 	readonly #shell: WindowsShellResolver | undefined;
@@ -142,6 +149,50 @@ export class WorkspaceFiles {
 		};
 	}
 
+	/** Subscribe to filesystem change notifications from watched workspaces. */
+	onChange(listener: (root: string) => void): () => void {
+		this.#listeners.add(listener);
+		return () => {
+			this.#listeners.delete(listener);
+		};
+	}
+
+	/** Hold a filesystem watcher on a workspace independently of the file-list cache. */
+	watchWorkspace(root: string): () => void {
+		if (this.#closed) return () => {};
+		const token = Symbol("workspace-watch");
+		let released = false;
+		let attachedRoot: string | undefined;
+		let attachedWatch: WorkspaceWatch | undefined;
+
+		void (async () => {
+			const resolvedRoot = await realpath(root).catch(() => null);
+			if (!resolvedRoot || released || this.#closed) return;
+			try {
+				await this.#ready();
+			} catch {
+				return;
+			}
+			if (released || this.#closed) return;
+			const watch = this.#ensureWatch(resolvedRoot, this.env(resolvedRoot));
+			watch.holders.add(token);
+			attachedRoot = resolvedRoot;
+			attachedWatch = watch;
+			await watch.work;
+		})();
+
+		return () => {
+			if (released) return;
+			released = true;
+			if (attachedWatch && attachedRoot) {
+				attachedWatch.holders.delete(token);
+				this.#maybeDisposeWatch(attachedRoot, attachedWatch);
+				attachedWatch = undefined;
+				attachedRoot = undefined;
+			}
+		};
+	}
+
 	/** Windows only: the bash that commands run in, probed lazily and cached; undefined elsewhere. */
 	shellStatus(options?: { readonly refresh?: boolean }): WindowsShellStatus | undefined {
 		return this.#shell?.status(options);
@@ -161,6 +212,13 @@ export class WorkspaceFiles {
 			item.generation++;
 			item.loaded = 0;
 			this.#closeWatcher(item);
+		}
+		for (const [root, watch] of [...this.#watches]) {
+			this.#watches.delete(root);
+			for (const user of watch.users) user.watch = undefined;
+			watch.users.clear();
+			watch.holders.clear();
+			this.#disposeWatch(watch);
 		}
 		const closing = connection.close().catch(() => {});
 		this.#disposing.add(closing);
@@ -221,48 +279,56 @@ export class WorkspaceFiles {
 	}
 	#disposeWatch(watch: WorkspaceWatch) {
 		watch.controller.abort();
-		const closing = watch.work
-			.catch(() => {})
-			.then(() => watch.watcher?.stop(BACKGROUND_CONTEXT))
-			.then(() => {})
-			.catch(() => {})
-			.finally(() => this.#disposing.delete(closing));
-		this.#disposing.add(closing);
+		if (watch.watcher) {
+			const watcher = watch.watcher;
+			watch.watcher = undefined;
+			const closing = Promise.resolve()
+				.then(() => watcher.stop(BACKGROUND_CONTEXT))
+				.then(() => {})
+				.catch(() => {})
+				.finally(() => this.#disposing.delete(closing));
+			this.#disposing.add(closing);
+		}
+	}
+	#maybeDisposeWatch(root: string, watch: WorkspaceWatch) {
+		if (!watch.users.size && !watch.holders.size) {
+			if (this.#watches.get(root) === watch) this.#watches.delete(root);
+			this.#disposeWatch(watch);
+		}
 	}
 	#closeWatcher(item: Cached) {
 		const watch = item.watch;
 		item.watch = undefined;
 		if (!watch) return;
 		watch.users.delete(item);
-		if (!watch.users.size) {
-			if (this.#watches.get(item.root) === watch) this.#watches.delete(item.root);
-			this.#disposeWatch(watch);
-		}
+		this.#maybeDisposeWatch(item.root, watch);
 	}
-	async #watch(item: Cached, env: LocalExecutionEnv) {
-		let watch = this.#watches.get(item.root);
+	#ensureWatch(root: string, env: LocalExecutionEnv): WorkspaceWatch {
+		let watch = this.#watches.get(root);
 		if (!watch) {
-			const current: WorkspaceWatch = { users: new Set(), controller: new AbortController(), work: Promise.resolve() };
+			const current: WorkspaceWatch = {
+				users: new Set(),
+				holders: new Set(),
+				controller: new AbortController(),
+				work: Promise.resolve(),
+			};
 			watch = current;
-			this.#watches.set(item.root, current);
+			this.#watches.set(root, current);
 			const forget = () => {
 				current.controller.abort();
-				if (this.#watches.get(item.root) === current) this.#watches.delete(item.root);
+				if (this.#watches.get(root) === current) this.#watches.delete(root);
 				for (const user of current.users) user.watch = undefined;
 				current.users.clear();
+				current.holders.clear();
 			};
 			current.work = (async () => {
 				const targets: import("@earendil-works/pi-durable/env").WatchTarget[] = [
-					{ path: item.root, recursive: true, exclude: { names: [".git"] } },
+					{ path: root, recursive: true, exclude: { names: [".git", "node_modules"] } },
 				];
-				const git = resolve(item.root, ".git");
-				if (
-					await stat(git).then(
-						() => true,
-						() => false,
-					)
-				)
-					targets.push({ path: git, recursive: true, exclude: { names: ["objects", "logs", "refs"] } });
+				const gitDir = await resolveGitDir(root);
+				if (gitDir) {
+					targets.push({ path: gitDir, recursive: true, exclude: { names: ["objects", "logs", "refs"] } });
+				}
 				const result = await env.watch(
 					targets,
 					(change) => {
@@ -270,8 +336,12 @@ export class WorkspaceFiles {
 							user.generation++;
 							user.loaded = 0;
 						}
+						if (change.kind !== "failed") {
+							for (const listener of this.#listeners) listener(root);
+						}
 						if (change.kind === "failed") {
-							if (this.#watches.get(item.root) === current) this.#watches.delete(item.root);
+							if (this.#watches.get(root) === current) this.#watches.delete(root);
+							current.holders.clear();
 							for (const user of [...current.users]) this.#closeWatcher(user);
 						}
 					},
@@ -285,6 +355,10 @@ export class WorkspaceFiles {
 				}
 			})().catch(forget);
 		}
+		return watch;
+	}
+	async #watch(item: Cached, env: LocalExecutionEnv) {
+		const watch = this.#ensureWatch(item.root, env);
 		watch.users.add(item);
 		item.watch = watch;
 		await watch.work;
@@ -536,6 +610,34 @@ export class WorkspaceFiles {
 		return this.#closing;
 	}
 }
+/** Resolve the actual Git directory for a repo root, subdirectory workspace, or linked worktree. */
+async function resolveGitDir(root: string): Promise<string | null> {
+	let dir = root;
+	for (;;) {
+		const candidate = resolve(dir, ".git");
+		const info = await stat(candidate).catch(() => null);
+		if (info?.isDirectory()) {
+			return realpath(candidate).catch(() => candidate);
+		}
+		if (info?.isFile()) {
+			const content = await readFile(candidate, "utf8").catch(() => null);
+			const match = content ? /^gitdir:\s*(.+)$/m.exec(content) : null;
+			const rawTarget = match?.[1]?.trim();
+			if (rawTarget) {
+				const resolvedTarget = resolve(dir, rawTarget);
+				const targetInfo = await stat(resolvedTarget).catch(() => null);
+				if (targetInfo?.isDirectory()) {
+					return realpath(resolvedTarget).catch(() => resolvedTarget);
+				}
+			}
+			return null;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) return null;
+		dir = parent;
+	}
+}
+
 function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	return new Promise((resolve, reject) => {
 		const abort = () => {

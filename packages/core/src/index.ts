@@ -119,6 +119,14 @@ export {
 } from "./file-changes.ts";
 export { type ForkAnchor, forkAnchorOf } from "./fork-anchor.ts";
 export { FORK_POINT_INVALID, type ForkPoint, resolveForkPoint } from "./fork-point.ts";
+export {
+	type GitEnvProvider,
+	type GitErrorCode,
+	GitExecError,
+	type GitExecOptions,
+	type GitExecResult,
+	GitRunner,
+} from "./git-ops.ts";
 export type { DefaultImagePrompt } from "./image-prompt.ts";
 export { decodeImage, IMAGE_LIMITS, type ImageInfo, prepareImage, terminalImage } from "./images.ts";
 export {
@@ -379,3 +387,17 @@ export {
 	type FileContent,
 	isProtectedPath,
 } from "./workspace-files.ts";
+export {
+	GIT_LIMITS,
+	type GitCommitPromptCompleter,
+	type GitCommitResult,
+	type GitDiffResult,
+	type GitFileEntry,
+	type GitFileStatusCode,
+	type GitScope,
+	type GitStatus,
+	type GitSummary,
+	parseNumstatZ,
+	parsePorcelainV2Z,
+	WorkspaceGitService,
+} from "./workspace-git.ts";

@@ -3,11 +3,13 @@ title: 客户端开发约定
 type: reference
 audience: [A2, A3]
 runs: no
-verified_on: 2026-12-13
+verified_on: 2026-12-14
 sources:
   - packages/core/src/i18n/protected-terms.json
   - packages/web/src/client/styles.css
   - packages/web/src/client/components/session-list.tsx
+  - packages/web/src/client/components/workspace-panel.tsx
+  - packages/web/src/client/components/diff-view.tsx
   - packages/web/src/local-api.ts
   - packages/tui/src/language-settings.ts
   - apps/mobile/lib/l10n/app_zh.arb
@@ -44,8 +46,8 @@ sources:
 | `neko.workspaceFilter` | `lib/workspace-filter.ts` | 先筛选再搜索，始终保留当前工作区。近 7 天边界、活跃时间与分组和排序共用 |
 | `neko.commandHistory` | `lib/command-history.ts` | 斜杠命令与技能的最近使用记录（最多 20 条，仅存 key，不存参数）；用于空查询置顶与搜索同层加权 |
 
-- **主题**：组件用 token，禁止 `text-white` / `bg-white` 等字面量色（二维码除外）。默认色阶在 `@theme` 与 light 块保持一致；阴影在各主题块写字面量。改色跑 `theme-contrast.test.ts`。
-- **右面板**：复用 `components/resize-handle.tsx`，保留键盘、双击恢复与 ARIA。根元素 `lg:relative` 贴右，`lg:max-w-[60vw]` 兜底，调整柄仅宽屏显示。
+- **主题**：组件用 token，禁止 `text-white` / `bg-white` 等字面量色（二维码除外）。默认色阶在 `@theme` 与 light 块保持一致；阴影在各主题块写字面量。全站 Diff 增删统计与渲染（`diff-view.tsx` / `changes-list.tsx` / `git-changes-panel.tsx`）统一使用 `--diff-*` 与 `--git-*` 语义 tokens（三套主题同名同步定义），支持 unified Git diff 双列行号、hunk 标题、成对词级高亮与满行横向滚动。改色跑 `theme-contrast.test.ts`。
+- **右面板**：复用 `components/resize-handle.tsx`，保留键盘、双击恢复与 ARIA。根元素 `lg:relative` 贴右，`lg:max-w-[60vw]` 兜底，调整柄仅宽屏显示。工作区栏保持「文件」与「改动」两标签：Git 仓库默认展示真实 Git 改动并叠加本会话执行者徽章，支持切换回「会话操作」与单文件 Diff 范围切换；非 Git 目录或旧网关自动降级为仅显示会话工具改动。
 - **工作区树**：`components/session-list.tsx` 编排。箭头只折叠，不切换；非当前工作区名称打开最近会话，不新建。跨工作区打开会话用 `openSession`，`attachTo` 仅限当前工作区。
 - **新建入口**：行入口只在当前展开面板且非搜索时显示；面板头的加号可在其他工作区新建。添加工作区用 `folder-plus`。修改操作按钮显隐时同时检查 hover、键盘聚焦和触屏常驻规则。
 

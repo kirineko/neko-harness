@@ -31,6 +31,12 @@ import {
 	type WireChangeDetail,
 	type WireChangeList,
 	type WireChangeSummary,
+	type WireGitCommitMessageResult,
+	type WireGitCommitResult,
+	type WireGitDiff,
+	type WireGitScope,
+	type WireGitStatus,
+	type WireGitSummary,
 	type WireJobOutput,
 	type WireJobSummary,
 	type WirePlanDecision,
@@ -252,21 +258,54 @@ export function continueClient(chat: NekoChat): ContinueClient {
 }
 export const WORKSPACE_UNSUPPORTED =
 	"This gateway does not support the workspace browser. Restart the gateway to enable it.";
+export const GIT_UNSUPPORTED =
+	"This gateway does not support workspace Git controls. Restart the gateway to enable them.";
+
 export type WorkspaceClient = {
 	/** False for a gateway built before file browsing: the view carries no `changes` summary at all. */
 	readonly supported: boolean;
+	/** False for a gateway built before workspace Git integration: the view carries no `gitChanges` field. */
+	readonly gitSupported: boolean;
 	/** Summary of agent edit/write changes; `undefined` when unsupported. */
 	summary(): WireChangeSummary | undefined;
+	/** Summary of workspace Git status; `undefined` when unsupported by the gateway. */
+	gitSummary(): WireGitSummary | undefined;
 	dir(path: string, signal?: AbortSignal): Promise<WireWorkspaceDir>;
 	file(path: string, signal?: AbortSignal): Promise<WireWorkspaceFile>;
 	changes(): Promise<WireChangeList>;
 	change(path: string): Promise<WireChangeDetail | null>;
+	gitStatus(signal?: AbortSignal): Promise<WireGitStatus>;
+	gitDiff(path: string, scope: WireGitScope, signal?: AbortSignal): Promise<WireGitDiff>;
+	gitStage(
+		input: { readonly paths?: readonly string[]; readonly all?: boolean },
+		signal?: AbortSignal,
+	): Promise<WireGitStatus>;
+	gitUnstage(
+		input: { readonly paths?: readonly string[]; readonly all?: boolean },
+		signal?: AbortSignal,
+	): Promise<WireGitStatus>;
+	gitDiscard(
+		input: {
+			readonly path?: string;
+			readonly paths?: readonly string[];
+			readonly scope: WireGitScope;
+			readonly confirmUntracked?: boolean;
+		},
+		signal?: AbortSignal,
+	): Promise<WireGitStatus>;
+	gitCommit(message: string, signal?: AbortSignal): Promise<WireGitCommitResult>;
+	gitGenerateCommitMessage(signal?: AbortSignal): Promise<WireGitCommitMessageResult>;
 };
-/** Capability-probed read-only access to a chat's workspace files and agent changes. */
+
+/** Capability-probed access to a chat's workspace files, agent changes, and Git controls. */
 export function workspaceClient(chat: NekoChat, host?: Host): WorkspaceClient {
 	const supported = () => safeValue(chat.view)?.changes !== undefined;
+	const gitSupported = () => safeValue(chat.view)?.gitChanges !== undefined;
 	const guard = () => {
 		if (!supported()) throw new Error(WORKSPACE_UNSUPPORTED);
+	};
+	const guardGit = () => {
+		if (!gitSupported()) throw new Error(GIT_UNSUPPORTED);
 	};
 	// A caller signal cancels the request through a root context; without one the plain call is used.
 	const call = <T>(signal: AbortSignal | undefined, run: (ctx?: Ctx) => Promise<T>) =>
@@ -275,7 +314,11 @@ export function workspaceClient(chat: NekoChat, host?: Host): WorkspaceClient {
 		get supported() {
 			return supported();
 		},
+		get gitSupported() {
+			return gitSupported();
+		},
 		summary: () => safeValue(chat.view)?.changes,
+		gitSummary: () => safeValue(chat.view)?.gitChanges,
 		async dir(path, signal) {
 			guard();
 			return call(signal, (ctx) => chat.workspaceDir({ path }, ctx));
@@ -291,6 +334,60 @@ export function workspaceClient(chat: NekoChat, host?: Host): WorkspaceClient {
 		async change(path) {
 			guard();
 			return chat.changeGet({ path });
+		},
+		async gitStatus(signal) {
+			guardGit();
+			return call(signal, (ctx) => chat.gitStatus(ctx));
+		},
+		async gitDiff(path, scope, signal) {
+			guardGit();
+			return call(signal, (ctx) => chat.gitDiff({ path, scope }, ctx));
+		},
+		async gitStage(input, signal) {
+			guardGit();
+			return call(signal, (ctx) =>
+				chat.gitStage(
+					{
+						...(input.paths !== undefined ? { paths: [...input.paths] } : {}),
+						...(input.all !== undefined ? { all: input.all } : {}),
+					},
+					ctx,
+				),
+			);
+		},
+		async gitUnstage(input, signal) {
+			guardGit();
+			return call(signal, (ctx) =>
+				chat.gitUnstage(
+					{
+						...(input.paths !== undefined ? { paths: [...input.paths] } : {}),
+						...(input.all !== undefined ? { all: input.all } : {}),
+					},
+					ctx,
+				),
+			);
+		},
+		async gitDiscard(input, signal) {
+			guardGit();
+			return call(signal, (ctx) =>
+				chat.gitDiscard(
+					{
+						...(input.path !== undefined ? { path: input.path } : {}),
+						...(input.paths !== undefined ? { paths: [...input.paths] } : {}),
+						scope: input.scope,
+						...(input.confirmUntracked !== undefined ? { confirmUntracked: input.confirmUntracked } : {}),
+					},
+					ctx,
+				),
+			);
+		},
+		async gitCommit(message, signal) {
+			guardGit();
+			return call(signal, (ctx) => chat.gitCommit({ message }, ctx));
+		},
+		async gitGenerateCommitMessage(signal) {
+			guardGit();
+			return call(signal, (ctx) => chat.gitGenerateCommitMessage(ctx));
 		},
 	};
 }

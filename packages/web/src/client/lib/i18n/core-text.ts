@@ -54,6 +54,23 @@ const ERROR_RULES: Record<string, Rule> = {
 	WORKSPACE_BUSY: { pattern: /^/, render: (t) => t("core.error.workspaceBusy") },
 	FORK_POINT_INVALID: { pattern: /^/, render: (t) => t("core.error.forkPointInvalid") },
 	RENAME_INVALID: { pattern: /^/, render: (t) => t("core.error.renameInvalid", { max: MANUAL_TITLE_MAX_CHARS }) },
+	GIT_NOT_REPO: { pattern: /^/, render: (t) => t("core.error.gitNotRepo") },
+	GIT_UNAVAILABLE: { pattern: /^/, render: (t) => t("core.error.gitUnavailable") },
+	GIT_INVALID_PATH: { pattern: /^/, render: (t) => t("core.error.gitInvalidPath") },
+	GIT_CONFIRM_REQUIRED: { pattern: /^/, render: (t) => t("core.error.gitConfirmRequired") },
+	GIT_EMPTY_MESSAGE: { pattern: /^/, render: (t) => t("core.error.gitEmptyMessage") },
+	GIT_NOTHING_TO_COMMIT: { pattern: /^/, render: (t) => t("core.error.gitNothingToCommit") },
+	GIT_NO_CHANGES: { pattern: /^/, render: (t) => t("core.error.gitNoChanges") },
+	GIT_MODEL_UNAVAILABLE: { pattern: /^/, render: (t) => t("core.error.gitModelUnavailable") },
+	GIT_TIMEOUT: { pattern: /^/, render: (t) => t("core.error.gitTimeout") },
+	GIT_CANCELLED: { pattern: /^/, render: (t) => t("core.error.gitCancelled") },
+	GIT_STALE_STATUS: { pattern: /^/, render: (t) => t("core.error.gitStaleStatus") },
+	GIT_OUT_OF_SCOPE_STAGED: { pattern: /^/, render: (t) => t("core.error.gitOutOfScopeStaged") },
+	GIT_OVERLAPPING_CHANGES: { pattern: /^/, render: (t) => t("core.error.gitOverlappingChanges") },
+	GIT_COMMIT_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.gitCommitFailed", { detail: m[1] ?? "" }),
+	},
 };
 
 const CODE_PREFIX = /^([A-Z][A-Z_]+): ([\s\S]*)$/;

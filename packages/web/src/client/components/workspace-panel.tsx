@@ -1,5 +1,14 @@
-import type { WireChangeSummary } from "@neko-harness/gateway/contract";
-import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import type { WireChangeSummary, WireGitScope, WireGitStatus, WireGitSummary } from "@neko-harness/gateway/contract";
+import {
+	type CSSProperties,
+	type KeyboardEvent,
+	useCallback,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
 import { usePanelWidth } from "../lib/panel-width.ts";
@@ -8,12 +17,16 @@ import { ancestorDirs } from "../lib/workspace.ts";
 import { ChangeDetail, ChangesList } from "./changes-list";
 import { FileTree } from "./file-tree";
 import { FileViewer } from "./file-viewer";
+import { GitChangesList } from "./git-changes-panel";
+import { GitDiffDetail } from "./git-diff-detail";
+import { Icon } from "./primitives";
 import { ResizeHandle } from "./resize-handle";
 
 type Tab = "files" | "changes";
+type ChangesMode = "git" | "session";
 
 /**
- * Right-hand, read-only workspace browser. The component stays mounted while closed (and is keyed by session by
+ * Right-hand workspace panel. The component stays mounted while closed (and is keyed by session by
  * the page), so tab, expanded directories and the open file survive close/reopen and reset on a session switch.
  * Closing aborts every in-flight request.
  */
@@ -22,31 +35,74 @@ export function WorkspacePanel({
 	open,
 	onClose,
 	changes,
+	gitChanges,
 }: {
 	sessionId: string;
 	open: boolean;
 	onClose: () => void;
 	changes: WireChangeSummary | undefined;
+	gitChanges?: WireGitSummary | undefined;
 }) {
 	const t = useT();
 	const panelWidth = usePanelWidth();
 	const api = useCallback(() => appActions.workspace(sessionId), [sessionId]);
 	const [tab, setTab] = useState<Tab>("files");
+	const [changesMode, setChangesMode] = useState<ChangesMode>("git");
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	const [openFile, setOpenFile] = useState<string | null>(null);
 	const [changeFile, setChangeFile] = useState<string | null>(null);
+	const [gitSelected, setGitSelected] = useState<{ path: string; scope: WireGitScope } | null>(null);
+	const [gitOverride, setGitOverride] = useState<WireGitStatus | undefined>(undefined);
+	const [commitMessage, setCommitMessage] = useState("");
 	const [refresh, setRefresh] = useState(0);
+	const [gitRefresh, setGitRefresh] = useState(0);
+
 	const revision = changes?.revision ?? 0;
+	const gitAvailable = gitChanges?.available === true;
+	const gitRevision = gitChanges?.revision ?? 0;
+	const effectiveMode: ChangesMode = gitAvailable ? changesMode : "session";
+
 	const ids = useId();
 	const tabId = (name: Tab) => `${ids}-tab-${name}`;
 	const panelId = `${ids}-panel`;
 
 	const treeVisible = open && tab === "files" && openFile === null;
 	const viewerVisible = open && tab === "files" && openFile !== null;
-	const listVisible = open && tab === "changes" && changeFile === null;
-	const detailVisible = open && tab === "changes" && changeFile !== null;
-	// The change list is only read while something on screen needs it, and again when the revision moves.
-	const list = useResource("changes", listVisible || viewerVisible, () => api().changes(), revision);
+	const gitActive = open && tab === "changes" && effectiveMode === "git";
+	const gitListVisible = gitActive && gitSelected === null;
+	const gitDetailVisible = gitActive && gitSelected !== null;
+	const sessionListVisible = open && tab === "changes" && effectiveMode === "session" && changeFile === null;
+	const sessionDetailVisible = open && tab === "changes" && effectiveMode === "session" && changeFile !== null;
+
+	// Session edit/write change list is fetched when shown, when viewing a file, or when overlaying agent badges on Git rows.
+	const list = useResource(
+		"changes",
+		sessionListVisible || viewerVisible || (gitListVisible && (changes?.files ?? 0) > 0),
+		() => api().changes(),
+		revision,
+	);
+
+	const gitStatusVersion = `${gitRefresh}:${gitRevision}`;
+	const gitStatus = useResource("git-status", gitActive, (signal) => api().gitStatus(signal), gitStatusVersion);
+
+	// Clear optimistic override whenever a newer server snapshot arrives.
+	const lastLoadedRef = useRef<WireGitStatus | undefined>(undefined);
+	useEffect(() => {
+		if (gitStatus.data !== lastLoadedRef.current) {
+			lastLoadedRef.current = gitStatus.data;
+			setGitOverride(undefined);
+		}
+	}, [gitStatus.data]);
+
+	const activeGitStatus = gitOverride ?? gitStatus.data;
+
+	const agentByPath = useMemo(() => {
+		const map = new Map<string, readonly string[]>();
+		for (const file of list.data?.files ?? []) {
+			if (!file.outside && file.agents.length > 0) map.set(file.path, file.agents);
+		}
+		return map;
+	}, [list.data]);
 
 	const closeButton = useRef<HTMLButtonElement>(null);
 	const panel = useRef<HTMLElement>(null);
@@ -111,7 +167,22 @@ export function WorkspacePanel({
 		selectTab(event.key === "ArrowLeft" || event.key === "Home" ? "files" : "changes");
 	};
 
-	const fileCount = changes?.files ?? 0;
+	const gitFileCount = activeGitStatus?.available ? activeGitStatus.files : (gitChanges?.files ?? 0);
+	const sessionFileCount = changes?.files ?? 0;
+	const fileCount = gitAvailable ? gitFileCount : sessionFileCount;
+
+	const branchLabel = (() => {
+		const src = activeGitStatus ?? gitChanges;
+		if (!src?.available) return "";
+		if (src.branch) return src.branch;
+		if (src.detached)
+			return src.headOid ? `${t("git.branch.detached")} (${src.headOid.slice(0, 7)})` : t("git.branch.detached");
+		if (src.unborn) return t("git.branch.unborn");
+		return t("git.branch.detached");
+	})();
+	const ahead = (activeGitStatus ?? gitChanges)?.ahead ?? 0;
+	const behind = (activeGitStatus ?? gitChanges)?.behind ?? 0;
+
 	const tabClass = (name: Tab) =>
 		`focus-neko rounded-t-lg border-b-2 px-3 py-1.5 text-sm ${
 			tab === name
@@ -133,7 +204,7 @@ export function WorkspacePanel({
 				if (e.key === "Tab" && window.innerWidth < 1024) {
 					const controls = [
 						...e.currentTarget.querySelectorAll<HTMLElement>(
-							"button:not([disabled]),a[href],summary,[tabindex='0'],[role=treeitem][tabindex='0']",
+							"button:not([disabled]),a[href],summary,[tabindex='0'],[role=treeitem][tabindex='0'],textarea:not([disabled])",
 						),
 					].filter((element) => element.getClientRects().length > 0);
 					const first = controls[0],
@@ -232,21 +303,139 @@ export function WorkspacePanel({
 						}}
 					/>
 				)}
-				{tab === "changes" && changeFile === null && (
-					<ChangesList
-						list={list.data}
-						status={list.status}
-						error={list.error}
-						onRetry={list.reload}
-						onSelect={setChangeFile}
+
+				{tab === "changes" && gitAvailable && gitSelected === null && changeFile === null && (
+					<div
+						data-testid="git-changes-toolbar"
+						className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-sakura-100 bg-surface px-2.5 py-1.5 text-xs"
+					>
+						<div className="flex min-w-0 items-center gap-1.5 text-ink-700">
+							<span className="inline-flex shrink-0 text-ink-500" aria-hidden="true">
+								<Icon name="fork" size={13} />
+							</span>
+							<span className="min-w-0 truncate font-mono font-medium" title={branchLabel}>
+								{branchLabel}
+							</span>
+							{ahead > 0 && (
+								<span
+									className="shrink-0 rounded-full bg-ink-100 px-1.5 py-px font-mono text-[10px] text-diff-add tabular-nums"
+									title={t("git.branch.ahead", { count: ahead })}
+								>
+									↑{ahead}
+								</span>
+							)}
+							{behind > 0 && (
+								<span
+									className="shrink-0 rounded-full bg-ink-100 px-1.5 py-px font-mono text-[10px] text-diff-del tabular-nums"
+									title={t("git.branch.behind", { count: behind })}
+								>
+									↓{behind}
+								</span>
+							)}
+							{effectiveMode === "git" && (
+								<button
+									type="button"
+									className="focus-neko inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-ink-500 hover:bg-sakura-50 hover:text-ink-800"
+									aria-label={t("git.refresh")}
+									title={t("git.refresh")}
+									onClick={() => {
+										setGitOverride(undefined);
+										setGitRefresh((v) => v + 1);
+									}}
+								>
+									<Icon name="reset" size={12} />
+								</button>
+							)}
+						</div>
+						<fieldset
+							aria-label={t("git.view.label")}
+							className="inline-flex shrink-0 rounded-lg border border-ink-200 bg-base p-0.5"
+						>
+							<button
+								type="button"
+								aria-pressed={effectiveMode === "git"}
+								data-changes-mode="git"
+								className={`focus-neko rounded-md px-2 py-0.5 text-[11px] font-medium ${
+									effectiveMode === "git" ? "bg-surface text-sakura-800 shadow-xs" : "text-ink-600 hover:text-ink-900"
+								}`}
+								onClick={() => setChangesMode("git")}
+							>
+								{t("git.view.git")}
+								<span className="ml-1 font-mono text-[10px] opacity-75 tabular-nums">{gitFileCount}</span>
+							</button>
+							<button
+								type="button"
+								aria-pressed={effectiveMode === "session"}
+								data-changes-mode="session"
+								className={`focus-neko rounded-md px-2 py-0.5 text-[11px] font-medium ${
+									effectiveMode === "session"
+										? "bg-surface text-sakura-800 shadow-xs"
+										: "text-ink-600 hover:text-ink-900"
+								}`}
+								onClick={() => setChangesMode("session")}
+							>
+								{t("git.view.session")}
+								<span className="ml-1 font-mono text-[10px] opacity-75 tabular-nums">{sessionFileCount}</span>
+							</button>
+						</fieldset>
+					</div>
+				)}
+
+				{tab === "changes" && effectiveMode === "git" && gitSelected === null && (
+					<GitChangesList
+						api={api}
+						statusData={activeGitStatus}
+						loadStatus={gitStatus.status}
+						loadError={gitStatus.error}
+						agentByPath={agentByPath}
+						commitMessage={commitMessage}
+						onCommitMessageChange={setCommitMessage}
+						onRetry={gitStatus.reload}
+						onStatusUpdate={setGitOverride}
+						onSelect={(path, scope) => setGitSelected({ path, scope })}
 					/>
 				)}
-				{tab === "changes" && changeFile !== null && (
+				{tab === "changes" && effectiveMode === "git" && gitSelected !== null && (
+					<GitDiffDetail
+						key={`${gitSelected.scope}:${gitSelected.path}`}
+						api={api}
+						path={gitSelected.path}
+						scope={gitSelected.scope}
+						statusData={activeGitStatus}
+						active={gitDetailVisible}
+						revision={gitRevision + gitRefresh}
+						onScopeChange={(scope) => setGitSelected({ path: gitSelected.path, scope })}
+						onStatusUpdate={setGitOverride}
+						onBack={() => setGitSelected(null)}
+						onView={viewCurrent}
+					/>
+				)}
+
+				{tab === "changes" && effectiveMode === "session" && changeFile === null && (
+					<>
+						{gitChanges !== undefined && !gitChanges.available && gitChanges.reason === "not_repo" && (
+							<p
+								data-testid="git-not-repo-note"
+								className="shrink-0 border-b border-sakura-100 bg-surface px-3 py-1.5 text-[11px] text-ink-500"
+							>
+								{t("git.notRepoNote")}
+							</p>
+						)}
+						<ChangesList
+							list={list.data}
+							status={list.status}
+							error={list.error}
+							onRetry={list.reload}
+							onSelect={setChangeFile}
+						/>
+					</>
+				)}
+				{tab === "changes" && effectiveMode === "session" && changeFile !== null && (
 					<ChangeDetail
 						key={changeFile}
 						api={api}
 						path={changeFile}
-						active={detailVisible}
+						active={sessionDetailVisible}
 						revision={revision}
 						outside={list.data?.files.some((file) => file.path === changeFile && file.outside)}
 						onBack={() => setChangeFile(null)}

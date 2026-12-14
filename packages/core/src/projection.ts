@@ -26,6 +26,7 @@ import type { SubagentReport } from "./subagent-report.ts";
 import type { Delegation, SubagentSummary } from "./subagents.ts";
 import type { NormalizedToolApproval } from "./tool-approvals.ts";
 import { savedWorkspace } from "./workspace.ts";
+import type { GitSummary } from "./workspace-git.ts";
 
 /**
  * ConversationView → 前端投影 ChatView（每次 commit 后重算，v1 全量快照）。
@@ -60,6 +61,8 @@ export type ChatView = {
 	todos?: TodoList;
 	/** Summary of the files agents changed through edit/write; absent on a gateway without it, empty when supported with none. */
 	changes?: ChangeSummary;
+	/** Lightweight workspace Git status summary; absent on an older gateway. */
+	gitChanges?: GitSummary;
 	/** Questions waiting for the user (bounded summaries); absent on a gateway without ask_user. */
 	questions?: QuestionList;
 	/** Plan mode and the newest plan; absent on a gateway without plan mode. */

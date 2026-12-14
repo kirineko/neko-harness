@@ -177,10 +177,25 @@
 	--highlight-inset: rgb(255 255 255 / 0.8);
 	--mix-base: white;
 	--overlay: rgb(24 28 38 / 0.35);
-	--diff-add: #0f7a52;
-	--diff-add-bg: oklch(0.5 0.1 165 / 0.08);
-	--diff-del: #a8321f;
-	--diff-del-bg: oklch(0.5 0.16 29 / 0.08);
+	--diff-add: #08633d;
+	--diff-add-bg: rgb(26 163 101 / 0.1);
+	--diff-add-gutter-bg: rgb(26 163 101 / 0.12);
+	--diff-add-word: rgb(26 163 101 / 0.24);
+	--diff-add-border: #1e9e64;
+	--diff-del: #9e1c13;
+	--diff-del-bg: rgb(217 45 32 / 0.09);
+	--diff-del-gutter-bg: rgb(217 45 32 / 0.12);
+	--diff-del-word: rgb(217 45 32 / 0.22);
+	--diff-del-border: #d92d20;
+	--diff-hunk-bg: #eef2ff;
+	--diff-hunk-text: #3d4885;
+	--diff-hunk-border: #cfd7fa;
+	--git-modified: #9a5b00;
+	--git-added: #0d7448;
+	--git-deleted: #b42318;
+	--git-renamed: #4343ab;
+	--git-untracked: #0b6676;
+	--git-conflict: #b42318;
 	--focus-ring: #6c73de;
 	--scrollbar: #cfd3fb;
 	--scrollbar-hover: #aab1f5;
@@ -244,10 +259,25 @@
 	--highlight-inset: rgb(255 255 255 / 0.75);
 	--mix-base: white;
 	--overlay: rgb(50 43 52 / 0.33);
-	--diff-add: #117555;
-	--diff-add-bg: oklch(0.5 0.1 165 / 0.08);
-	--diff-del: #8b314a;
-	--diff-del-bg: oklch(0.53 0.13 6.2 / 0.08);
+	--diff-add: #096342;
+	--diff-add-bg: rgb(23 158 108 / 0.1);
+	--diff-add-gutter-bg: rgb(23 158 108 / 0.12);
+	--diff-add-word: rgb(23 158 108 / 0.24);
+	--diff-add-border: #229d6d;
+	--diff-del: #8f1c3b;
+	--diff-del-bg: rgb(190 42 82 / 0.09);
+	--diff-del-gutter-bg: rgb(190 42 82 / 0.12);
+	--diff-del-word: rgb(190 42 82 / 0.22);
+	--diff-del-border: #c73a60;
+	--diff-hunk-bg: #eef7fd;
+	--diff-hunk-text: #0b5b8c;
+	--diff-hunk-border: #c4e3f8;
+	--git-modified: #9a5600;
+	--git-added: #0f7550;
+	--git-deleted: #9e2545;
+	--git-renamed: #006ea7;
+	--git-untracked: #006ea7;
+	--git-conflict: #9e2545;
 	--focus-ring: #d0728a;
 	--scrollbar: #ffd1da;
 	--scrollbar-hover: #ffb7c5;
@@ -316,10 +346,25 @@
 	--highlight-inset: rgb(255 255 255 / 0.05);
 	--mix-base: #0e1116;
 	--overlay: rgb(1 4 9 / 0.65);
-	--diff-add: #7ee787;
-	--diff-add-bg: rgb(46 160 67 / 0.15);
-	--diff-del: #ff7b72;
-	--diff-del-bg: rgb(248 81 73 / 0.15);
+	--diff-add: #85ec8e;
+	--diff-add-bg: rgb(46 160 67 / 0.14);
+	--diff-add-gutter-bg: rgb(46 160 67 / 0.14);
+	--diff-add-word: rgb(46 160 67 / 0.3);
+	--diff-add-border: #3fb950;
+	--diff-del: #ff9992;
+	--diff-del-bg: rgb(248 81 73 / 0.14);
+	--diff-del-gutter-bg: rgb(248 81 73 / 0.14);
+	--diff-del-word: rgb(248 81 73 / 0.3);
+	--diff-del-border: #f85149;
+	--diff-hunk-bg: #1b2434;
+	--diff-hunk-text: #8cb4f5;
+	--diff-hunk-border: #2b3a54;
+	--git-modified: #e3b341;
+	--git-added: #7ee787;
+	--git-deleted: #ff7b72;
+	--git-renamed: #a6b6f0;
+	--git-untracked: #6dbad0;
+	--git-conflict: #ffa198;
 	--focus-ring: #7189db;
 	--scrollbar: #2a313b;
 	--scrollbar-hover: #3d4653;
@@ -1141,7 +1186,7 @@ body.is-resizing-panel * {
 	color: var(--color-ink-900);
 }
 
-/* diff：增色 --diff-add（樱花主题 #117555 = oklch(0.50 0.10 165)），删 --diff-del（樱花主题 sakura-800），均带 8% 底色提示 */
+/* diff：全站统一的语义 Diff 与 Git 状态样式（三套主题同名 token，由 theme-contrast.test.ts 守护） */
 .hljs-addition {
 	color: var(--diff-add);
 	background-color: var(--diff-add-bg);
@@ -1152,22 +1197,189 @@ body.is-resizing-panel * {
 	background-color: var(--diff-del-bg);
 }
 
-/* 工具卡 diff 行：仅增删底色，语法 token 前景色由 hljs 类叠加（配色同上） */
+.text-diff-add {
+	color: var(--diff-add);
+}
+
+.text-diff-del {
+	color: var(--diff-del);
+}
+
+.diff-surface {
+	display: block;
+	min-width: 100%;
+	width: max-content;
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-row {
+	display: flex;
+	align-items: stretch;
+	min-width: 100%;
+	line-height: 1.55;
+}
+
 .diff-line-add {
 	background-color: var(--diff-add-bg);
+	box-shadow: inset 3px 0 0 var(--diff-add-border);
 }
 
 .diff-line-del {
 	background-color: var(--diff-del-bg);
+	box-shadow: inset 3px 0 0 var(--diff-del-border);
+}
+
+.diff-line-hunk {
+	background-color: var(--diff-hunk-bg);
+	color: var(--diff-hunk-text);
+	border-top: 1px solid var(--diff-hunk-border);
+	border-bottom: 1px solid var(--diff-hunk-border);
+	margin-top: 2px;
+	margin-bottom: 2px;
+	padding: 2px 10px;
+	font-size: 11px;
+	font-weight: 500;
+}
+
+.diff-line-hunk:first-child {
+	margin-top: 0;
+	border-top: 0;
+}
+
+.diff-line-meta {
+	color: var(--color-ink-500);
+	font-style: italic;
+	padding-left: 10px;
+	font-size: 11px;
 }
 
 .diff-gutter {
-	display: inline-block;
-	min-width: 2.5rem;
-	padding-right: 0.75rem;
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: baseline;
+	justify-content: flex-end;
+	min-width: 2.75rem;
+	padding: 0 0.5rem 0 0.625rem;
 	text-align: right;
-	color: var(--color-ink-400);
+	color: var(--color-ink-600);
 	user-select: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-gutter-dual {
+	display: inline-flex;
+	flex-shrink: 0;
+	user-select: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.diff-line-num {
+	display: inline-block;
+	width: 2.75rem;
+	padding: 0 0.375rem;
+	text-align: right;
+	color: var(--color-ink-600);
+	border-right: 1px solid color-mix(in oklab, var(--color-ink-200) 55%, transparent);
+}
+
+.diff-sign {
+	display: inline-block;
+	width: 1.25rem;
+	text-align: center;
+	font-weight: 600;
+	flex-shrink: 0;
+	user-select: none;
+	color: var(--color-ink-600);
+}
+
+.diff-line-add .diff-gutter,
+.diff-line-add .diff-gutter-dual,
+.diff-line-add .diff-sign {
+	background-color: var(--diff-add-gutter-bg);
+}
+
+.diff-line-del .diff-gutter,
+.diff-line-del .diff-gutter-dual,
+.diff-line-del .diff-sign {
+	background-color: var(--diff-del-gutter-bg);
+}
+
+.diff-line-add .diff-sign,
+.diff-line-add .diff-gutter,
+.diff-line-add .diff-line-num {
+	color: var(--diff-add);
+}
+
+.diff-line-del .diff-sign,
+.diff-line-del .diff-gutter,
+.diff-line-del .diff-line-num {
+	color: var(--diff-del);
+}
+
+.diff-code,
+.diff-row > span:last-child {
+	flex: 1 0 auto;
+	padding: 0 0.75rem 0 0.375rem;
+	white-space: pre;
+}
+
+.diff-word-add {
+	background-color: var(--diff-add-word);
+	color: inherit;
+	border-radius: 2px;
+	padding: 0 1px;
+}
+
+.diff-word-del {
+	background-color: var(--diff-del-word);
+	color: inherit;
+	border-radius: 2px;
+	padding: 0 1px;
+}
+
+.git-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.125rem;
+	height: 1.125rem;
+	flex-shrink: 0;
+	border-radius: 0.25rem;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.git-badge-M {
+	color: var(--git-modified);
+	background-color: color-mix(in oklab, var(--git-modified) 14%, transparent);
+}
+
+.git-badge-A {
+	color: var(--git-added);
+	background-color: color-mix(in oklab, var(--git-added) 14%, transparent);
+}
+
+.git-badge-D {
+	color: var(--git-deleted);
+	background-color: color-mix(in oklab, var(--git-deleted) 14%, transparent);
+}
+
+.git-badge-R,
+.git-badge-C {
+	color: var(--git-renamed);
+	background-color: color-mix(in oklab, var(--git-renamed) 14%, transparent);
+}
+
+.git-badge-Q {
+	color: var(--git-untracked);
+	background-color: color-mix(in oklab, var(--git-untracked) 14%, transparent);
+}
+
+.git-badge-U {
+	color: var(--git-conflict);
+	background-color: color-mix(in oklab, var(--git-conflict) 16%, transparent);
 }
 
 .hljs-emphasis {
