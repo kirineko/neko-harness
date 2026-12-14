@@ -43,10 +43,20 @@ describe("GitRunner", () => {
 			timeoutSeconds: 5,
 		});
 
+		const expectedGit = resolveGitBinary({ cwd: "/tmp/repo" });
 		expect(res.exitCode).toBe(0);
 		expect(res.stdout).toBe("ok\n");
 		expect(Array.isArray(seenCommand)).toBe(true);
-		expect(seenCommand).toEqual(["git", "-C", "/tmp/repo", "-c", "core.quotepath=false", "status", "--", weirdPath]);
+		expect(seenCommand).toEqual([
+			expectedGit,
+			"-C",
+			"/tmp/repo",
+			"-c",
+			"core.quotepath=false",
+			"status",
+			"--",
+			weirdPath,
+		]);
 		expect(seenInherit).toBe(true);
 		expect(seenEnv).toMatchObject({
 			GIT_TERMINAL_PROMPT: "0",
@@ -81,9 +91,10 @@ describe("GitRunner", () => {
 			},
 		}));
 
+		const expectedGit = resolveGitBinary({ cwd: "/tmp/repo" });
 		await runner.exec(["diff", "--", "*.ts"], { cwd: "/tmp/repo", readOnly: true, literalPathspecs: true });
 		expect(seenCommand).toEqual([
-			"git",
+			expectedGit,
 			"-C",
 			"/tmp/repo",
 			"-c",

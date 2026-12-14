@@ -20,6 +20,10 @@ afterEach(async () => {
 	}
 });
 
+async function readText(path: string): Promise<string> {
+	return (await readFile(path, "utf8")).replace(/\r\n/g, "\n");
+}
+
 async function runGit(cwd: string, args: readonly string[]): Promise<string> {
 	const proc = spawnProcess(["git", ...args], { cwd });
 	const [exitCode, stdout, stderr] = await Promise.all([proc.exited, proc.stdout, proc.stderr]);
@@ -154,8 +158,8 @@ describe("Subagent worktree isolation lifecycle", () => {
 			await runtime.waitAnswer(await runtime.submit("run-two-coders"));
 
 			// Both files auto-applied cleanly to the main repository!
-			expect(await readFile(join(repo, "alpha.ts"), "utf8")).toBe("export const a = 1;\n");
-			expect(await readFile(join(repo, "beta.ts"), "utf8")).toBe("export const b = 1;\n");
+			expect(await readText(join(repo, "alpha.ts"))).toBe("export const a = 1;\n");
+			expect(await readText(join(repo, "beta.ts"))).toBe("export const b = 1;\n");
 
 			// Child prompts included honest uninitialized-dependency & isolation boundary notice
 			expect(childSystemPrompts.some((s) => s.includes("node_modules") && s.includes("isolated working copy"))).toBe(
@@ -192,7 +196,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 			const alphaRecord = records.find((r) => r.id === alpha.worktree?.worktreeId)!;
 			await runtime.waitAnswer(await runtime.submit(`continue-alpha ${alpha.agentId}`));
 
-			expect(await readFile(join(repo, "alpha2.ts"), "utf8")).toBe("export const a2 = 2;\n");
+			expect(await readText(join(repo, "alpha2.ts"))).toBe("export const a2 = 2;\n");
 			expect(existsSync(alphaRecord.worktreeRoot)).toBe(false);
 			// Same deterministic cwd was reused in Round 2
 			expect(childCwds.filter((c) => c === alphaRecord.effectiveCwd).length).toBeGreaterThanOrEqual(2);
@@ -251,7 +255,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 			);
 			await runtime.waitAnswer(await runtime.submit("fallback-test"));
 
-			expect(await readFile(join(nonGit, "fb.txt"), "utf8")).toBe("shared ok\n");
+			expect(await readText(join(nonGit, "fb.txt"))).toBe("shared ok\n");
 			const [summary] = await listSubagents(runtime.harness, runtime.root.id, runtime.context);
 			expect(summary?.worktree).toEqual({
 				isolation: "worktree",
@@ -347,7 +351,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 
 			// In auto-edit mode, edits inside the isolated copy succeeded without approval,
 			// while settlement retained the copy as `awaiting_review` without touching parent!
-			expect(await readFile(join(repo, "shared.ts"), "utf8")).toBe("export const value = 1;\n");
+			expect(await readText(join(repo, "shared.ts"))).toBe("export const value = 1;\n");
 			const [sub] = await listSubagents(runtime.harness, runtime.root.id, runtime.context);
 			expect(sub?.worktree?.outcome).toBe("awaiting_review");
 			expect(sub?.worktree?.status).toBe("active");
@@ -372,7 +376,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 			const applyConflict = await runtime.root.subagentWorktreeApply(sub!.agentId);
 			expect(applyConflict.applied).toBe(false);
 			expect(applyConflict.outcome).toBe("conflict");
-			expect(await readFile(join(repo, "shared.ts"), "utf8")).toBe("export const value = 999;\n");
+			expect(await readText(join(repo, "shared.ts"))).toBe("export const value = 999;\n");
 
 			// Discard requires force confirmation when unmerged; after discard, continue MUST be rejected (never falls back)
 			await expect(runtime.root.subagentWorktreeDiscard(sub!.agentId)).rejects.toThrow(/WORKTREE_CONFIRM_REQUIRED/);
@@ -481,7 +485,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 			);
 			// 1) In auto-edit, ordinary file edits auto-apply without manual confirmation
 			await rt1.waitAnswer(await rt1.submit("auto-edit-plain"));
-			expect(await readFile(join(repo, "plain.ts"), "utf8")).toBe("export const ok = 1;\n");
+			expect(await readText(join(repo, "plain.ts"))).toBe("export const ok = 1;\n");
 
 			// 2) Conflict triggers conflict diff delivery; main agent resolves & calls `subagent action="resolve"`
 			await writeFile(join(repo, "shared.ts"), "export const n = 111;\n");

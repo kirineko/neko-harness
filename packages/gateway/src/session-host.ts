@@ -87,7 +87,7 @@ const INITIAL_GIT_SUMMARY: GitSummary = {
 
 function canonicalPath(path: string): string {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return resolve(path);
 	}

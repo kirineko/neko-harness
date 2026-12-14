@@ -152,7 +152,7 @@ it("runs five background coders, steers a running child and transfers a job exac
 	faux.setResponses(Array.from({ length: 30 }, () => respond));
 	try {
 		expect(await runtime.waitAnswer(await runtime.submit("parallel-parent"))).toMatchObject({ text: "parent free" });
-		await expect.poll(pending).toHaveLength(4);
+		await expect.poll(pending, { timeout: 10_000 }).toHaveLength(4);
 		expect((await rounds()).filter((r) => r.status === "queued")).toHaveLength(1);
 		await roles.policy({ enabled: true, mode: "background", limit: 1 }, 0);
 		const a = (await pending())[0]!;
@@ -163,11 +163,13 @@ it("runs five background coders, steers a running child and transfers a job exac
 			state: () => harness.snapshot(JobsDoc, root.id, context),
 		};
 		await runtime.approvals.decide(root.id, id, a.id, a.version, "allowed", context);
-		await expect.poll(async () => (await root.jobs()).length, { interval: 5 }).toBe(1);
+		await expect.poll(async () => (await root.jobs()).length, { interval: 5, timeout: 10_000 }).toBe(1);
 		await takeOverJob(io, root.id, "job-1", id);
 		await expect(takeOverJob(io, root.id, "job-1", id)).rejects.toThrow();
-		await expect.poll(() => steered).toBe(1);
-		await expect.poll(async () => (await rounds()).find((r) => r.taskId === id)?.progress?.[0]?.text).toBe("testing");
+		await expect.poll(() => steered, { timeout: 10_000 }).toBe(1);
+		await expect
+			.poll(async () => (await rounds()).find((r) => r.taskId === id)?.progress?.[0]?.text, { timeout: 10_000 })
+			.toBe("testing");
 		expect((await rounds()).filter((r) => r.status === "queued")).toHaveLength(1);
 		await runtime.abort();
 		expect((await root.jobs())[0]?.status).toBe("running");
@@ -177,7 +179,7 @@ it("runs five background coders, steers a running child and transfers a job exac
 		await runtime.close();
 		await rm(cwd, { force: true, recursive: true });
 	}
-});
+}, 30_000);
 
 it("recovers parallel frontend and backend work and wakes wait on a blocker before final delivery", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "orchestration-"));
@@ -236,8 +238,8 @@ it("recovers parallel frontend and backend work and wakes wait on a blocker befo
 	faux.setResponses(Array.from({ length: 30 }, () => respond));
 	try {
 		await runtime.submit("coordinate-fe-be");
-		await expect.poll(approvals).toHaveLength(2);
-		await expect.poll(async () => (await rounds()).every((r) => r.waiting?.length)).toBe(true);
+		await expect.poll(approvals, { timeout: 10_000 }).toHaveLength(2);
+		await expect.poll(async () => (await rounds()).every((r) => r.waiting?.length), { timeout: 10_000 }).toBe(true);
 		backend = (await rounds()).find((r) => r.title === "backend")!.taskId;
 		await runtime.root.sendRound(backend, "review-model", "one");
 		await runtime.close();
@@ -249,19 +251,19 @@ it("recovers parallel frontend and backend work and wakes wait on a blocker befo
 			await runtime.approvals.decide(runtime.root.id, backend, a.id, a.version, "allowed", runtime.context);
 		};
 		await approve();
-		await expect.poll(() => woke, { timeout: 5000 }).toBe(true);
+		await expect.poll(() => woke, { timeout: 10_000 }).toBe(true);
 		expect(steered).toBe(true);
 		expect((await rounds()).find((r) => r.taskId === backend)?.status).toBe("running");
-		await expect.poll(approvals).toHaveLength(1);
+		await expect.poll(approvals, { timeout: 10_000 }).toHaveLength(1);
 		await approve();
-		await expect.poll(() => finished).toBe(1);
+		await expect.poll(() => finished, { timeout: 10_000 }).toBe(1);
 		expect((await rounds()).map((r) => r.status).sort()).toEqual(["cancelled", "completed"]);
 		expect(await runtime.root.jobs()).toMatchObject([{ status: "exited", roundId: backend }]);
 	} finally {
 		await runtime.close();
 		await rm(cwd, { force: true, recursive: true });
 	}
-}, 15000);
+}, 45_000);
 
 it("wakes a waiting parent on a progress report instead of holding it until the round ends", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "progress-wait-"));

@@ -147,7 +147,7 @@ function isGitMissingMessage(message: string): boolean {
 
 function canonicalGitPath(path: string): string {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return resolve(path);
 	}

@@ -130,7 +130,7 @@ describe("Gateway subagent worktree RPCs and mobile projection compatibility", (
 			const applied = await ws.subagentWorktreeApply(agent.agentId);
 			expect(applied.applied).toBe(true);
 			expect(applied.outcome).toBe("auto_merged");
-			expect(await readFile(join(repo, "app.ts"), "utf8")).toBe("export const v = 2;\n");
+			expect((await readFile(join(repo, "app.ts"), "utf8")).replace(/\r\n/g, "\n")).toBe("export const v = 2;\n");
 
 			await expect
 				.poll(() => chat.view.value?.agents?.find((a) => a.agentId === agent.agentId)?.worktree?.outcome, {

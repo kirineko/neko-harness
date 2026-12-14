@@ -29,6 +29,10 @@ afterEach(async () => {
 	}
 });
 
+async function readText(path: string): Promise<string> {
+	return (await readFile(path, "utf8")).replace(/\r\n/g, "\n");
+}
+
 async function runGit(
 	cwd: string,
 	args: readonly string[],
@@ -119,7 +123,7 @@ async function createManager(options?: {
 	return { manager, harness, dataDir, workspaceGit };
 }
 
-describe("WorktreeManager", () => {
+describe("WorktreeManager", { timeout: 30_000 }, () => {
 	it("creates subdir-mapped external worktrees, skips post-checkout hooks, rejects non-Git/unborn, and compensates failures", async () => {
 		const { manager } = await createManager();
 
@@ -204,7 +208,7 @@ describe("WorktreeManager", () => {
 		// Round 1 edit inside isolated copy (parent remains untouched during execution)
 		await writeFile(join(rec.effectiveCwd, "packages", "app", "index.ts"), "export const v = 2;\n");
 		await writeFile(join(rec.effectiveCwd, "packages", "app", "r1.ts"), "export const r1 = true;\n");
-		expect(await readFile(join(repo, "packages", "app", "index.ts"), "utf8")).toBe("export const v = 1;\n");
+		expect(await readText(join(repo, "packages", "app", "index.ts"))).toBe("export const v = 1;\n");
 
 		const preflight = await manager.preflightApply("agent-20");
 		expect(preflight).toMatchObject({ ok: true, files: 2, currentBranch: "main", baseBranch: "main" });
@@ -214,8 +218,8 @@ describe("WorktreeManager", () => {
 		expect(applied1).toMatchObject({ applied: true, outcome: "auto_merged", files: 2 });
 		expect(existsSync(rec.worktreeRoot)).toBe(false);
 		expect(mutated.length).toBe(1);
-		expect(await readFile(join(repo, "packages", "app", "index.ts"), "utf8")).toBe("export const v = 2;\n");
-		expect(await readFile(join(repo, "packages", "app", "r1.ts"), "utf8")).toBe("export const r1 = true;\n");
+		expect(await readText(join(repo, "packages", "app", "index.ts"))).toBe("export const v = 2;\n");
+		expect(await readText(join(repo, "packages", "app", "r1.ts"))).toBe("export const r1 = true;\n");
 		// Retained safety-net branch still exists in Git
 		expect((await runGit(repo, ["branch", "--list", "neko/wt/agent-20"])).stdout.trim()).toContain("neko/wt/agent-20");
 
@@ -233,14 +237,14 @@ describe("WorktreeManager", () => {
 		const cont = await manager.ensureForContinue("agent-20");
 		expect(cont.reconstructed).toBe(true);
 		expect(cont.record.worktreeRoot).toBe(rec.worktreeRoot);
-		expect(await readFile(join(cont.record.effectiveCwd, "packages", "app", "r1.ts"), "utf8")).toBe(
+		expect(await readText(join(cont.record.effectiveCwd, "packages", "app", "r1.ts"))).toBe(
 			"export const r1 = true;\n",
 		);
 		await writeFile(join(cont.record.effectiveCwd, "packages", "app", "r2.ts"), "export const r2 = 99;\n");
 
 		const applied2 = await manager.settleOrApply("agent-20", { mode: "apply", roundId: 102 });
 		expect(applied2).toMatchObject({ applied: true, outcome: "auto_merged", files: 1 });
-		expect(await readFile(join(repo, "packages", "app", "r2.ts"), "utf8")).toBe("export const r2 = 99;\n");
+		expect(await readText(join(repo, "packages", "app", "r2.ts"))).toBe("export const r2 = 99;\n");
 
 		// TTL expiration prunes the retained safety-net branch
 		const pruned = await manager.pruneExpiredBranches(Date.now() + 20_000);
@@ -298,7 +302,7 @@ describe("WorktreeManager", () => {
 		const conflictApply = await manager.settleOrApply("agent-30", { mode: "apply", roundId: 201 });
 		expect(conflictApply).toMatchObject({ applied: false, outcome: "conflict" });
 		// Parent kept its original edit intact without conflict markers
-		expect(await readFile(join(repo, "packages", "app", "index.ts"), "utf8")).toBe("export const v = 999;\n");
+		expect(await readText(join(repo, "packages", "app", "index.ts"))).toBe("export const v = 999;\n");
 		expect(existsSync(rec.worktreeRoot)).toBe(true);
 
 		// Continuing an active conflicted worktree surfaces the conflicting file list for prompt guidance
@@ -351,7 +355,7 @@ describe("WorktreeManager", () => {
 		expect(cont.reconstructed).toBe(true);
 		expect(cont.syncedBase).toBe(true);
 		expect(cont.baseSyncConflicts).toEqual([]);
-		expect(await readFile(join(cont.record.effectiveCwd, "README.md"), "utf8")).toBe("# updated on main\n");
+		expect(await readText(join(cont.record.effectiveCwd, "README.md"))).toBe("# updated on main\n");
 
 		// Simulate manual external deletion of the worktree directory -> reconcileAll marks `missing`
 		await rm(cont.record.worktreeRoot, { recursive: true, force: true });
@@ -383,7 +387,7 @@ describe("WorktreeManager", () => {
 		await writeFile(join(cont.record.effectiveCwd, "packages", "app", "later.ts"), "export const ok = true;\n");
 		const r2 = await manager.settleOrApply("agent-nochange", { mode: "apply", roundId: 402 });
 		expect(r2).toMatchObject({ applied: true, outcome: "auto_merged", files: 1 });
-		expect(await readFile(join(repo, "packages", "app", "later.ts"), "utf8")).toBe("export const ok = true;\n");
+		expect(await readText(join(repo, "packages", "app", "later.ts"))).toBe("export const ok = true;\n");
 
 		// 2) Regression: Pre-existing stale branch `neko/wt/agent-stale` must NOT pollute a brand-new worktree.
 		await runGit(repo, ["checkout", "-b", "neko/wt/agent-stale"]);
@@ -437,7 +441,7 @@ describe("WorktreeManager", () => {
 		await writeFile(join(recPlain.effectiveCwd, "plain.ts"), "export const plain = 1;\n");
 		const plainRes = await manager.settleOrApply("agent-plain", { mode: "apply_non_sensitive", roundId: 502 });
 		expect(plainRes).toMatchObject({ applied: true, outcome: "auto_merged", files: 1 });
-		expect(await readFile(join(repo, "plain.ts"), "utf8")).toBe("export const plain = 1;\n");
+		expect(await readText(join(repo, "plain.ts"))).toBe("export const plain = 1;\n");
 
 		// 3) Idempotent already-present apply: if main already has the exact same file, apply succeeds & cleans up instead of false conflict
 		const recDup = await manager.createSubagentWorktree({

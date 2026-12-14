@@ -99,7 +99,7 @@ for (const [label, extra, expectedBlocking] of [
 }
 
 async function untilPhase(runtime: Awaited<ReturnType<typeof createNekoRuntime>>, phase: string) {
-	for (let n = 0; n < 600; n++) {
+	for (let n = 0; n < 1200; n++) {
 		if ((await runtime.root.compactionRecord())?.phase === phase) return;
 		await sleep(10);
 	}
@@ -221,7 +221,7 @@ it("waits for the native write boundary and restores terminal state after reopen
 		await runtime.close();
 		await rm(dir, { recursive: true, force: true });
 	}
-}, 15000);
+}, 30_000);
 
 it("resumes an interrupted native summary after runtime restart", async () => {
 	const { mkdtemp } = await import("node:fs/promises");

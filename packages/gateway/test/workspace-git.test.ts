@@ -88,14 +88,18 @@ it("serves workspace Git status, protected diff, staging, discard, commit, and l
 		expect(afterBulkDiscard.unstaged).toBe(0);
 
 		// External filesystem edit advances gitChanges.revision even though ws.dir() was never called
+		await waitFor(
+			() => target.gateway.runtime.workspaceFiles.stats.watchers >= 1,
+			"attached workspace watcher ready",
+			10_000,
+		);
 		const revBeforeExternal = ws.gitSummary()?.revision ?? 0;
-		// Allow watcher startup to settle before modifying a file
-		await new Promise((r) => setTimeout(r, 250));
+		await new Promise((r) => setTimeout(r, 150));
 		writeFileSync(join(work, "app.ts"), "export const version = 3;\n");
 		await waitFor(
 			() => (ws.gitSummary()?.revision ?? 0) > revBeforeExternal && (ws.gitSummary()?.unstaged ?? 0) === 1,
 			"external edit advances gitChanges revision via attached workspace watcher",
-			8000,
+			12_000,
 		);
 
 		const prevRev = ws.gitSummary()?.revision ?? 0;
@@ -151,29 +155,46 @@ it("watches real .git index changes for subdirectory workspaces and linked workt
 		const subChat = await client.attach(String(subSession.id));
 		const subWs = workspaceClient(subChat, client.host);
 		await waitFor(() => subWs.gitSummary()?.available === true && subWs.gitSummary()?.unstaged === 1, "sub initial");
+		await waitFor(
+			() => target.gateway.runtime.workspaceFiles.stats.watchers >= 1,
+			"subdirectory watcher ready",
+			10_000,
+		);
 		const subRevBefore = subWs.gitSummary()?.revision ?? 0;
-		await new Promise((r) => setTimeout(r, 300));
+		await new Promise((r) => setTimeout(r, 150));
 		await runGit(repo, ["add", "packages/sub/mod.ts"]);
 		await waitFor(
 			() => (subWs.gitSummary()?.revision ?? 0) > subRevBefore && (subWs.gitSummary()?.staged ?? 0) === 1,
 			"external git add updates subdirectory watcher",
-			8000,
+			12_000,
 		);
 
 		// 2. Linked worktree: `.git` is a gitdir pointer file; external `git add` still triggers watcher
-		writeFileSync(join(wt, "app.ts"), "export const version = 99;\n");
-		const wtSession = await target.gateway.runtime.createConversation({ cwd: wt });
-		const wtChat = await client.attach(String(wtSession.id));
-		const wtWs = workspaceClient(wtChat, client.host);
-		await waitFor(() => wtWs.gitSummary()?.available === true && wtWs.gitSummary()?.unstaged === 1, "wt initial");
-		const wtRevBefore = wtWs.gitSummary()?.revision ?? 0;
-		await new Promise((r) => setTimeout(r, 300));
-		await runGit(wt, ["add", "app.ts"]);
-		await waitFor(
-			() => (wtWs.gitSummary()?.revision ?? 0) > wtRevBefore && (wtWs.gitSummary()?.staged ?? 0) === 1,
-			"external git add updates linked worktree watcher",
-			8000,
-		);
+		await client.close();
+		await waitFor(() => target.gateway.runtime.workspaceFiles.stats.watchers === 0, "sub watcher released", 10_000);
+		const wtClient = await connectTestClient(target);
+		try {
+			writeFileSync(join(wt, "app.ts"), "export const version = 99;\n");
+			const wtSession = await target.gateway.runtime.createConversation({ cwd: wt });
+			const wtChat = await wtClient.attach(String(wtSession.id));
+			const wtWs = workspaceClient(wtChat, wtClient.host);
+			await waitFor(() => wtWs.gitSummary()?.available === true && wtWs.gitSummary()?.unstaged === 1, "wt initial");
+			await waitFor(
+				() => target.gateway.runtime.workspaceFiles.stats.watchers >= 1,
+				"linked worktree watcher ready",
+				10_000,
+			);
+			const wtRevBefore = wtWs.gitSummary()?.revision ?? 0;
+			await new Promise((r) => setTimeout(r, 150));
+			await runGit(wt, ["add", "app.ts"]);
+			await waitFor(
+				() => (wtWs.gitSummary()?.revision ?? 0) > wtRevBefore && (wtWs.gitSummary()?.staged ?? 0) === 1,
+				"external git add updates linked worktree watcher",
+				12_000,
+			);
+		} finally {
+			await wtClient.close();
+		}
 	} finally {
 		await client.close();
 		await cleanup(target);

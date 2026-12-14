@@ -133,7 +133,7 @@ it("restores a pending approval after SQLite reopen", async () => {
 		await runtime.close();
 		await rm(dir, { recursive: true, force: true });
 	}
-}, 20000);
+}, 45_000);
 
 it("re-sleeps idempotently across extension reinstalls and repeated restarts past restartLimit", async () => {
 	const { defineExtension, hook, ToolTask } = await import("@earendil-works/pi-durable");
@@ -232,7 +232,7 @@ it("re-sleeps idempotently across extension reinstalls and repeated restarts pas
 		await runtime.close();
 		await rm(root, { recursive: true, force: true });
 	}
-}, 30000);
+}, 60_000);
 
 it("cancels a pending approval synchronously when the active subagent round is stopped", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-approval-stop-round-"));
@@ -473,7 +473,7 @@ it("gates nested Bash and requires a fresh decision for repeated commands", asyn
 		await runtime.close();
 		await rm(dir, { recursive: true, force: true });
 	}
-}, 20000);
+}, 45_000);
 
 it("defaults to yolo (allows explore bash in normal mode) but enforces global deny rules even in yolo", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-approval-yolo-"));

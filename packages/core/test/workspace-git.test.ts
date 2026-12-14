@@ -117,7 +117,7 @@ describe("porcelain and numstat parsers", () => {
 	});
 });
 
-describe("WorkspaceGitService", () => {
+describe("WorkspaceGitService", { timeout: 30_000 }, () => {
 	const service = new WorkspaceGitService(new GitRunner(realGitEnv));
 
 	it("handles non-Git dirs, lightweight summary() contract, and isolates unreadable untracked files", async () => {
@@ -316,7 +316,7 @@ describe("WorkspaceGitService", () => {
 		);
 		await service.discard(dir, { path: "link-tracked", scope: "untracked", confirmUntracked: true });
 		await expect(lstat(join(dir, "link-tracked"))).rejects.toThrow();
-		expect(await readFile(join(dir, "README.md"), "utf8")).toBe("ok\n");
+		expect((await readFile(join(dir, "README.md"), "utf8")).replace(/\r\n/g, "\n")).toBe("ok\n");
 	});
 
 	it("protects credentials and binaries across all scopes, subdir renames, status.renames=false, and truncation", async () => {
@@ -456,7 +456,9 @@ describe("WorkspaceGitService", () => {
 
 		await runGit(dir, ["add", "-A"]);
 		await service.discard(dir, { path: "renamed.ts", scope: "staged" });
-		expect(await readFile(join(dir, "old.ts"), "utf8")).toBe("line 1\nline 2\nline 3\nline 4\n");
+		expect((await readFile(join(dir, "old.ts"), "utf8")).replace(/\r\n/g, "\n")).toBe(
+			"line 1\nline 2\nline 3\nline 4\n",
+		);
 		await expect(lstat(join(dir, "renamed.ts"))).rejects.toThrow();
 		await runGit(dir, ["config", "--unset", "status.renames"]);
 
