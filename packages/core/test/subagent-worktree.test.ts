@@ -189,7 +189,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 
 			// Registered workspaces never include internal managed worktree directories
 			const workspaces = await runtime.listWorkspaces();
-			expect(workspaces.map((w) => w.path)).toEqual([await realpath(repo)]);
+			expect(await Promise.all(workspaces.map((w) => realpath(w.path)))).toEqual([await realpath(repo)]);
 
 			// Round 2 continue on Alpha: reconstructs at the EXACT SAME path and applies ONLY Round 2 delta
 			const alpha = summaries.find((s) => s.title === "Alpha")!;
@@ -510,7 +510,7 @@ describe("Subagent worktree isolation lifecycle", () => {
 		});
 		try {
 			const workspaces = await rt2.listWorkspaces();
-			expect(workspaces.map((w) => w.path)).toEqual([await realpath(repo)]);
+			expect(await Promise.all(workspaces.map((w) => realpath(w.path)))).toEqual([await realpath(repo)]);
 		} finally {
 			await rt2.close();
 		}

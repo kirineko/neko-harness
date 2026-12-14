@@ -539,7 +539,7 @@ it("shows an instruction sent to a running child as queued in its view until the
 		const entry = chat.view.value!.subagents![0]!;
 		const child = client.subagent(entry.taskId);
 		stop = child.view.subscribe(() => {});
-		await waitFor(() => child.view.value?.queued !== undefined, "child view");
+		await waitFor(() => child.view.value?.busy === true && child.view.value?.queued !== undefined, "child view");
 		expect(child.view.value!.queued).toEqual([]);
 
 		await chat.sendRound({ roundId: entry.taskId, message: "also check the docs", key: "k1" });
