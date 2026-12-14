@@ -29,6 +29,7 @@ const newFilter = () => new Input({ prompt: "❯ ", placeholder: t("common.filte
 
 type CredentialStatus = NekoCredentialState["statuses"][string];
 type Group = "model" | "custom" | "search";
+
 type LoginSpec = {
 	id: string;
 	name: string;
@@ -38,12 +39,14 @@ type LoginSpec = {
 	keyless?: boolean;
 	customKeyless?: boolean;
 };
+
 /** One list row; DeepSeek has two (model and web search) that share a single credential. */
 type Row = { spec: LoginSpec; group: Group };
 type Entry = { header: string } | { row: Row };
 
 const isLocked = (id: string) => (LOCKED_PROVIDERS as readonly string[]).includes(id);
 const SEARCH_ALIASES = ["deepseek"];
+
 const listRows = (custom: NekoCustomProvidersState | undefined): Row[] => {
 	const modelRows: Row[] = CREDENTIAL_PROVIDERS.filter((spec) => spec.kind === "model").map((spec) => ({
 		spec,
@@ -70,6 +73,7 @@ const listRows = (custom: NekoCustomProvidersState | undefined): Row[] => {
 	}
 	return [...modelRows, ...customRows, ...searchRows];
 };
+
 const compact = (value: string) => value.toLowerCase().replace(/\s+/g, "");
 
 /**
@@ -109,6 +113,7 @@ export class LoginPanel implements Component {
 	#detailsOffset = 0;
 	readonly #quota?: QuotaView;
 	#callback = new Input();
+
 	constructor(options: {
 		client?: () => LoginClient;
 		quota?: QuotaView;
@@ -132,6 +137,7 @@ export class LoginPanel implements Component {
 		this.#toggle = options.toggle;
 		this.#autoCloseMs = options.autoCloseMs ?? AUTO_CLOSE_MS;
 	}
+
 	/** `initial` opens that provider's key input directly (used by /search); Esc then returns to its list group. */
 	show(
 		state: NekoCredentialState | undefined,
@@ -197,11 +203,13 @@ export class LoginPanel implements Component {
 		this.#changed();
 		if (initial) this.#quota?.request(this.#quotaProvider);
 	}
+
 	get #quotaProvider() {
 		return this.#group === "model" && this.#client && this.#status?.mode === "oauth" && this.#status.oauthConfigured
 			? this.#provider
 			: undefined;
 	}
+
 	close() {
 		this.#cancelLogin();
 		this.#generation++;
@@ -217,7 +225,9 @@ export class LoginPanel implements Component {
 		this.#closed();
 		this.#changed();
 	}
+
 	invalidate() {}
+
 	get #input(): Input {
 		let input = this.#inputs.get(this.#provider);
 		if (!input) {
@@ -226,18 +236,22 @@ export class LoginPanel implements Component {
 		}
 		return input;
 	}
+
 	get #status(): CredentialStatus | undefined {
 		return this.#state?.statuses[this.#provider];
 	}
+
 	#visible(): Row[] {
 		const query = compact(this.#filter.getValue());
 		const all = listRows(this.#custom);
 		if (query === "") return all;
 		return all.filter(({ spec }) => compact(`${spec.name} ${spec.id} ${spec.envVar}`).includes(query));
 	}
+
 	#isEnabled(spec: LoginSpec): boolean {
 		return isLocked(spec.id) || this.#state?.statuses[spec.id]?.enabled === true;
 	}
+
 	handleInput(data: string) {
 		if (isKeyRelease(data)) return;
 		if (matchesKey(data, "ctrl+c")) {
@@ -248,6 +262,7 @@ export class LoginPanel implements Component {
 		else this.#handleKey(data);
 		this.#changed();
 	}
+
 	#handleList(data: string) {
 		if (matchesKey(data, "escape")) {
 			this.close();
@@ -284,6 +299,7 @@ export class LoginPanel implements Component {
 			}
 		}
 	}
+
 	#cancelLogin() {
 		this.#flow?.cancel();
 		this.#flow = undefined;
@@ -292,6 +308,7 @@ export class LoginPanel implements Component {
 		this.#callback = new Input();
 		this.#message = "";
 	}
+
 	#startLogin(client: LoginClient) {
 		// A saved key schedules an auto-close; the flow started after it must not be cancelled by that timer.
 		this.#clearCloseTimer();
@@ -306,6 +323,7 @@ export class LoginPanel implements Component {
 			this.#changed();
 		});
 	}
+
 	async #selectAuth(action: "key" | "oauth" | "logout") {
 		this.#clearCloseTimer();
 		const generation = this.#generation;
@@ -324,6 +342,7 @@ export class LoginPanel implements Component {
 			}
 		}
 	}
+
 	#handleKey(data: string) {
 		if (this.#step) {
 			const url = this.#step.url;
@@ -401,6 +420,7 @@ export class LoginPanel implements Component {
 			if (input.getValue().length > 4096) input.setValue(input.getValue().slice(0, 4096));
 		}
 	}
+
 	#backToList() {
 		const index = this.#visible().findIndex((row) => row.spec.id === this.#provider && row.group === this.#group);
 		if (index >= 0) this.#index = index;
@@ -408,6 +428,7 @@ export class LoginPanel implements Component {
 		this.#confirmingRemove = false;
 		this.#message = "";
 	}
+
 	async #toggleEnabled({ spec, group }: Row) {
 		if (group === "search") {
 			this.#message = isModelProvider(spec.id)
@@ -443,10 +464,12 @@ export class LoginPanel implements Component {
 			}
 		}
 	}
+
 	#clearCloseTimer() {
 		if (this.#closeTimer !== undefined) clearTimeout(this.#closeTimer);
 		this.#closeTimer = undefined;
 	}
+
 	#scheduleAutoClose(generation: number) {
 		this.#clearCloseTimer();
 		this.#closeTimer = setTimeout(() => {
@@ -454,6 +477,7 @@ export class LoginPanel implements Component {
 			if (generation === this.#generation && this.open) this.close();
 		}, this.#autoCloseMs);
 	}
+
 	async #apply(remove: boolean) {
 		const key = this.#input.getValue().trim();
 		if (!remove) {
@@ -491,6 +515,7 @@ export class LoginPanel implements Component {
 			}
 		}
 	}
+
 	#frame(rows: string[], help: string, width: number): string[] {
 		const body = Math.max(0, this.height - 1);
 		while (rows.length < body) rows.push("");
@@ -498,9 +523,11 @@ export class LoginPanel implements Component {
 			theme.panel(` ${truncateToWidth(line, Math.max(1, width - 2), "...", true)} `),
 		);
 	}
+
 	render(width: number): readonly string[] {
 		return this.#level === "list" ? this.#renderList(width) : this.#renderKey(width);
 	}
+
 	#renderList(width: number): string[] {
 		const w = Math.max(1, width - 2);
 		const items = this.#visible();
@@ -584,6 +611,7 @@ export class LoginPanel implements Component {
 				);
 		return this.#frame(rows, help, width);
 	}
+
 	#renderKey(width: number): string[] {
 		const state = this.#status;
 		const allRows = listRows(this.#custom);

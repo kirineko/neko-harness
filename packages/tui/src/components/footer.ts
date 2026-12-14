@@ -51,10 +51,13 @@ export class StatusFooter implements Component {
 	panelOpen = false;
 	onOpenAgents?: () => void;
 	#stats: FooterStats | undefined;
+
 	setStats(stats: FooterStats): void {
 		this.#stats = stats;
 	}
+
 	invalidate(): void {}
+
 	handleMouse(event: TuiMouseEvent) {
 		if (
 			!this.#stats?.subagentCount ||

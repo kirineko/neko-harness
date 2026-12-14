@@ -11,10 +11,12 @@ const image: ChatImage = {
 	height: 1,
 	bytes: 3,
 };
+
 const items: ChatItem[] = [
 	{ type: "user", key: "u1", id: 1, text: "hello", images: [image] },
 	{ type: "assistant", key: "a1", text: "hi there", thinking: "secret plan", note: null, order: 1 } as ChatItem,
 ];
+
 const snapshot = { sessionId: "s1", title: "My: chat", model: "m", cwd: "/w", items };
 const now = new Date(2026, 9, 14, 18, 30, 5);
 

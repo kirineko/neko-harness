@@ -127,6 +127,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
 }
 
 let server: NekoWebServer | undefined;
+
 const shutdown = installShutdown({
 	log: (message) => console.log(message),
 	exit: (code) => {

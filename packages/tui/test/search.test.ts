@@ -18,10 +18,12 @@ const status = (source: NekoCredentialState["statuses"][string]["source"]) => ({
 	environmentConfigured: source === "environment",
 	source,
 });
+
 const credentials = (
 	deepseek: NekoCredentialState["statuses"][string]["source"],
 	tavily: NekoCredentialState["statuses"][string]["source"] = "keyless",
 ): NekoCredentialState => ({ revision: 1, statuses: { deepseek: status(deepseek), tavily: status(tavily) } });
+
 const settings = (selected: NekoSearchSettingsState["selected"], revision = 1): NekoSearchSettingsState => ({
 	revision,
 	selected,

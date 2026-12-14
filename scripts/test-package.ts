@@ -46,24 +46,32 @@ function killWindowsTree(pid: number): void {
 }
 
 const root = resolve(import.meta.dirname, "..");
+
 await mkdir(join(root, "artifacts"), { recursive: true });
+
 // pnpm exposes its own entry point to scripts; going through it avoids a shell and the `.cmd` shim on Windows.
 const pnpm = process.env.npm_execpath;
+
 await run([...(pnpm ? [process.execPath, pnpm] : ["pnpm"]), "pack", "--pack-destination", "artifacts"], root);
+
 const archive = join(root, "artifacts", `neko-harness-${manifest.version}.tgz`);
+
 // GNU tar (Git for Windows) reads "D:\..." as host:path; pass a relative name and run inside artifacts/ instead.
 const tarCwd = join(root, "artifacts");
 const archiveName = `neko-harness-${manifest.version}.tgz`;
 const listing = await run(["tar", "-tzf", archiveName], tarCwd);
+
 const files = listing
 	.trim()
 	.split(/\r?\n/)
 	.filter((name) => !name.endsWith("/"));
+
 for (const file of files) {
 	if (!/^package\/(dist\/|package\.json$|README\.md$|LICENSE$)/.test(file)) {
 		throw new Error(`Unexpected published file: ${file}`);
 	}
 }
+
 for (const required of [
 	"dist/neko.js",
 	"dist/cli.js",
@@ -76,19 +84,25 @@ for (const required of [
 ]) {
 	if (!files.includes(`package/${required}`)) throw new Error(`Missing ${required}`);
 }
+
 const packed = JSON.parse(await run(["tar", "-xOf", archiveName, "package/package.json"], tarCwd));
+
 if (packed.private || packed.name !== "neko-harness" || packed.version !== manifest.version) {
 	throw new Error("Invalid published manifest");
 }
+
 if (Object.keys(packed.dependencies).some((name) => name.startsWith("@neko-harness/"))) {
 	throw new Error("Internal workspace dependency escaped into published package");
 }
+
 // The published package is installed with npm and runs on the Node that runs this script.
 const node = process.execPath;
+
 // Node cannot listen on a Unix socket path longer than the OS limit (104 bytes on macOS, 108 on Linux), and the
 // gateway socket lives under the storage directory. macOS's per-user tmpdir alone is ~50 bytes, so stay under /tmp.
 const temp = await mkdtemp(join(process.platform === "win32" ? tmpdir() : "/tmp", "neko-package-"));
 let web: ReturnType<typeof start> | undefined;
+
 try {
 	const prefix = join(temp, "prefix");
 	const installed = start(viaShell(["npm", "install", "-g", "--prefix", prefix, archive]), temp);

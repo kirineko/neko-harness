@@ -44,17 +44,21 @@ const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 class JobEntry {
 	readonly controller = new AbortController();
 	readonly buffer = new OutputBuffer();
+
 	/** True while `start` still waits for an early exit; an exit then is part of the start result, not a report. */
 	windowOpen = false;
+
 	/** Set synchronously with the decision not to report, so `start` knows to wait for that exit. */
 	suppressReport = false;
 	readonly exited: Promise<void>;
 	#resolve!: () => void;
+
 	constructor() {
 		this.exited = new Promise((resolve) => {
 			this.#resolve = resolve;
 		});
 	}
+
 	finish() {
 		this.#resolve();
 	}
@@ -63,9 +67,11 @@ class JobEntry {
 /** Processes live in memory only: a restart loses them, and no job command is ever re-run. */
 export class JobRegistry {
 	#entries = new Map<string, JobEntry>();
+
 	static key(conversationId: number, jobId: string) {
 		return `${conversationId}:${jobId}`;
 	}
+
 	ensure(conversationId: number, jobId: string): JobEntry {
 		const key = JobRegistry.key(conversationId, jobId);
 		let entry = this.#entries.get(key);
@@ -75,15 +81,19 @@ export class JobRegistry {
 		}
 		return entry;
 	}
+
 	get(conversationId: number, jobId: string) {
 		return this.#entries.get(JobRegistry.key(conversationId, jobId));
 	}
+
 	delete(conversationId: number, jobId: string) {
 		this.#entries.delete(JobRegistry.key(conversationId, jobId));
 	}
+
 	abortAll() {
 		for (const entry of this.#entries.values()) entry.controller.abort();
 	}
+
 	abortConversation(conversationId: number) {
 		for (const [key, entry] of this.#entries) if (key.startsWith(`${conversationId}:`)) entry.controller.abort();
 	}
@@ -251,6 +261,7 @@ const delay = (ms: number, signal?: AbortSignal) =>
 	});
 
 const action = StringEnum(["takeover", "start", "output", "stop", "list"]);
+
 const parameters = obj(
 	{
 		action,

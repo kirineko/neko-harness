@@ -13,6 +13,7 @@ import { sessionPickerItems } from "../src/workspace.ts";
 setActiveTheme("light");
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const submitPlan = (title: string, steps: string[]) =>
 	fauxAssistantMessage([fauxToolCall("submit_plan", { title, steps, note: "Keep it small." } as never)], {
 		stopReason: "toolUse",

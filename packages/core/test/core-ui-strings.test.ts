@@ -16,6 +16,7 @@ interface Sample {
 	text: string;
 	params?: Record<string, string>;
 }
+
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/core-ui-strings.json", import.meta.url), "utf8")) as {
 	status: Sample[];
 	systemRows: Sample[];

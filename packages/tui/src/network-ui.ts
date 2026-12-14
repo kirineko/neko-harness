@@ -46,16 +46,19 @@ const MODE_TEXT: Record<NetworkProxyMode, { label: PlainKey; description: PlainK
 	direct: { label: "network.mode.direct.label", description: "network.mode.direct.description" },
 	custom: { label: "network.mode.custom.label", description: "network.mode.custom.description" },
 };
+
 const MODE_SOURCE: Record<NekoNetworkProxyState["modeSource"], PlainKey> = {
 	default: "network.modeSource.default",
 	saved: "network.modeSource.saved",
 };
+
 const PROXY_SOURCE: Record<NekoNetworkProxyState["effective"]["source"], PlainKey> = {
 	environment: "network.source.environment",
 	system: "network.source.system",
 	saved: "network.source.saved",
 	none: "network.source.none",
 };
+
 const ERROR_CODE: Record<ProxyErrorCode, PlainKey> = {
 	"connection-refused": "network.errorCode.connection-refused",
 	timeout: "network.errorCode.timeout",
@@ -65,6 +68,7 @@ const ERROR_CODE: Record<ProxyErrorCode, PlainKey> = {
 	"proxy-unreachable": "network.errorCode.proxy-unreachable",
 	unknown: "network.errorCode.unknown",
 };
+
 const URL_PROBLEM: Record<ProxyUrlProblem, PlainKey> = {
 	empty: "network.error.url.empty",
 	invalid: "network.error.url.invalid",
@@ -77,7 +81,9 @@ const URL_PROBLEM: Record<ProxyUrlProblem, PlainKey> = {
 const BYPASS_PREVIEW = 6;
 
 type Field = "url" | "username" | "password" | "bypass";
+
 const FIELDS: readonly Field[] = ["url", "username", "password", "bypass"];
+
 const FIELD_LIMIT: Record<Field, number> = {
 	url: NETWORK_PROXY_LIMITS.urlChars,
 	username: NETWORK_PROXY_LIMITS.usernameChars,
@@ -336,7 +342,9 @@ class NetworkFormDetail implements PickerDetail {
 }
 
 type Action = "system" | "direct" | "custom" | "edit" | "test" | "reset";
+
 const ACTIONS: readonly Action[] = ["system", "direct", "custom", "edit", "test", "reset"];
+
 const isMode = (action: Action): action is NetworkProxyMode =>
 	action === "system" || action === "direct" || action === "custom";
 

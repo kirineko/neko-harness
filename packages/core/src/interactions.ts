@@ -34,14 +34,17 @@ export const PLAN_LIMITS = {
 } as const;
 
 export const TODO_STATUSES = ["pending", "in_progress", "completed"] as const;
+
 export type TodoStatus = (typeof TODO_STATUSES)[number];
 export type TodoItem = { id: string; text: string; status: TodoStatus };
 export type TodoList = { revision: number; items: TodoItem[] };
 
 export type QuestionOption = { id: string; label: string; description?: string; recommended?: boolean };
+
 /** Normalized `ask_user` arguments: omitted options/multiple/recommended equal their empty values. */
 export type QuestionArgs = { question: string; multiple: boolean; options: QuestionOption[] };
 export type QuestionStatus = "pending" | "answered" | "skipped" | "cancelled";
+
 /** `optionIds` follow the question's option order; `text` is the user's own words, `null` when absent. */
 export type QuestionAnswer = { optionIds: string[]; text: string | null };
 export type QuestionResponse = { kind: "answer"; optionIds?: string[]; text?: string } | { kind: "skip" };
@@ -62,6 +65,7 @@ export type QuestionRecord = {
 	createdAt: number;
 	settledAt: number | null;
 };
+
 /** Bounded entry of the pending list; the full record is read on demand. */
 export type QuestionSummary = {
 	id: number;
@@ -71,6 +75,7 @@ export type QuestionSummary = {
 	optionCount: number;
 	createdAt: number;
 };
+
 export type QuestionList = { revision: number; pending: QuestionSummary[] };
 
 export class InteractionInputError extends Error {
@@ -80,14 +85,18 @@ export class InteractionInputError extends Error {
 const encoder = new TextEncoder();
 export const jsonBytes = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 const blank = (text: string) => text.trim() === "";
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
+
 const fail = (message: string): never => {
 	throw new InteractionInputError(message);
 };
+
 function exactKeys(value: Record<string, unknown>, allowed: readonly string[], what: string): void {
 	for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${what} has an unknown field "${key}".`);
 }
+
 function text(value: unknown, what: string, max: number): string {
 	if (typeof value !== "string") return fail(`${what} must be a string.`);
 	if (blank(value)) return fail(`${what} must not be blank.`);
@@ -246,6 +255,7 @@ export const todoProgress = (items: readonly TodoItem[]) => ({
 
 /** What a user has entered for one question but not submitted yet; shared by every frontend. */
 export type QuestionDraft = { optionIds: string[]; text: string };
+
 export const emptyQuestionDraft = (): QuestionDraft => ({ optionIds: [], text: "" });
 
 /** Pick or unpick an option: a single-choice question swaps its one choice, a multiple one toggles. */
@@ -320,6 +330,7 @@ export type PlanRecord = {
 	createdAt: number;
 	settledAt: number | null;
 };
+
 /** `current` is the newest plan of the session, whatever its status; null before the first submission. */
 export type PlanView = { mode: PlanMode; revision: number; current: PlanRecord | null };
 

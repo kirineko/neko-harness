@@ -11,6 +11,7 @@ export const SOURCE_TONE_TEXT: Record<SourceTone, string> = {
 
 export const sourceButton =
 	"focus-neko rounded-lg border border-sakura-200 bg-surface px-3 py-1.5 text-sm text-ink-800 hover:bg-tianyi-50 disabled:opacity-50";
+
 export const primaryButton =
 	"focus-neko rounded-full bg-sakura-100 px-4 py-1.5 text-sm font-semibold text-sakura-800 disabled:opacity-50";
 

@@ -202,6 +202,7 @@ it("accepts a single file as path in find_files and search_text and explains unu
 		await rm(root, { recursive: true, force: true });
 	}
 }, 30_000);
+
 it("discovers ignored-aware paths and searches literal UTF-8/CRLF without modifying files", async () => {
 	const root = await mkdtemp(join(tmpdir(), "neko-agent-search-"));
 	const files = new WorkspaceFiles();

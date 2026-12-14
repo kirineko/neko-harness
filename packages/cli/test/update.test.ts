@@ -161,6 +161,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 		}
 	},
 );
+
 it("serializes update attempts and releases ownership", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-update-lock-")),
 		lock = join(dir, "lock");

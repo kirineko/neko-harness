@@ -6,12 +6,14 @@ import type { NekoContextSettingsPatch, NekoContextSettingsState } from "../src/
 import { getState, storeActions } from "../src/client/lib/store.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { ContextSettingsPanel } = await import("../src/client/components/context-settings-panel.tsx");
@@ -45,6 +47,7 @@ function state(
 }
 
 type Props = React.ComponentProps<typeof ContextSettingsPanel>;
+
 async function mount(props: Props) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -56,11 +59,15 @@ async function mount(props: Props) {
 		unmount: () => act(async () => root.unmount()),
 	};
 }
+
 const chip = (host: HTMLElement, row: string, id: string) =>
 	host.querySelector<HTMLButtonElement>(`[data-row="${row}"][data-chip="${id}"]`)!;
+
 const toggle = (host: HTMLElement, label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+
 const resetButton = (host: HTMLElement) =>
 	[...host.querySelectorAll("button")].find((item) => item.textContent === "全部恢复默认")!;
+
 const noop = async () => {};
 
 it("derives chips, current values and threshold markers", () => {

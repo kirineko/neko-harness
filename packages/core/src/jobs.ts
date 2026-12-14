@@ -25,6 +25,7 @@ export const JOB_LIMITS = {
 
 export type JobStatus = "running" | "exited" | "failed" | "stopped" | "lost";
 export type JobReason = "timeout" | "spawn-error" | "restart" | "aborted";
+
 /** Who asked for the stop; decides whether the session is told. Only `user` is reported. */
 export type JobStopOrigin = "model" | "user" | "archive";
 
@@ -48,6 +49,7 @@ export type JobRecord = {
 	totalBytes?: number;
 	reporterId?: number;
 };
+
 export type JobsState = { next: number; items: JobRecord[] };
 
 /** Session-level job list; forks start empty, as a process does not belong to a copy of the transcript. */

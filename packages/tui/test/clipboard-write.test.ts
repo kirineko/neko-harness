@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { copyToClipboard, OSC52_MAX_BASE64_LENGTH } from "../src/clipboard-write.ts";
 
 type Call = { command: string; args: readonly string[]; input: string };
+
 function harness(options: {
 	platform: NodeJS.Platform;
 	env?: NodeJS.ProcessEnv;

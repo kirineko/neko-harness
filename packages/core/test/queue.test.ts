@@ -11,11 +11,13 @@ import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { createNekoRuntime, projectChatView, QUEUED_PREVIEW_CHARS } from "../src/index.ts";
 
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-queue-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

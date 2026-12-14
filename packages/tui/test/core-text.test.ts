@@ -13,6 +13,7 @@ import { runFailureReason } from "../src/run-failure-ui.ts";
 import "./support/lang-en.ts";
 
 type Sample = { id: string; text: string; params?: Record<string, string> };
+
 const fixture = JSON.parse(
 	readFileSync(new URL("../../core/test/fixtures/core-ui-strings.json", import.meta.url), "utf8"),
 ) as {

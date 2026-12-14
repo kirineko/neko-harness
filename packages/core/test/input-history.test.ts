@@ -3,6 +3,7 @@ import { INPUT_HISTORY_LIMIT, promptHistory } from "../src/input-history.ts";
 import type { ChatItem } from "../src/projection.ts";
 
 let counter = 0;
+
 const user = (text: string, extra: Partial<Extract<ChatItem, { type: "user" }>> = {}): ChatItem => ({
 	type: "user",
 	key: `e${++counter}`,
@@ -10,6 +11,7 @@ const user = (text: string, extra: Partial<Extract<ChatItem, { type: "user" }>> 
 	text,
 	...extra,
 });
+
 const assistant = (): ChatItem => ({
 	type: "assistant",
 	key: `e${++counter}`,
@@ -20,6 +22,7 @@ const assistant = (): ChatItem => ({
 	errorMessage: null,
 	note: null,
 });
+
 const system = (text: string): ChatItem => ({ type: "system", key: `e${++counter}`, id: counter, text });
 
 it("returns user inputs newest first", () => {

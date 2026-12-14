@@ -13,23 +13,31 @@ type Models = ReturnType<typeof useNekoState>["models"];
 type Profile = WireRole["profile"];
 
 const card = "rounded-2xl border border-sakura-200 bg-surface p-5 shadow-soft";
+
 const field =
 	"focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-surface px-3 py-2 text-sm text-ink-900 disabled:opacity-60";
+
 const chip =
 	"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors peer-disabled:opacity-60";
+
 const secondary =
 	"focus-neko rounded-full border border-sakura-200 bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+
 const danger =
 	"focus-neko rounded-full border border-sakura-300 bg-surface px-3.5 py-1.5 text-xs font-medium text-sakura-800 hover:bg-sakura-50 disabled:opacity-50";
+
 const primary =
 	"btn-primary btn-lift focus-neko inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-sm font-semibold";
+
 const TONE = {
 	on: "bg-tianyi-50 text-tianyi-800",
 	off: "bg-ink-100 text-ink-600",
 	warn: "bg-sakura-100 text-sakura-900",
 	plain: "bg-ink-50 text-ink-600",
 };
+
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 const blank: WireRole = {
 	id: "",
 	version: "",

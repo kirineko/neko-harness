@@ -3,10 +3,13 @@ import { createGatewayConnection, type NekoGatewayConnection } from "./client-se
 import { observableLink } from "./link.ts";
 import { createUnixLink } from "./unix-link.ts";
 import { createWsLink } from "./ws-listener.ts";
+
 export type NekoGatewayAddress =
 	| { readonly transport: "unix"; readonly socketPath: string; readonly serverId: string }
 	| { readonly transport: "ws"; readonly url: string; readonly serverId: string };
+
 export type NekoGatewayClient = NekoGatewayConnection;
+
 export async function connectNekoGateway(
 	address: NekoGatewayAddress,
 	signal?: AbortSignal,

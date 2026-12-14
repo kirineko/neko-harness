@@ -9,8 +9,10 @@ export type SessionDisplay = {
 	/** Set on a session made by forking another one; absent on others and on a gateway that cannot tell. */
 	forkedFrom?: { sessionId: string; entryId: number };
 };
+
 /** Longest manual title in characters (code points); the server rejects longer ones, UIs show the limit. */
 export const MANUAL_TITLE_MAX_CHARS = 80;
+
 /**
  * A manual title as the server stores it (`normalizeManualTitle`: escape sequences dropped, control characters and
  * whitespace runs collapsed to one space), without Node-only code so a form can count the same characters before it
@@ -27,8 +29,10 @@ export function normalizeTitleInput(value: string): string {
 		.replace(/\s+/g, " ")
 		.trim();
 }
+
 export const sessionName = (session: Pick<SessionDisplay, "title" | "firstPromptPreview">, empty = "New session") =>
 	session.title || session.firstPromptPreview || empty;
+
 /**
  * The name of the session a fork came from, looked up in the visible sessions; `undefined` when the session is not a
  * fork or its source is not listed (archived), so callers show a bare fork marker instead.
@@ -41,16 +45,21 @@ export const forkSource = (
 	const source = session.forkedFrom && all.find((item) => item.id === session.forkedFrom!.sessionId);
 	return source ? sessionName(source, empty) : undefined;
 };
+
 export const messageTime = (session: Pick<SessionDisplay, "lastMessageAt" | "createdAt">) =>
 	session.lastMessageAt ?? session.createdAt;
+
 export const byMessage = (a: SessionDisplay, b: SessionDisplay) =>
 	messageTime(b) - messageTime(a) || Number(b.id) - Number(a.id);
+
 export const byVisited = (a: SessionDisplay, b: SessionDisplay) =>
 	b.lastUsedAt - a.lastUsedAt || Number(b.id) - Number(a.id);
+
 export const matchesSession = (session: SessionDisplay, query: string) =>
 	`${session.title} ${session.firstPromptPreview} ${session.id}`
 		.toLocaleLowerCase()
 		.includes(query.trim().toLocaleLowerCase());
+
 export function relativeTime(at: number, now: number, language: "zh" | "en" = "en"): string {
 	const minutes = Math.floor(Math.max(0, now - at) / 60_000);
 	if (minutes < 1) return language === "zh" ? "刚刚" : "now";

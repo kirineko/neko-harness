@@ -10,6 +10,7 @@ export type SubagentClient = {
 	stop: NekoSubagent["stop"];
 	decideApproval: NekoSubagent["decideApproval"];
 };
+
 /** JSON travels in bounded Chord RPC chunks; renderers receive the ordinary shared ChatView. */
 export function subagentClient(connect: () => NekoSubagent): SubagentClient {
 	let value: ChatView | undefined;

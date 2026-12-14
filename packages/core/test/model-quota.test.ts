@@ -34,9 +34,12 @@ const kimiLimit = {
 	window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
 	detail: { limit: "100", remaining: "43", resetTime: "2026-07-18T05:43:35Z" },
 };
+
 const fiveHours = { durationMs: 18_000_000, remainingPercent: 43, resetAt: Date.parse("2026-07-18T05:43:35Z") };
+
 const windowsOf = (quota: ReturnType<typeof parseKimiQuota>) =>
 	quota?.kind === "subscription" ? quota.windows : undefined;
+
 const week = 604_800_000;
 const month = 2_592_000_000;
 
@@ -144,6 +147,7 @@ const auth = {
 	accountId: "fixture-account",
 	isCurrent: async () => true,
 } as const;
+
 const signal = new AbortController().signal;
 
 it("queries only the three allow-listed providers and keeps every other id offline", async () => {

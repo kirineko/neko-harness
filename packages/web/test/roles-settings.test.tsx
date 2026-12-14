@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { NekoRoles } from "../src/client/lib/contract.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -12,6 +13,7 @@ Object.assign(globalThis, {
 	FormData: dom.window.FormData,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { storeActions } = await import("../src/client/lib/store.ts");
@@ -137,6 +139,7 @@ async function openProjectRole(read: ReturnType<typeof vi.fn>, change: ReturnTyp
 		},
 	};
 }
+
 const policy = { limit: 4, mode: "background", revision: 1, enabled: true };
 
 it("reads the roles once on mount and keeps the draft while trust changes", async () => {

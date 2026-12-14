@@ -25,7 +25,9 @@ async function until(test: () => Promise<boolean>) {
 	}
 	throw new Error("metadata timeout");
 }
+
 const model = { provider: "faux", modelId: "faux-1" };
+
 const doc = (runtime: Awaited<ReturnType<typeof createNekoRuntime>>, id = runtime.root.id) =>
 	runtime.harness.snapshot(SessionMetadataDoc, id, runtime.context);
 

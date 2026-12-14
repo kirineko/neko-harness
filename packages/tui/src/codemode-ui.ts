@@ -13,6 +13,7 @@ const MODE_TEXT: Record<CodemodeMode, { label: PlainKey; description: PlainKey }
 	on: { label: "codemode.mode.on", description: "codemode.mode.onDescription" },
 	only: { label: "codemode.mode.only", description: "codemode.mode.onlyDescription" },
 };
+
 const SOURCES = {
 	default: "context.source.default",
 	config: "context.source.config",

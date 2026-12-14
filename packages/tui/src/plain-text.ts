@@ -2,8 +2,10 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 /** Formatting controls that can reorder or hide text; shown as visible escapes so they cannot spoof other UI. */
 const SPOOFING = new Set([0x061c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0xfeff]);
+
 const isSpoofing = (code: number): boolean =>
 	SPOOFING.has(code) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+
 const isControl = (code: number): boolean => (code < 0x20 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f);
 
 /**

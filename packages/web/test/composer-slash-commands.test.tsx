@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -68,6 +69,7 @@ const baseSkills: readonly NekoSkillInfo[] = [
 ];
 
 let sessions = 0;
+
 async function mount(skills: readonly NekoSkillInfo[] = baseSkills) {
 	listSkillsImpl = async () => skills;
 	storeActions.setPhase("ready");

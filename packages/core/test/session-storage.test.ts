@@ -285,6 +285,7 @@ it("keeps excluded ancestors blocked, supports explicit closure, and excludes cu
 	rows[3]!.busy = true;
 	expect(planPurge(rows, { path: "hidden" }).ids).toEqual([3]);
 });
+
 it("propagates a child task to its owning session", async ({ onTestFinished }) => {
 	const dir = mkdtempSync(join(tmpdir(), "storage-"));
 	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));

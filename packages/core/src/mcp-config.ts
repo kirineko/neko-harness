@@ -26,9 +26,12 @@ import type { RenameWithRetryDeps } from "./rename-with-retry.ts";
 
 // Compile-time parity with @earendil-works/pi-mcp's McpProtocolMode (mcp-types.ts stays browser-safe).
 type AssertEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : never;
+
 const _MCP_PROTOCOL_PARITY: AssertEqual<McpProtocolMode, UpstreamMcpProtocolMode> = true;
 const _MCP_PROTOCOLS_CHECK: readonly UpstreamMcpProtocolMode[] = MCP_PROTOCOLS;
+
 void _MCP_PROTOCOL_PARITY;
+
 void _MCP_PROTOCOLS_CHECK;
 
 export const DEFAULT_MCP_CONFIG_PATH = join(homedir(), ".neko", "mcp.json");

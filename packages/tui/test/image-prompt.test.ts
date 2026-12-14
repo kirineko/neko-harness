@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { UserMessageComponent } from "../src/components/user-message.ts";
 
 const prompt = { version: 3, text: `${"Saved image prompt.\n".repeat(40)}END OF SAVED PROMPT` };
+
 it("marks image prompts, toggles their full saved text and keeps ordinary text visible", () => {
 	const component = new UserMessageComponent("", undefined, prompt);
 	for (const width of [60, 80]) {

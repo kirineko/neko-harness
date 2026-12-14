@@ -4,6 +4,7 @@ import { useT } from "../lib/i18n/index.ts";
 import { Icon } from "./primitives";
 
 type CopyState = "idle" | "copied" | "failed";
+
 const STATUS_MS = 1500;
 
 /**

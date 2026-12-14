@@ -10,6 +10,7 @@ import { createNekoRuntime, DEFAULT_MODEL, type NekoModelRef } from "../src/runt
 
 const dirs: string[] = [];
 const saved = new Map<string, string | undefined>();
+
 beforeEach(() => {
 	for (const spec of MODEL_PROVIDERS) {
 		for (const name of providerEnvVars(spec)) {
@@ -18,6 +19,7 @@ beforeEach(() => {
 		}
 	}
 });
+
 afterEach(async () => {
 	for (const [name, value] of saved) {
 		if (value === undefined) delete process.env[name];

@@ -78,6 +78,7 @@ const invalidArguments: Record<string, string>[] = [
 	{ action: "create", type: "explore", agentId: "agent-2", title: "Mixed fields", task: "Inspect" },
 	{ action: "list", task: "Unexpected task" },
 ];
+
 it.each(invalidArguments)("rejects invalid action fields before creating a child: %j", async (args) => {
 	const faux = fauxProvider();
 	faux.setResponses([
@@ -105,6 +106,7 @@ it.each(invalidArguments)("rejects invalid action fields before creating a child
 });
 
 type JsonSchema = Record<string, unknown>;
+
 /** Moonshot rejects a property whose schema names no type, whether it is a plain enum or a union without one. */
 function untypedProperties(schema: unknown, path: string): string[] {
 	if (schema === null || typeof schema !== "object") return [];

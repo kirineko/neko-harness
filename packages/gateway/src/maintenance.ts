@@ -3,19 +3,24 @@ import { invalid } from "@earendil-works/chord";
 /** One gate per generation. A retired generation can never admit another call. */
 export class MaintenanceGate {
 	readonly #onFatal: (cause: unknown) => void;
+
 	constructor(onFatal: (cause: unknown) => void) {
 		this.#onFatal = onFatal;
 	}
+
 	#calls = new Set<Promise<unknown>>();
 	#locked = false;
 	#retired = false;
 	#operation: Promise<unknown> | undefined;
+
 	get busy() {
 		return this.#locked;
 	}
+
 	async drain() {
 		await this.#operation?.catch(() => {});
 	}
+
 	run<T>(action: () => Promise<T>): Promise<T> {
 		if (this.#locked) return Promise.reject(invalid("args", "STORAGE_BUSY"));
 		const result = Promise.resolve().then(action);
@@ -24,6 +29,7 @@ export class MaintenanceGate {
 		void result.then(release, release);
 		return result;
 	}
+
 	// Chord factories are synchronous. Leave state members untouched and count method calls.
 	guard<T extends object>(host: T): T {
 		return new Proxy(host, {
@@ -46,6 +52,7 @@ export class MaintenanceGate {
 			},
 		});
 	}
+
 	async maintain<T>(
 		check: () => Promise<void>,
 		close: () => Promise<void>,

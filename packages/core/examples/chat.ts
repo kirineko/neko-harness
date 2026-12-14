@@ -5,6 +5,7 @@ import { createNekoRuntime } from "../src/index.ts";
 
 const question = "1+1等于几？";
 const runtime = await createNekoRuntime();
+
 try {
 	const submission = await runtime.submit(question);
 	const answer = await runtime.waitAnswer(submission);

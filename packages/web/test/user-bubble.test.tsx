@@ -4,7 +4,9 @@ import * as React from "react";
 import { afterEach, expect, it } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 dom.window.HTMLElement.prototype.scrollTo = () => {};
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -23,6 +25,7 @@ const { MessageList } = await import("../src/client/components/message-list.tsx"
 const { ImageGallery } = await import("../src/client/components/image-gallery.tsx");
 
 const roots: { unmount(): void }[] = [];
+
 afterEach(() => {
 	act(() => {
 		for (const root of roots.splice(0)) root.unmount();

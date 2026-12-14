@@ -5,8 +5,11 @@ import { expect, it } from "vitest";
 import { imagePrompt, prepareImage } from "../src/images.ts";
 
 const models = createModels();
+
 models.setProvider(deepseekProvider());
+
 const flash = models.getModel("deepseek", "deepseek-flash")!;
+
 it("decodes, resizes, preserves alpha and enforces declared capability", async () => {
 	for (const format of ["png", "jpeg", "webp"] as const) {
 		const input = await sharp({

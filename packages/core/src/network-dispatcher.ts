@@ -14,6 +14,7 @@ import { readSystemProxy } from "./system-proxy.ts";
 
 /** Node's 250 ms default can cut off valid connection attempts on high-latency routes. */
 const CONNECT_ATTEMPT_TIMEOUT_MS = 2_000;
+
 /** The status shown to the user changes at most this often while a broken proxy fails every request. */
 const DEFAULT_NOTIFY_INTERVAL_MS = 1_000;
 
@@ -82,6 +83,7 @@ export class RoutingDispatcher extends undici.Dispatcher {
 	readonly #direct = createDirectAgent();
 	readonly #listeners = new Set<ProxyProblemListener>();
 	readonly #notifyIntervalMs: number;
+
 	/** Agents of earlier plans that are still finishing their in-flight requests. */
 	readonly #retired = new Set<undici.ProxyAgent>();
 	#active: Active;
@@ -145,6 +147,7 @@ export class RoutingDispatcher extends undici.Dispatcher {
 
 	override close(callback: () => void): void;
 	override close(): Promise<void>;
+
 	override close(callback?: () => void): Promise<void> | void {
 		return this.#finish(callback, (dispatcher) => dispatcher.close());
 	}
@@ -153,6 +156,7 @@ export class RoutingDispatcher extends undici.Dispatcher {
 	override destroy(callback: () => void): void;
 	override destroy(error: Error | null): Promise<void>;
 	override destroy(): Promise<void>;
+
 	override destroy(first?: Error | null | (() => void), second?: () => void): Promise<void> | void {
 		const callback = typeof first === "function" ? first : second;
 		const error = typeof first === "function" ? null : (first ?? null);

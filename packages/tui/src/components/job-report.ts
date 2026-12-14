@@ -14,22 +14,27 @@ export class JobReportNotice extends Container {
 	#raw: string;
 	#expanded = false;
 	readonly #text = new Text("", 1, 0);
+
 	constructor(text: string) {
 		super();
 		this.#raw = text;
 		this.addChild(new MouseRegion(this.#text, (event: TuiMouseEvent) => this.#onClick(event)));
 	}
+
 	setText(text: string): void {
 		this.#raw = text;
 	}
+
 	setExpanded(expanded: boolean): void {
 		this.#expanded = expanded;
 	}
+
 	#onClick(event: TuiMouseEvent): { handled: boolean } | undefined {
 		if (event.type !== "click" || event.button !== "left") return undefined;
 		this.#expanded = !this.#expanded;
 		return { handled: true };
 	}
+
 	override render(width: number): readonly string[] {
 		const { head, command, output } = splitJobReport(this.#raw);
 		let text = theme.dim(sanitizeOutput(head));

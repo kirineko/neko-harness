@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NekoCredentialState, NekoCustomProvidersState } from "../src/client/lib/contract.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/settings" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -13,10 +14,13 @@ Object.assign(globalThis, {
 	HTMLDialogElement: dom.window.HTMLDialogElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const dialog = dom.window.HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+
 dialog.showModal ??= function (this: HTMLDialogElement) {
 	this.setAttribute("open", "");
 };
+
 dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
@@ -26,6 +30,7 @@ const removeCalls: string[] = [];
 const enableCalls: unknown[][] = [];
 const rawCalls: string[] = [];
 const discoverCalls: unknown[] = [];
+
 const discoverResult = {
 	models: [
 		{ id: "qwen2.5-coder:32b", contextWindow: 32768 },
@@ -61,6 +66,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		},
 	},
 }));
+
 vi.doMock("@tanstack/react-router", () => ({
 	Link: ({ to, children, ...rest }: { to: string; children?: React.ReactNode } & Record<string, unknown>) =>
 		React.createElement("a", { href: to, ...rest }, children),

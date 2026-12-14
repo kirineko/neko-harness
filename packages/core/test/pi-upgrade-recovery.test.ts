@@ -226,6 +226,7 @@ function executionProbe(commands: string[]) {
 		],
 	});
 }
+
 it.each(["allow_once", "deny"] as const)(
 	"resumes a current Codemode approval after restart (%s)",
 	async (decision) => {

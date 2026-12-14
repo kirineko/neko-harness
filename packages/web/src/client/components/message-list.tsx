@@ -24,6 +24,7 @@ import { ThinkingBlock } from "./thinking";
 const BOTTOM_THRESHOLD = 48;
 
 type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
 const taskStatus = (t: Translate, status: TaskStatus): string => t(`task.status.${status}`);
 
 const WHALE_FILLS: Readonly<Record<string, string>> = {

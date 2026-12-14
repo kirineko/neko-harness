@@ -103,6 +103,7 @@ it("scopes Web discovery to its launch directory while reusing another workspace
 		await cleanup(target);
 	}
 });
+
 it("navigates, creates and archives only within the selected workspace", async () => {
 	const target = await makeGateway();
 	const dir = await realpath(target.dir);
@@ -161,6 +162,7 @@ it("navigates, creates and archives only within the selected workspace", async (
 		await cleanup(target);
 	}
 });
+
 it("orders only matching workspaces by activity and stable id", () => {
 	expect(
 		workspaceSessions(

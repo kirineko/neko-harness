@@ -11,6 +11,7 @@ import {
 } from "../src/client/lib/desktop-chrome.ts";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -22,6 +23,7 @@ Object.assign(globalThis, {
 });
 
 let isMobileViewport = false;
+
 Object.defineProperty(window, "matchMedia", {
 	writable: true,
 	configurable: true,

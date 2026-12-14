@@ -35,6 +35,7 @@ const models = [
 ];
 
 const text = (panel: PickerPanel, width = 100) => panel.render(width).map(stripTerminalSequences).join("\n");
+
 async function openModels(current = { provider: "deepseek", modelId: "deepseek-flash" }) {
 	const picked: string[] = [];
 	let closed = 0;
@@ -53,6 +54,7 @@ async function openModels(current = { provider: "deepseek", modelId: "deepseek-f
 	);
 	return { panel, picked, closed: () => closed };
 }
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 it("keeps the vendor prefix and drops only the provider", () => {

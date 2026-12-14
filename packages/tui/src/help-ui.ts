@@ -224,12 +224,15 @@ export class HelpDetail implements PickerDetail {
 	#offset = 0;
 	#max = 0;
 	#page = 1;
+
 	get help() {
 		return shortcutHints(["↑↓/Wheel", t("action.scroll")], ["PgUp/PgDn", t("action.page")], ["Esc", t("action.close")]);
 	}
+
 	scroll(delta: number) {
 		this.#offset = Math.max(0, Math.min(this.#max, this.#offset + delta));
 	}
+
 	handleKey(data: string): boolean {
 		if (matchesKey(data, "up")) this.scroll(-1);
 		else if (matchesKey(data, "down")) this.scroll(1);
@@ -238,6 +241,7 @@ export class HelpDetail implements PickerDetail {
 		else return false;
 		return true;
 	}
+
 	lines(width: number, height: number): readonly string[] {
 		const rows = helpLines().flatMap((line) => wrapTextWithAnsi(line, width));
 		this.#max = Math.max(0, rows.length - height);

@@ -2,6 +2,7 @@ import { en } from "./en.ts";
 import { type MessageKey, zh } from "./zh.ts";
 
 export type Language = "zh" | "en";
+
 export type { MessageKey };
 
 export const LANGUAGES: readonly Language[] = ["zh", "en"];
@@ -12,7 +13,9 @@ export type MessageParams = Readonly<Record<string, string | number>>;
 type Placeholders<S extends string> = S extends `${string}{${infer Name}}${infer Rest}`
 	? Name | Placeholders<Rest>
 	: never;
+
 type ParamNames<K extends MessageKey> = Placeholders<(typeof zh)[K]>;
+
 type ParamsArg<K extends MessageKey> = [ParamNames<K>] extends [never]
 	? []
 	: [params: { readonly [N in ParamNames<K>]: string | number }];

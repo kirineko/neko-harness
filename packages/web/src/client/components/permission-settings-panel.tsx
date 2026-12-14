@@ -18,6 +18,7 @@ const SOURCE_TEXT: Record<NekoPermissionSettingsState["source"], PlainKey> = {
 	config: "context.source.config",
 	saved: "context.source.saved",
 };
+
 const PRESET_LABEL: Record<(typeof PRESET_DENY_RULES)[number]["id"], PlainKey> = {
 	protected_env: "settings.permissions.preset.protected_env",
 	edit_env: "settings.permissions.preset.edit_env",

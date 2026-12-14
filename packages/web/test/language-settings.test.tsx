@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 const dom = new JSDOM("<!doctype html><html lang='zh-CN'><head></head><body></body></html>", {
 	url: "http://localhost/",
 });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,6 +15,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -22,9 +24,11 @@ dom.window.matchMedia ??= (() => ({
 
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
+
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } = await import(
 	"@tanstack/react-router"
 );
+
 const { SettingsLanguagePage } = await import("../src/client/pages/settings-language-page.tsx");
 const { translator } = await import("../src/client/lib/i18n/index.ts");
 const { LANGUAGE_KEY, languageStore } = await import("../src/client/lib/language.ts");
@@ -55,6 +59,7 @@ async function mountPage() {
 
 const radio = (host: HTMLElement, value: string) =>
 	host.querySelector<HTMLInputElement>(`input[type="radio"][name="ui-language"][value="${value}"]`)!;
+
 const navLinks = (host: HTMLElement, label: string) => [...host.querySelectorAll(`nav[aria-label='${label}'] a`)];
 
 beforeEach(() => {

@@ -17,11 +17,13 @@ import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { createNekoRuntime } from "../src/index.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-prompt-e2e-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

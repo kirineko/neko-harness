@@ -21,6 +21,7 @@ const entry: Delegation = {
 	status: "completed",
 	report: "report",
 };
+
 const view: ChatView = {
 	model: "faux",
 	agent: { model: null, thinkingLevel: "off" },
@@ -78,6 +79,7 @@ const view: ChatView = {
 		},
 	],
 };
+
 it("reuses full transcript components, preserves expansion on reopen, and releases subscriptions", async () => {
 	let live: (value: ChatView) => void = () => {};
 	let holds = 0;

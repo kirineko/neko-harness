@@ -14,6 +14,7 @@ export const QUOTA_FAILURES = [
 	"expired",
 	"unsupported",
 ] as const;
+
 export type QuotaFailure = (typeof QUOTA_FAILURES)[number];
 
 /** Where a user reads quota that this app cannot, for a login whose service has no usage API for it. */

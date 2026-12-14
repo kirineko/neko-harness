@@ -1,5 +1,7 @@
 import { IMAGE_LIMITS } from "@neko-harness/core";
+
 export const IMAGE_CHUNK_BYTES = 256 * 1024;
+
 type Upload = {
 	name: string;
 	mimeType: string;
@@ -9,14 +11,17 @@ type Upload = {
 	ready: boolean;
 	expires: number;
 };
+
 /** Attachment-local ownership; disconnect disposes only this client's staging data. */
 export class ImageUploads {
 	#uploads = new Map<string, Upload>();
 	#closed = false;
 	#timer = setInterval(() => this.expire(), 60_000).unref();
+
 	private expire() {
 		for (const [id, u] of this.#uploads) if (u.expires < Date.now()) this.#uploads.delete(id);
 	}
+
 	begin(input: { name: string; mimeType: string; size: number }): string {
 		if (this.#closed) throw new Error("Image attachment is closed");
 		this.expire();
@@ -42,12 +47,14 @@ export class ImageUploads {
 		});
 		return id;
 	}
+
 	private get(id: string) {
 		this.expire();
 		const u = this.#uploads.get(id);
 		if (!u) throw new Error("Image upload expired; add the image again");
 		return u;
 	}
+
 	append(input: { id: string; offset: number; data: string }): void {
 		const u = this.get(input.id);
 		if (
@@ -68,11 +75,13 @@ export class ImageUploads {
 		u.received += bytes.length;
 		u.expires = Date.now() + 15 * 60_000;
 	}
+
 	finish(id: string): void {
 		const u = this.get(id);
 		if (u.received !== u.size) throw new Error("Incomplete image upload");
 		u.ready = true;
 	}
+
 	resolve(ids: readonly string[]) {
 		if (ids.length > IMAGE_LIMITS.maxCount || new Set(ids).size !== ids.length)
 			throw new Error("At most four distinct images per message");
@@ -87,6 +96,7 @@ export class ImageUploads {
 			content: { type: "image" as const, mimeType: u.mimeType, data: Buffer.concat(u.chunks).toString("base64") },
 		}));
 	}
+
 	read(id: string, offset: number) {
 		const u = this.get(id);
 		if (!u.ready || !Number.isSafeInteger(offset) || offset < 0 || offset > u.size)
@@ -99,9 +109,11 @@ export class ImageUploads {
 			mimeType: u.mimeType,
 		};
 	}
+
 	release(id: string) {
 		this.#uploads.delete(id);
 	}
+
 	close() {
 		this.#closed = true;
 		clearInterval(this.#timer);

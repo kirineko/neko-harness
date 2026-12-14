@@ -12,7 +12,9 @@ import { chatView } from "./support/interaction-fixtures.ts";
 const dom = new JSDOM("<!doctype html><html><head><title>neko.harness</title></head><body></body></html>", {
 	url: "http://localhost/",
 });
+
 let viewportWidth = 1440;
+
 Object.assign(dom.window, {
 	matchMedia: (query: string) => {
 		const max = /max-width:\s*(\d+)px/.exec(query);
@@ -24,7 +26,9 @@ Object.assign(dom.window, {
 		};
 	},
 });
+
 Object.assign(dom.window.HTMLElement.prototype, { scrollTo: () => {} });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -42,9 +46,11 @@ type Handlers = {
 	changes(): Promise<WireChangeList>;
 	change(path: string): Promise<WireChangeDetail | null>;
 };
+
 const calls = { dir: [] as string[], file: [] as string[], changes: 0, change: [] as string[] };
 let handlers: Handlers;
 let seenSignals: { path: string; signal?: AbortSignal }[] = [];
+
 const workspace = {
 	supported: true,
 	summary: () => undefined,
@@ -66,6 +72,7 @@ const workspace = {
 		return handlers.change(path);
 	},
 };
+
 const job = {
 	jobId: "job-1",
 	title: "build",
@@ -77,6 +84,7 @@ const job = {
 	exitCode: 0,
 	outputBytes: 0,
 };
+
 const subagent = {
 	agentId: "agent-9",
 	parentId: 1,
@@ -91,6 +99,7 @@ const subagent = {
 	approvalCount: 0,
 	createdAt: 1,
 };
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async () => {},
@@ -120,6 +129,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 	},
 	reportError: () => {},
 }));
+
 vi.doMock("@tanstack/react-router", () => ({
 	Link: (props: { to: string; className?: string; children?: React.ReactNode }) =>
 		React.createElement("a", { href: props.to, className: props.className }, props.children),
@@ -137,6 +147,7 @@ const entry = (path: string, kind: "file" | "directory" | "symlink" = "file", ex
 	kind,
 	...extra,
 });
+
 const tree: Record<string, ReturnType<typeof entry>[]> = {
 	"": [
 		entry("docs", "directory"),
@@ -151,7 +162,9 @@ const tree: Record<string, ReturnType<typeof entry>[]> = {
 	"src/ui": [entry("src/ui/button.tsx")],
 	docs: [],
 };
+
 const TS_SOURCE = "const answer = 42;\nexport function run(): number {\n\treturn answer;\n}\n";
+
 const text = (path: string, content: string, over: Partial<WireWorkspaceFile> = {}): WireWorkspaceFile => ({
 	path,
 	size: content.length,
@@ -161,6 +174,7 @@ const text = (path: string, content: string, over: Partial<WireWorkspaceFile> = 
 	truncated: false,
 	...over,
 });
+
 const files: Record<string, WireWorkspaceFile> = {
 	"README.md": text("README.md", "# Title\n\nHello\n"),
 	"src/main.ts": text("src/main.ts", TS_SOURCE),
@@ -169,6 +183,7 @@ const files: Record<string, WireWorkspaceFile> = {
 	"logo.png": { path: "logo.png", size: 2048, mtimeMs: 1, kind: "binary", truncated: false },
 	"big.log": text("big.log", "line one\nline two\n", { size: 3 * 1024 * 1024, truncated: true }),
 };
+
 function defaults(): Handlers {
 	return {
 		dir: async (path) => ({ path, entries: tree[path] ?? [], limited: false, incomplete: false }),
@@ -181,11 +196,14 @@ function defaults(): Handlers {
 		change: async () => null,
 	};
 }
+
 const abortable = <T,>(signal?: AbortSignal) =>
 	new Promise<T>((_resolve, reject) => {
 		signal?.addEventListener("abort", () => reject(new Error("aborted")));
 	});
+
 const summary = (revision: number, count = 0) => ({ revision, files: count, added: 0, removed: 0 });
+
 const op = (seq: number, over: Partial<WireChangeDetail["ops"][number]> = {}) => ({
 	seq,
 	agent: "main",
@@ -198,6 +216,7 @@ const op = (seq: number, over: Partial<WireChangeDetail["ops"][number]> = {}) =>
 });
 
 let sessions = 0;
+
 function connect(init: Parameters<typeof chatView>[0]) {
 	const id = `ws-session-${++sessions}`;
 	act(() => {
@@ -209,11 +228,14 @@ function connect(init: Parameters<typeof chatView>[0]) {
 	});
 	return id;
 }
+
 const setView = (init: Parameters<typeof chatView>[0]) => act(async () => storeActions.setView(chatView(init)));
 const mounted: { unmount(): void }[] = [];
+
 const flush = async () => {
 	for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 };
+
 async function mount() {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -223,33 +245,41 @@ async function mount() {
 	await flush();
 	return host;
 }
+
 const click = async (el: Element | null | undefined) => {
 	await act(async () => void (el as HTMLElement).click());
 	await flush();
 };
+
 const key = async (el: Element, name: string) => {
 	await act(async () => {
 		el.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
 	});
 	await flush();
 };
+
 const entryButton = (host: ParentNode) => host.querySelector<HTMLButtonElement>("[data-workspace-entry]");
 const panel = (host: ParentNode, label = "工作区") => host.querySelector<HTMLElement>(`aside[aria-label="${label}"]`);
 const isOpen = (el: Element | null) => el !== null && !el.className.split(/\s+/).includes("hidden");
+
 const byText = (root: ParentNode | null, selector: string, label: string) =>
 	[...(root?.querySelectorAll<HTMLElement>(selector) ?? [])].find(
 		(el) => el.textContent?.trim() === label || el.getAttribute("aria-label") === label,
 	);
+
 const rows = (host: ParentNode) => [...host.querySelectorAll<HTMLElement>("[role=treeitem]")];
 const row = (host: ParentNode, path: string) => rows(host).find((r) => r.dataset.path === path)!;
 const rowPaths = (host: ParentNode) => rows(host).map((r) => r.dataset.path);
+
 const tab = (host: ParentNode, name: string) =>
 	[...host.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent?.startsWith(name))!;
+
 async function openWorkspace(host: ParentNode) {
 	entryButton(host)!.focus();
 	await click(entryButton(host));
 	return panel(host)!;
 }
+
 const code = (host: ParentNode) => host.querySelector<HTMLElement>("[data-testid=file-code]");
 const notice = (host: ParentNode) => host.querySelector<HTMLElement>("[data-testid=file-notice]");
 
@@ -263,6 +293,7 @@ beforeEach(() => {
 	seenSignals = [];
 	viewportWidth = 1440;
 });
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of mounted.splice(0)) root.unmount();

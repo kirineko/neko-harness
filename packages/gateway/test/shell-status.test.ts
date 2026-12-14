@@ -15,6 +15,7 @@ const FOUND: WindowsShellStatus = {
 	path: "C:\\Program Files\\Git\\bin\\bash.exe",
 	source: "auto",
 };
+
 const MISSING: WindowsShellStatus = {
 	kind: "missing",
 	reason: "not_found",

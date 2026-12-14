@@ -1,6 +1,7 @@
 import { type AutocompleteProvider, CombinedAutocompleteProvider, type SlashCommand } from "@earendil-works/pi-tui";
 import { type FileCandidates, mentionAt, mentionValue } from "@neko-harness/core/file-mentions";
 import { t } from "./i18n/index.ts";
+
 /** Native editor insertion/quoting, with gateway-backed @ enumeration. */
 export function fileCompletion(
 	commands: SlashCommand[],

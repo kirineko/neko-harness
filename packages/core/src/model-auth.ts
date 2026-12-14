@@ -17,6 +17,7 @@ export class ModelAuth {
 	readonly records: LoginStore;
 	readonly credentials: CredentialStore;
 	readonly #keys: CredentialStore;
+
 	constructor(storage: CredentialStore, keys = storage) {
 		this.records = loginStore(storage);
 		this.#keys = keys;
@@ -44,6 +45,7 @@ export class ModelAuth {
 			},
 		};
 	}
+
 	/** Host-only snapshot. Neither deriving it nor checking its generation takes the refresh lock. */
 	async quotaAuthorization(id: ModelLoginId, now = Date.now()) {
 		const record = await this.records.readLogin(id);
@@ -65,6 +67,7 @@ export class ModelAuth {
 			},
 		};
 	}
+
 	private async key(id: ModelLoginId) {
 		const saved = await this.#keys.read(id);
 		if (saved?.type === "api_key" && saved.key) return saved;
@@ -74,12 +77,14 @@ export class ModelAuth {
 		}
 		return undefined;
 	}
+
 	async select(id: ModelLoginId, mode: "key" | "oauth") {
 		await this.records.updateLogin(id, async (r) => {
 			if (mode === "oauth" ? !r.credential : !(await this.key(id))) throw new Error("Configure credentials first.");
 			return { ...r, mode, revision: r.revision + 1 };
 		});
 	}
+
 	async logout(id: ModelLoginId) {
 		await this.records.updateLogin(id, async ({ credential: _, ...r }) => ({ ...r, revision: r.revision + 1 }));
 	}

@@ -25,6 +25,7 @@ export function jobStatusText(job: JobLike, now: number): string {
 // CSI, OSC (BEL or ST terminated) and other two-character escapes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching terminal escape sequences is the point
 const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: dropping C0 controls other than \n and \t
 const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 

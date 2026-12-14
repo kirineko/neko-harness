@@ -23,6 +23,7 @@ const items = [
 		note: null,
 	},
 ] as ChatItem[];
+
 const source = (list: ChatItem[]) => ({
 	sessionId: "7",
 	title: "Chat: a/b",
@@ -31,6 +32,7 @@ const source = (list: ChatItem[]) => ({
 	exportedAt: new Date(2026, 9, 14, 8, 0, 0),
 	items: list,
 });
+
 async function inTempDir(run: (dir: string) => Promise<void>) {
 	const dir = await mkdtemp(join(tmpdir(), "neko-export-"));
 	try {

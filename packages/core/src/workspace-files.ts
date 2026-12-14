@@ -15,8 +15,10 @@ import { type WindowsShellResolver, type WindowsShellStatus, windowsShellMessage
 
 /** Bounds of the read-only workspace browser. */
 export const BROWSE_LIMITS = { children: 1000, readBytes: 512 * 1024 };
+
 export type DirEntry = { name: string; path: string; kind: "file" | "directory" | "symlink"; protected?: true };
 export type DirChildren = { path: string; entries: DirEntry[]; limited: boolean; incomplete: boolean };
+
 export type FileContent = {
 	path: string;
 	size: number;
@@ -28,6 +30,7 @@ export type FileContent = {
 };
 
 const ENV_TEMPLATE = /\.(example|sample|template)$/;
+
 /** Credential-looking files stay visible in the tree but their content is never served. */
 export function isProtectedPath(path: string): boolean {
 	const name = basename(path).toLowerCase();
@@ -47,6 +50,7 @@ export function relativeQuery(query: string): string {
 		throw new Error("Use a relative path inside the workspace.");
 	return query.replace(/^\.\//, "");
 }
+
 export async function workspaceTarget(root: string, path: string): Promise<string> {
 	const base = await realpath(root);
 	const target = await realpath(resolve(base, relativeQuery(path)));
@@ -68,6 +72,7 @@ export const FILE_CACHE_LIMITS = {
 	idleMs: 300_000,
 	concurrent: 2,
 };
+
 type Cached = {
 	base: string;
 	root: string;
@@ -85,10 +90,12 @@ type Cached = {
 /** Without a usable Git Bash on Windows, shell strings fail with a guiding error; argv commands and files still work. */
 class ShellUnavailableEnv extends LocalExecutionEnv {
 	readonly #message: string;
+
 	constructor(options: ConstructorParameters<typeof LocalExecutionEnv>[0], message: string) {
 		super(options);
 		this.#message = message;
 	}
+
 	override async exec(
 		command: string | readonly string[],
 		options: Parameters<LocalExecutionEnv["exec"]>[1],
@@ -125,6 +132,7 @@ export class WorkspaceFiles {
 	#timer: ReturnType<typeof setInterval>;
 	private limits: typeof FILE_CACHE_LIMITS;
 	readonly #shell: WindowsShellResolver | undefined;
+
 	constructor(limits = FILE_CACHE_LIMITS, shell?: WindowsShellResolver) {
 		this.limits = limits;
 		this.#shell = shell;
@@ -137,6 +145,7 @@ export class WorkspaceFiles {
 		);
 		this.#timer.unref();
 	}
+
 	get stats() {
 		const items = [...this.#cache.values()];
 		return {
@@ -203,6 +212,7 @@ export class WorkspaceFiles {
 		this.#connection ??= new Connection({ command: [localDaemon()] });
 		return this.#connection;
 	}
+
 	#discardConnection(connection: Connection) {
 		if (this.#connection !== connection) return;
 		this.#connection = undefined;
@@ -224,6 +234,7 @@ export class WorkspaceFiles {
 		this.#disposing.add(closing);
 		void closing.then(() => this.#disposing.delete(closing));
 	}
+
 	env(cwd: string) {
 		const options = {
 			connection: this.#open(),
@@ -236,6 +247,7 @@ export class WorkspaceFiles {
 		if (shell.kind === "found") return new LocalExecutionEnv({ ...options, shellPath: shell.path });
 		return new ShellUnavailableEnv(options, windowsShellMessage(shell));
 	}
+
 	async #ready() {
 		if (!this.#starting) {
 			const connection = this.#open();
@@ -271,12 +283,14 @@ export class WorkspaceFiles {
 		}
 		return this.#starting;
 	}
+
 	#drop(key: string, item: Cached) {
 		this.#cache.delete(key);
 		item.generation++;
 		item.controller?.abort();
 		this.#closeWatcher(item);
 	}
+
 	#disposeWatch(watch: WorkspaceWatch) {
 		watch.controller.abort();
 		if (watch.watcher) {
@@ -290,12 +304,14 @@ export class WorkspaceFiles {
 			this.#disposing.add(closing);
 		}
 	}
+
 	#maybeDisposeWatch(root: string, watch: WorkspaceWatch) {
 		if (!watch.users.size && !watch.holders.size) {
 			if (this.#watches.get(root) === watch) this.#watches.delete(root);
 			this.#disposeWatch(watch);
 		}
 	}
+
 	#closeWatcher(item: Cached) {
 		const watch = item.watch;
 		item.watch = undefined;
@@ -303,6 +319,7 @@ export class WorkspaceFiles {
 		watch.users.delete(item);
 		this.#maybeDisposeWatch(item.root, watch);
 	}
+
 	#ensureWatch(root: string, env: LocalExecutionEnv): WorkspaceWatch {
 		let watch = this.#watches.get(root);
 		if (!watch) {
@@ -357,6 +374,7 @@ export class WorkspaceFiles {
 		}
 		return watch;
 	}
+
 	async #watch(item: Cached, env: LocalExecutionEnv) {
 		const watch = this.#ensureWatch(item.root, env);
 		watch.users.add(item);
@@ -378,6 +396,7 @@ export class WorkspaceFiles {
 			this.#drop(...oldest);
 		}
 	}
+
 	async #scan(item: Cached): Promise<FileListing> {
 		const controller = new AbortController();
 		item.controller = controller;
@@ -436,6 +455,7 @@ export class WorkspaceFiles {
 			for (const wake of this.#waiting) wake();
 		}
 	}
+
 	async search(root: string, query: string, signal: AbortSignal): Promise<FileCandidates> {
 		signal.throwIfAborted();
 		if (this.#closed) throw new Error("File environment closed");
@@ -476,6 +496,7 @@ export class WorkspaceFiles {
 			return { entries: entries.slice(0, 100), limited: entries.length > 100, incomplete: listing.truncated };
 		});
 	}
+
 	/** Direct children of one workspace directory, from the same bounded listing that serves `search`. */
 	async children(root: string, dir: string, signal: AbortSignal): Promise<DirChildren> {
 		signal.throwIfAborted();
@@ -513,6 +534,7 @@ export class WorkspaceFiles {
 			};
 		});
 	}
+
 	/** Read one text file of the workspace, at most `BROWSE_LIMITS.readBytes` from its start. */
 	async read(root: string, path: string, signal: AbortSignal): Promise<FileContent> {
 		signal.throwIfAborted();
@@ -550,6 +572,7 @@ export class WorkspaceFiles {
 			await handle.close();
 		}
 	}
+
 	async #withListing<T>(
 		root: string,
 		base: string,
@@ -594,9 +617,11 @@ export class WorkspaceFiles {
 			this.#bound();
 		}
 	}
+
 	remove(root: string) {
 		for (const [key, item] of this.#cache) if (item.root === root) this.#drop(key, item);
 	}
+
 	close() {
 		this.#closing ??= (async () => {
 			this.#closed = true;
@@ -610,6 +635,7 @@ export class WorkspaceFiles {
 		return this.#closing;
 	}
 }
+
 /** Resolve the actual Git directory for a repo root, subdirectory workspace, or linked worktree. */
 async function resolveGitDir(root: string): Promise<string | null> {
 	let dir = root;

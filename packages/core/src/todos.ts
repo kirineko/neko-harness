@@ -46,6 +46,7 @@ const itemSchema = obj({
 	text: str({ minLength: 1, maxLength: TODO_LIMITS.textChars }),
 	status: StringEnum([...TODO_STATUSES]),
 });
+
 const parameters = obj({
 	action: StringEnum(["list", "replace"], { description: "list reads the list; replace overwrites it." }),
 	items: opt(
@@ -55,6 +56,7 @@ const parameters = obj({
 		}),
 	),
 });
+
 const structuredOutputSchema = obj({ revision: int({ minimum: 0 }), items: arr(itemSchema) });
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));

@@ -9,6 +9,7 @@ declare const NEKO_MIN_NODE: string;
 // Everything imported here must be free of third-party imports: an old Node fails on them before any check can run.
 const problem =
 	typeof NEKO_MIN_NODE === "undefined" ? undefined : unsupportedNode(process.versions.node, NEKO_MIN_NODE);
+
 if (problem) {
 	console.error(problem);
 	process.exitCode = 1;

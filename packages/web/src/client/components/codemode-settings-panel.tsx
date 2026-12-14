@@ -8,6 +8,7 @@ const MODE_TEXT: Record<CodemodeMode, { label: PlainKey; description: PlainKey }
 	on: { label: "codemode.mode.on.label", description: "codemode.mode.on.description" },
 	only: { label: "codemode.mode.only.label", description: "codemode.mode.only.description" },
 };
+
 const SOURCE_TEXT: Record<NekoCodemodeSettingsState["source"], PlainKey> = {
 	default: "context.source.default",
 	config: "context.source.config",

@@ -6,6 +6,7 @@ import type { NekoChat } from "../src/contract.ts";
 import { eventually, type MobileHarness, startMobileHarness } from "./mobile/harness.ts";
 
 type Attached = { subscriptionId: string; sessionId: string };
+
 type Question = {
 	id: number;
 	version: string;
@@ -18,16 +19,21 @@ const options = [
 	{ id: "my", label: "MySQL" },
 	{ id: "lite", label: "SQLite" },
 ];
+
 const ask = (args: Record<string, unknown>) =>
 	fauxAssistantMessage([fauxToolCall("ask_user", args as never)], { stopReason: "toolUse" });
+
 const todo = (items: Array<{ id: string; text: string; status: string }>) =>
 	fauxAssistantMessage([fauxToolCall("todo", { action: "replace", items } as never)], { stopReason: "toolUse" });
+
 const userTexts = (chat: NekoChat) =>
 	chat.view.value?.items.flatMap((item) => (item.type === "user" ? [item.text] : [])) ?? [];
+
 const assistantTexts = (chat: NekoChat) =>
 	chat.view.value?.items.flatMap((item) => (item.type === "assistant" && item.text ? [item.text] : [])) ?? [];
 
 let harness: MobileHarness | undefined;
+
 afterEach(async () => {
 	await harness?.close();
 	harness = undefined;

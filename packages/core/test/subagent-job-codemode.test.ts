@@ -9,9 +9,11 @@ import { createNekoRuntime } from "../src/runtime.ts";
 import { listDelegations } from "../src/subagents.ts";
 
 const dirs: string[] = [];
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
 	fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
 

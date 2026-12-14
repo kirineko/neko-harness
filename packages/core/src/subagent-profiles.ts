@@ -26,19 +26,24 @@ const schema = obj({
 	model: opt(obj({ provider: str({ minLength: 1 }), modelId: str({ minLength: 1 }) })),
 	thinking: opt(oneOf(["off", "minimal", "low", "medium", "high", "xhigh", "max"])),
 });
+
 const valid = compile(schema).check;
+
 export type Profile = Static<typeof schema>;
 export type RoleEntry = { id: string; profile: Profile; version: string; trusted: boolean };
 export type Policy = Pick<Orchestration, "enabled" | "mode" | "limit">;
+
 export type RoleChange = {
 	id: string;
 	version: string;
 	action: "save" | "delete" | "trust" | "revoke";
 	profile?: Profile;
 };
+
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const validName = /^[a-zA-Z0-9_-]{1,64}$/;
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
+
 function validate(input: unknown): Profile {
 	if (!valid(input)) throw new Error("Invalid role definition");
 	if (input.base !== "coder" && input.tools?.some((t) => !SUBAGENT_BASE_TOOLS[input.base].includes(t)))
@@ -47,6 +52,7 @@ function validate(input: unknown): Profile {
 		throw new Error("Main-only tool");
 	return input;
 }
+
 async function directory(root: string, project: boolean, create: boolean) {
 	if (create && !project) await mkdir(root, { recursive: true });
 	let dir = await realpath(root);
@@ -60,6 +66,7 @@ async function directory(root: string, project: boolean, create: boolean) {
 	}
 	return dir;
 }
+
 async function readRole(path: string) {
 	const stat = await lstat(path);
 	if (!stat.isFile() || stat.size > 65536) throw new Error("Unsafe role file");
@@ -69,20 +76,24 @@ async function readRole(path: string) {
 	const data = parse(match[1]!, { maxAliasCount: 0 });
 	return { profile: validate({ ...data, prompt: match[2] }), version: hash(source) };
 }
+
 export class RoleStore {
 	readonly home: string;
 	readonly harness: () => Harness;
 	readonly context: Context;
+
 	constructor(home: string, harness: () => Harness, context: Context) {
 		this.home = home;
 		this.harness = harness;
 		this.context = context;
 	}
+
 	async settings() {
 		const doc = await this.harness().snapshot(OrchestrationDoc, this.context);
 		const { enabled, mode, limit } = { ...ORCHESTRATION_DEFAULTS, ...doc };
 		return { enabled, mode, limit, revision: doc?.revision ?? 0 };
 	}
+
 	async policy(input: Policy, revision: number) {
 		if (!Number.isSafeInteger(input.limit) || input.limit < 1) throw new Error("Invalid concurrency");
 		await this.harness().commit(async (tx) => {
@@ -92,6 +103,7 @@ export class RoleStore {
 			await releaseAndWakeSlots(tx);
 		}, this.context);
 	}
+
 	async list(cwd?: string) {
 		const doc = await this.harness().snapshot(OrchestrationDoc, this.context);
 		const entries: RoleEntry[] = (Object.keys(ROLE_PROMPTS) as SubagentRole[]).map((base) => {
@@ -128,6 +140,7 @@ export class RoleStore {
 		}
 		return entries;
 	}
+
 	async change({ action, id, version, profile }: RoleChange, cwd?: string) {
 		const old = (await this.list(cwd)).find((r) => r.id === id);
 		if ((old?.version ?? "") !== version) throw new Error("Role changed, reload before saving");

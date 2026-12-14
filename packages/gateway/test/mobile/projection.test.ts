@@ -33,6 +33,7 @@ function baseView(items: Item[]): ChatView {
 }
 
 const user = (id: number, text = `问题 ${id}`): Item => ({ type: "user", key: `u-${id}`, id, text });
+
 const assistant = (id: number, text = `回答 ${id}`): Item => ({
 	type: "assistant",
 	key: `a-${id}`,
@@ -43,6 +44,7 @@ const assistant = (id: number, text = `回答 ${id}`): Item => ({
 	errorMessage: null,
 	note: null,
 });
+
 const tool = (callId: string, patch: Partial<Extract<Item, { type: "tool" }>> = {}): Item => ({
 	type: "tool",
 	key: `t-${callId}`,

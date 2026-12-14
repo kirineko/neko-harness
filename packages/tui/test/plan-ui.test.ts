@@ -42,6 +42,7 @@ const CTRL_C = "\x03";
 const ALT_UP = "\x1b[1;3A";
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const tick = async () => {
 	for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
@@ -57,6 +58,7 @@ const record = (version = "p1", extra: Partial<WirePlanRecord> = {}): WirePlanRe
 	settledAt: null,
 	...extra,
 });
+
 const viewOf = (current: WirePlanRecord | null, mode: "normal" | "plan" = "plan"): WirePlanView => ({
 	mode,
 	revision: 1,
@@ -71,6 +73,7 @@ type Fake = {
 	responds: Array<{ version: string; decision: WirePlanDecision }>;
 	respond: ((input: Fake["responds"][number]) => Promise<WirePlanRecord>) | undefined;
 };
+
 /** The first valid decision wins: a later respond returns the saved record unchanged. */
 function fake(...records: WireRecords): Fake {
 	const state: Fake = {
@@ -103,6 +106,7 @@ function fake(...records: WireRecords): Fake {
 	};
 	return state;
 }
+
 type WireRecords = WirePlanRecord[];
 
 function setup(...records: WirePlanRecord[]) {
@@ -128,7 +132,9 @@ function setup(...records: WirePlanRecord[]) {
 	dock.update(f.view);
 	return { dock, f, events };
 }
+
 const text = (dock: PlanDock, width = 80) => plain(dock.render(width));
+
 const type = (dock: PlanDock, value: string) => {
 	for (const char of value) dock.handleInput(char);
 };

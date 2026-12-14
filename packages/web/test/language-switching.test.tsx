@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView, plan, question } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html lang='zh-CN'><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -16,6 +17,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -24,6 +26,7 @@ dom.window.matchMedia ??= (() => ({
 
 const none = async () => {};
 let questionRecord: QuestionRecord = question();
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: none,
@@ -65,6 +68,7 @@ const store = languageStore();
 const CJK = /[\u3400-\u9fff\uff00-\uffef]/;
 
 const mounted: { unmount(): void }[] = [];
+
 async function mount(element: React.ReactElement) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -85,6 +89,7 @@ function visible(host: HTMLElement): string {
 const switchTo = (language: "zh" | "en") => act(async () => store.set(language));
 
 let sessions = 0;
+
 function connect(view: ReturnType<typeof chatView>, phase: "ready" | "reconnecting" = "ready") {
 	act(() => {
 		storeActions.setPhase(phase);

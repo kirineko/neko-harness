@@ -3,6 +3,7 @@ import { join, relative, sep } from "node:path";
 import { parseSync } from "rolldown/utils";
 
 const CJK = /[\u2e80-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/u;
+
 // Prose-like English: a word of two or more letters followed by whitespace and another word.
 const PROSE = /[A-Za-z]{2,}[ \t\n]+[A-Za-z]/;
 

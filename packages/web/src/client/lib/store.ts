@@ -103,6 +103,7 @@ let state: NekoState = {
 	retained: null,
 	notice: null,
 };
+
 const listeners = new Set<() => void>();
 
 function emit(next: NekoState): void {

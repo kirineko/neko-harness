@@ -4,6 +4,7 @@ import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -24,6 +25,7 @@ async function mount(element: React.ReactElement) {
 	await act(async () => root.render(element));
 	return { host, unmount: () => act(async () => root.unmount()) };
 }
+
 const buttons = (host: HTMLElement, label: string) =>
 	[...host.querySelectorAll("button")].filter((button) => button.textContent === label);
 

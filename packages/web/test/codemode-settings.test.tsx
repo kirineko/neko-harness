@@ -5,12 +5,14 @@ import type { NekoCodemodeSettingsState } from "../src/client/lib/contract.ts";
 import { getState, storeActions } from "../src/client/lib/store.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { CodemodeSettingsPanel } = await import("../src/client/components/codemode-settings-panel.tsx");
@@ -22,7 +24,9 @@ const state = (
 ): NekoCodemodeSettingsState => ({ revision, effective: { mode }, source });
 
 type Props = React.ComponentProps<typeof CodemodeSettingsPanel>;
+
 const noop = async () => {};
+
 async function mount(props: Props) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -34,8 +38,10 @@ async function mount(props: Props) {
 		unmount: () => act(async () => root.unmount()),
 	};
 }
+
 const radio = (host: HTMLElement, mode: string) =>
 	host.querySelector<HTMLInputElement>(`input[name="codemode-mode"][value="${mode}"]`)!;
+
 const resetButton = (host: HTMLElement) =>
 	[...host.querySelectorAll("button")].find((item) => item.textContent === "恢复默认")!;
 

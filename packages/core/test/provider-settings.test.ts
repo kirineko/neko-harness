@@ -32,6 +32,7 @@ import { listDelegations } from "../src/subagents.ts";
 
 const dirs: string[] = [];
 const saved = new Map<string, string | undefined>();
+
 beforeEach(() => {
 	for (const name of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID"]) {
 		saved.set(name, process.env[name]);
@@ -44,6 +45,7 @@ beforeEach(() => {
 		}
 	}
 });
+
 afterEach(async () => {
 	for (const [name, value] of saved) {
 		if (value === undefined) delete process.env[name];

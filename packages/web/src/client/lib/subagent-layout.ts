@@ -5,6 +5,7 @@
 export const SUBAGENT_COLLAPSED_KEY = "neko.subagentCollapsed";
 
 export const COLLAPSIBLE_AREAS = ["status", "notes", "jobs"] as const;
+
 export type CollapsibleArea = (typeof COLLAPSIBLE_AREAS)[number];
 export type Collapsed = Readonly<Record<CollapsibleArea, boolean>>;
 

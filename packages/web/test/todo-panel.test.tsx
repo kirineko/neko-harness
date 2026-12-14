@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -21,6 +22,7 @@ const { TopBar } = await import("../src/client/components/top-bar.tsx");
 const { storeActions } = await import("../src/client/lib/store.ts");
 
 type Todos = NonNullable<import("@neko-harness/core").ChatView["todos"]>;
+
 const list: Todos = {
 	revision: 5,
 	items: [
@@ -29,9 +31,11 @@ const list: Todos = {
 		{ id: "ship", text: "Ship it", status: "pending" },
 	],
 };
+
 const long = `${"A very long todo item that must wrap and stay readable. ".repeat(4)}<script>alert(1)</script> **x** [l](http://e)`;
 
 let sessions = 0;
+
 function connect(todos: Todos | null | undefined, phase: "ready" | "reconnecting" = "ready") {
 	const id = `todo-session-${++sessions}`;
 	storeActions.setPhase(phase);
@@ -51,6 +55,7 @@ function Harness({ initiallyOpen = false }: { initiallyOpen?: boolean }) {
 }
 
 const mounted: { unmount(): void }[] = [];
+
 async function mount(element: React.ReactElement = React.createElement(Harness)) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -59,6 +64,7 @@ async function mount(element: React.ReactElement = React.createElement(Harness))
 	await act(async () => root.render(element));
 	return { host, root };
 }
+
 const entry = (host: HTMLElement) => host.querySelector<HTMLButtonElement>("button[aria-controls]");
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
 
@@ -67,6 +73,7 @@ afterEach(async () => {
 		for (const root of mounted.splice(0)) root.unmount();
 	});
 });
+
 beforeEach(() => {
 	document.body.innerHTML = "";
 	storeActions.setView(null);

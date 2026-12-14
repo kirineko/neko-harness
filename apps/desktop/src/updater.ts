@@ -162,11 +162,13 @@ export class DesktopUpdater {
 	readonly #listeners = new Set<(snapshot: DesktopUpdateSnapshot) => void>();
 
 	#snapshot: DesktopUpdateSnapshot;
+
 	#availableEntry: {
 		readonly version: string;
 		readonly platform: DesktopPlatformKey;
 		readonly entry: LatestManifestPlatform;
 	} | null = null;
+
 	#checking: Promise<DesktopUpdateSnapshot> | null = null;
 	#updating = false;
 	#lastCheckedAt = 0;

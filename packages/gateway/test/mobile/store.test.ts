@@ -18,9 +18,11 @@ import {
 const IS_WINDOWS = process.platform === "win32";
 
 let dir: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-store-"));
 });
+
 afterEach(async () => {
 	await chmod(join(dir, "mobile"), 0o700).catch(() => undefined);
 	await rm(dir, { recursive: true, force: true });

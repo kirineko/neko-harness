@@ -12,6 +12,7 @@ const errors: string[] = [];
 if (!/^\d+\.\d+\.\d+$/.test(version)) errors.push(`package.json version "${version}" is not a stable X.Y.Z version`);
 
 const notes = `docs/releases/v${version}.md`;
+
 if (isRelease) {
 	const tag = process.env.GITHUB_REF_NAME ?? "";
 	if (tag !== `v${version}`) errors.push(`tag "${tag}" does not match package.json version (expected v${version})`);
@@ -30,4 +31,5 @@ if (errors.length > 0) {
 }
 
 console.log(`${isRelease ? "Release" : "Rehearsal"} preflight passed for ${version}`);
+
 if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);

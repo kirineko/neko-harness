@@ -18,6 +18,7 @@ export const CUSTOM_PROVIDER_APIS = [
 export type CustomProviderApi = (typeof CUSTOM_PROVIDER_APIS)[number];
 
 export const CUSTOM_PROVIDER_AUTH_MODES = ["api-key", "none"] as const;
+
 export type CustomProviderAuthMode = (typeof CUSTOM_PROVIDER_AUTH_MODES)[number];
 
 export type CustomModelInputModality = "text" | "image";
@@ -227,6 +228,7 @@ export const RESERVED_PI_IDS: readonly string[] = [
 	"radius",
 	"typesafe",
 ];
+
 /** Validate a custom provider id; returns an error message or `null` when valid. */
 export function validateCustomProviderId(id: string): string | null {
 	if (!PROVIDER_ID_PATTERN.test(id)) {

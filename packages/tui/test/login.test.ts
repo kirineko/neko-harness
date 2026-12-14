@@ -10,6 +10,7 @@ import { LoginPanel } from "../src/components/login.ts";
 import { createAppLayout } from "../src/layout.ts";
 
 type Status = NekoCredentialState["statuses"][string];
+
 const stateWith = (overrides: Record<string, Partial<Status>> = {}, revision = 1): NekoCredentialState => {
 	const statuses: Record<string, Status> = {};
 	for (const spec of MODEL_PROVIDERS)
@@ -23,12 +24,15 @@ const stateWith = (overrides: Record<string, Partial<Status>> = {}, revision = 1
 	for (const [id, patch] of Object.entries(overrides)) statuses[id] = { ...statuses[id]!, ...patch };
 	return { revision, statuses };
 };
+
 const emptyState = () => stateWith();
+
 const savedState = () =>
 	stateWith({
 		deepseek: { savedConfigured: true, environmentConfigured: true, source: "saved" },
 		tavily: { savedConfigured: true, source: "saved" },
 	});
+
 const options = (extra: Partial<ConstructorParameters<typeof LoginPanel>[0]> = {}) => ({
 	changed: () => {},
 	closed: () => {},
@@ -37,12 +41,15 @@ const options = (extra: Partial<ConstructorParameters<typeof LoginPanel>[0]> = {
 	toggle: async () => {},
 	...extra,
 });
+
 const text = (panel: LoginPanel, width = 80) => stripTerminalSequences(panel.render(width).join("\n"));
+
 /** Opens the key level of the provider matching the filter (or the first one) with Enter. */
 const openKey = (panel: LoginPanel, filter = "") => {
 	if (filter) panel.handleInput(filter);
 	panel.handleInput("\r");
 };
+
 const ESC = "\x1b";
 
 it("lists model providers then a separate web search group with state and source", () => {
@@ -429,6 +436,7 @@ it.each([
 		vi.useRealTimers();
 	}
 });
+
 it("emits a hardware cursor marker at the insertion point only when focused", () => {
 	const panel = new LoginPanel(options());
 	panel.show(emptyState(), () => () => {});

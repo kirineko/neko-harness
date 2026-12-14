@@ -14,6 +14,7 @@ const start = (...jobs: { command: string; title: string }[]) =>
 		jobs.map((job) => fauxToolCall("job", { action: "start", ...job })),
 		{ stopReason: "toolUse" },
 	);
+
 const text = (value: string) => fauxAssistantMessage([fauxText(value)]);
 
 /** Marker values are unique sleep durations, so `ps` can tell exactly which of our processes are alive. */

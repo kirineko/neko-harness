@@ -64,12 +64,15 @@ export class ApprovalDock {
 			.filter((item) => item.status === "pending" && !this.#settled.has(item.id))
 			.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
 	}
+
 	get visible(): boolean {
 		return this.#pending.length > 0;
 	}
+
 	get focused(): boolean {
 		return this.#pending.length > 0;
 	}
+
 	update(approvals: readonly ToolApproval[], decide?: ApprovalDecider) {
 		this.#items = [...approvals];
 		if (decide !== undefined) this.#decide = decide;
@@ -80,6 +83,7 @@ export class ApprovalDock {
 		this.#sync();
 		this.#changed();
 	}
+
 	close() {
 		this.#items = [];
 		this.#decide = undefined;
@@ -92,6 +96,7 @@ export class ApprovalDock {
 		this.#error = "";
 		this.#changed();
 	}
+
 	#ensureChoices(item: ToolApproval, resetIndex = false): SelectList {
 		const opts = optionsFor(item);
 		const key = `${item.id}:${getLanguage()}:${opts.map((o) => o.value).join(",")}`;
@@ -113,6 +118,7 @@ export class ApprovalDock {
 		this.#choiceCount = opts.length;
 		return list;
 	}
+
 	#sync() {
 		const pending = this.#pending;
 		const selected = pending.find((item) => item.id === this.#id) ?? pending[0];
@@ -125,6 +131,7 @@ export class ApprovalDock {
 		this.#reasonText = "";
 		if (selected) this.#ensureChoices(selected, true);
 	}
+
 	async #submit(decision: ApprovalDecision, reason?: string) {
 		const item = this.#pending.find((candidate) => candidate.id === this.#id);
 		if (!item || !this.#decide || this.#presented !== item.id || this.#busy.has(item.id)) return;
@@ -152,10 +159,12 @@ export class ApprovalDock {
 			this.#changed();
 		}
 	}
+
 	scroll(delta: number) {
 		this.#offset = Math.max(0, Math.min(this.#max, this.#offset + delta));
 		this.#changed();
 	}
+
 	handleInput(data: string): boolean {
 		if (!this.focused || matchesKey(data, "ctrl+c")) return false;
 		const item = this.#pending.find((candidate) => candidate.id === this.#id);
@@ -211,6 +220,7 @@ export class ApprovalDock {
 		this.#changed();
 		return true;
 	}
+
 	handleMouse(event: TuiMouseEvent) {
 		if (event.type === "wheel") {
 			this.scroll(event.wheelDelta ?? 0);
@@ -228,6 +238,7 @@ export class ApprovalDock {
 		}
 		return { handled: true };
 	}
+
 	render(width: number): readonly string[] {
 		if (!this.visible) return [];
 		const pending = this.#pending;
@@ -273,6 +284,7 @@ export class ApprovalDock {
 		);
 		return rows;
 	}
+
 	invalidate() {
 		this.#choices?.invalidate();
 	}

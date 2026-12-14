@@ -11,6 +11,7 @@ import { DARK_PALETTE, LIGHT_PALETTE, SLOT_NAMES, type SlotStyle, type ThemeSlot
 export type { ThemeSlotName } from "./palette.ts";
 
 export type ThemeMode = "light" | "dark";
+
 /** 主题偏好:明确明暗,或跟随终端(自动检测)。 */
 export type ThemePreference = ThemeMode | "auto";
 

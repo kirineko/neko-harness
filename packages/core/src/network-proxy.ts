@@ -37,8 +37,10 @@ import { readSystemProxy } from "./system-proxy.ts";
 
 /** Credential id of the proxy password. The colon keeps it apart from every provider id. */
 export const NETWORK_PROXY_CREDENTIAL_ID = "neko:network-proxy";
+
 /** How often `system` mode looks at the operating system's proxy settings again. */
 export const SYSTEM_PROXY_POLL_MS = 15_000;
+
 /** Each connectivity target gets this long. */
 export const NETWORK_TEST_TIMEOUT_MS = 5_000;
 
@@ -86,9 +88,7 @@ export type NetworkProxyServiceOptions = {
 };
 
 type CredentialChange =
-	| { readonly kind: "none" }
-	| { readonly kind: "set"; readonly value: string }
-	| { readonly kind: "clear" };
+	{ readonly kind: "none" } | { readonly kind: "set"; readonly value: string } | { readonly kind: "clear" };
 
 const IDLE_TEST: NetworkProxyTestState = { state: "idle", results: [] };
 
@@ -109,6 +109,7 @@ export class NetworkProxyService {
 	#credentialsUnavailable = false;
 	#checkedAt = 0;
 	#test: NetworkProxyTestState = IDLE_TEST;
+
 	/** Bumped whenever the effective settings change, so a test that started earlier can tell its result is stale. */
 	#generation = 0;
 	#testRun: Promise<void> | undefined;

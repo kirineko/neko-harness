@@ -11,17 +11,22 @@ export const MESSAGE_COLUMN_REM = 48;
 
 /** 右侧面板（工作区 / 后台任务 / 子 agent）共用的桌面宽度（px）；窄屏（≤1023px）为抽屉，不使用该宽度。 */
 export const SIDE_PANEL_WIDTH = { min: 320, max: 960, initial: 560, step: 24 } as const;
+
 /** 面板在任何视口下都不超过视口宽度的这一比例（与面板 className 的 max-w-[60vw] 对拍）。 */
 export const SIDE_PANEL_MAX_VIEWPORT = 0.6;
+
 export const clampSidePanelWidth = (width: number): number =>
 	Math.min(SIDE_PANEL_WIDTH.max, Math.max(SIDE_PANEL_WIDTH.min, Math.round(width)));
 
 /** 左侧会话栏的桌面宽度（px）；窄屏（≤768px）为抽屉，不使用该宽度。 */
 export const SIDEBAR_WIDTH = { min: 200, max: 440, initial: 280, step: 16 } as const;
+
 /** 左侧会话栏在任何视口下都不超过视口宽度的这一比例。 */
 export const SIDEBAR_MAX_VIEWPORT = 0.4;
+
 /** 指针拖拽左右面板时，为中间聊天主列保留的最小宽度（px）。 */
 export const MAIN_COLUMN_MIN_WIDTH = 380;
+
 export const clampSidebarWidth = (width: number): number =>
 	Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, Math.round(width)));
 

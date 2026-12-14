@@ -19,9 +19,11 @@ import { sessionStatusText } from "../src/workspace.ts";
 afterEach(() => setLanguage("en"));
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const tick = async () => {
 	for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
+
 const ENTER = "\r";
 const DOWN = "\x1b[B";
 const TAB = "\t";

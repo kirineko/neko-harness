@@ -13,6 +13,7 @@ import {
 
 /** Runs `command` (npm, or this Node for the freshly installed entry) without a shell and returns its trimmed stdout. */
 export type UpdateRunner = (command: string, args: string[], inherit?: boolean) => Promise<string>;
+
 export type UpdateCommandOptions = {
 	entry?: string;
 	runningVersion: string;
@@ -20,8 +21,10 @@ export type UpdateCommandOptions = {
 	run?: UpdateRunner;
 	checker?: UpdateChecker;
 };
+
 const UNSUPPORTED = "当前安装方式不支持自升级，请按原方式更新，或改用 npm install -g neko-harness 安装。";
 const UNWRITABLE = "没有 npm 全局安装目录的写权限，升级失败。请手动运行：\nnpm install -g neko-harness@latest";
+
 const runCommand: UpdateRunner = async (command, args, inherit = false) => {
 	if (!inherit) {
 		const { stdout } = await promisify(execFile)(command, args, { maxBuffer: 1048576 });
@@ -34,6 +37,7 @@ const runCommand: UpdateRunner = async (command, args, inherit = false) => {
 	});
 	return "";
 };
+
 /**
  * Supported means: this package is the real, non-linked `neko-harness` directory inside npm's global `node_modules`.
  * An npm that belongs to another prefix reports a different root, so it can never touch a foreign installation.
@@ -54,6 +58,7 @@ export async function confirmGlobalInstallation(
 		throw new Error("unsupported");
 	return { manifest, entry: join(root, "dist", "neko.js"), lock: join(globalRoot, ".neko-update.lock") };
 }
+
 export async function acquireUpdateLock(path: string): Promise<() => Promise<void>> {
 	const token = crypto.randomUUID();
 	try {
@@ -108,6 +113,7 @@ export async function acquireUpdateLock(path: string): Promise<() => Promise<voi
 		} catch {}
 	};
 }
+
 export async function updateCommand(options: UpdateCommandOptions): Promise<string> {
 	if ((options.platform ?? process.platform) === "win32")
 		return `请先退出 neko，然后运行：\n${upgradeCommand("win32")}\n完成后重新启动 neko。`;

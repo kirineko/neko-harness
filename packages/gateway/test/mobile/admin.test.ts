@@ -158,9 +158,11 @@ async function connectAdmin(gateway: NekoGateway, token: string) {
 }
 
 let dir: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-admin-"));
 });
+
 afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });

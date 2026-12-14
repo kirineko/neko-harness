@@ -27,13 +27,16 @@ export class ToolSpinnerTicker {
 	#timer: ReturnType<typeof setInterval> | undefined;
 	readonly #tick: () => void;
 	readonly #intervalMs: number;
+
 	constructor(tick: () => void, intervalMs = 120) {
 		this.#tick = tick;
 		this.#intervalMs = intervalMs;
 	}
+
 	get running(): boolean {
 		return this.#timer !== undefined;
 	}
+
 	start(): void {
 		if (this.#timer !== undefined) return;
 		this.#timer = setInterval(() => {
@@ -41,6 +44,7 @@ export class ToolSpinnerTicker {
 			this.#tick();
 		}, this.#intervalMs);
 	}
+
 	stop(): void {
 		clearInterval(this.#timer);
 		this.#timer = undefined;
@@ -155,6 +159,7 @@ export class ToolExecutionComponent extends Container {
 	get isRunning(): boolean {
 		return this.#state.phase === "running";
 	}
+
 	get name(): string {
 		return this.#state.name;
 	}

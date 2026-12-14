@@ -46,6 +46,7 @@ export type SessionMetadata = {
 	/** The user set the title by hand; automatic naming never overwrites it. Absent on older documents (= not locked). */
 	titleLocked?: boolean;
 };
+
 export const emptySessionMetadata = (): SessionMetadata => ({
 	createdAt: 0,
 	lastMessageAt: null,
@@ -62,6 +63,7 @@ export const emptySessionMetadata = (): SessionMetadata => ({
 	namingTask: null,
 	namingUsage: { models: {}, tools: {} },
 });
+
 export const SessionMetadataDoc = defineDoc<SessionMetadata>({
 	kind: "app.neko.session-metadata",
 	checkpointWhen: () => false,
@@ -74,6 +76,7 @@ export const SessionMetadataDoc = defineDoc<SessionMetadata>({
 
 export const NAMING_REQUEST_TIMEOUT_MS = 20_000;
 export const NAMING_RETRY_DELAY_MS = 2000;
+
 export type NamingTimings = { readonly requestTimeoutMs?: number; readonly retryDelayMs?: number };
 
 export function shortText(value: string, limit = 60): string {
@@ -86,6 +89,7 @@ export function shortText(value: string, limit = 60): string {
 		.slice(0, limit)
 		.join("");
 }
+
 export function cleanTitle(value: string): string {
 	return shortText(
 		stripVTControlCharacters(value)
@@ -94,13 +98,17 @@ export function cleanTitle(value: string): string {
 			.replace(/[*`]/g, ""),
 	);
 }
+
 /** Rejection of a manual title; `CODE: text` like the other core errors, mapped to the UI language by the frontends. */
 export const RENAME_INVALID = `RENAME_INVALID: The title must be 1 to ${MANUAL_TITLE_MAX_CHARS} characters.`;
+
 export { MANUAL_TITLE_MAX_CHARS };
+
 /** A manual title without control characters and with collapsed whitespace; unlike `cleanTitle` it never truncates, so a too-long title is rejected, not cut. */
 export function normalizeManualTitle(value: string): string {
 	return shortText(value, Number.MAX_SAFE_INTEGER);
 }
+
 export function boundedText(value: string, limit: number): string {
 	const chars = [...value];
 	if (chars.length <= limit) return value;
@@ -108,6 +116,7 @@ export function boundedText(value: string, limit: number): string {
 	const half = Math.max(0, Math.floor((limit - 16) / 2));
 	return `${chars.slice(0, half).join("")}\n[truncated]\n${half ? chars.slice(-half).join("") : ""}`;
 }
+
 export function mergeUsage(base: UsageState, extra: UsageState): UsageState {
 	const result: UsageState = JSON.parse(JSON.stringify(base));
 	for (const bucket of ["models", "tools"] as const)
@@ -285,6 +294,7 @@ export class SessionMetadataManager {
 	private storage: Storage;
 	private context: Context;
 	private report: (error: unknown) => void;
+
 	constructor(
 		harness: Harness,
 		storage: Storage,
@@ -340,24 +350,29 @@ export class SessionMetadataManager {
 				});
 		});
 	}
+
 	enqueue(work: () => Promise<void>): void {
 		if (this.#closed) return;
 		this.#tail = this.#tail.then(work).catch((error) => {
 			if (!this.#closed) this.report(error);
 		});
 	}
+
 	async flush() {
 		await this.#tail;
 	}
+
 	subscribe(listener: () => void) {
 		this.#listeners.add(listener);
 		return () => {
 			this.#listeners.delete(listener);
 		};
 	}
+
 	#notify() {
 		if (!this.#closed) for (const listener of this.#listeners) listener();
 	}
+
 	async initialize(id: ConversationId) {
 		this.#known.add(id);
 		await this.harness.commit(async (tx) => {
@@ -365,10 +380,12 @@ export class SessionMetadataManager {
 			if (!doc.createdAt) doc.createdAt = Date.now();
 		}, this.context);
 	}
+
 	async restore(id: ConversationId) {
 		this.#known.add(id);
 		await this.reconcile(id);
 	}
+
 	async reconcile(id: ConversationId, changed?: readonly SubmissionRecord[]): Promise<void> {
 		if (this.#closed || !this.#known.has(id)) return;
 		const records: SubmissionRecord[] = changed ? [...changed] : [];
@@ -465,6 +482,7 @@ export class SessionMetadataManager {
 				);
 		}, this.context);
 	}
+
 	/**
 	 * Set a manual title and lock it against automatic naming. Touches neither `lastMessageAt` nor the activity
 	 * document, so the list order does not change; the document change reaches the directory through `onCommits`.
@@ -478,11 +496,13 @@ export class SessionMetadataManager {
 			d.titleLocked = true;
 		}, this.context);
 	}
+
 	async archive(id: ConversationId) {
 		this.#known.delete(id);
 		const d = await this.harness.snapshot(SessionMetadataDoc, id, this.context);
 		if (d?.namingTask) await this.harness.abortTask(d.namingTask as TaskId, this.context);
 	}
+
 	async close() {
 		this.#closed = true;
 		this.#unsubscribe();

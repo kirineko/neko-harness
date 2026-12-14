@@ -127,10 +127,13 @@ export const SEARCH_CREDENTIAL_PROVIDERS = [
 
 /** Built-in model providers with an interactive sign-in option. */
 export const MODEL_LOGIN_IDS = ["openai", "openrouter", "kimi-coding"] as const satisfies readonly ModelProviderId[];
+
 export type ModelLoginId = (typeof MODEL_LOGIN_IDS)[number];
+
 export function supportsModelLogin(id: string): id is ModelLoginId {
 	return MODEL_LOGIN_IDS.some((item) => item === id);
 }
+
 /** Every credential-bearing provider the runtime knows about; the set is deliberately closed. */
 export type CredentialProviderId = ModelProviderId | (typeof SEARCH_CREDENTIAL_PROVIDERS)[number]["id"];
 

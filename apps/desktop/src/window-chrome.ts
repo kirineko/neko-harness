@@ -10,7 +10,9 @@ import type { BrowserWindowConstructorOptions, TitleBarOverlayOptions } from "el
 export const DESKTOP_TITLEBAR_HEIGHT = 44;
 
 export const DESKTOP_THEMES = ["light", "sakura", "dark"] as const;
+
 export type DesktopThemeId = (typeof DESKTOP_THEMES)[number];
+
 export const DEFAULT_DESKTOP_THEME: DesktopThemeId = "light";
 
 export type DesktopWindowChromePalette = {

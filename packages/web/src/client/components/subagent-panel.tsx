@@ -29,6 +29,7 @@ const OUTPUT_POLL_MS = 1500;
 
 const MINI_BUTTON =
 	"focus-neko rounded-lg border border-tianyi-200 bg-surface px-2 py-1 text-xs font-medium text-ink-700 hover:bg-tianyi-50 disabled:opacity-50";
+
 const JOB_TONE: Record<WireJobSummary["status"], string> = {
 	running: "bg-tianyi-100 text-tianyi-900",
 	exited: "bg-ink-100 text-ink-700",
@@ -504,6 +505,7 @@ function Detail({
 		</div>
 	);
 }
+
 export function SubagentPanel({
 	entries,
 	selected,

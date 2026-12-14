@@ -241,6 +241,7 @@ const call = (id: number, patch: Partial<import("@neko-harness/core").CodemodeCa
 	error: null,
 	...patch,
 });
+
 const script = (calls: number, extra: Partial<ToolCardState> = {}, omitted = 0): ToolCardState => ({
 	...base,
 	name: "codemode",

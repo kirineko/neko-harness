@@ -67,11 +67,13 @@ type Pending = { tool: "edit" | "write"; path: string; args: unknown };
 /** Change index of one conversation, fed entry by entry in ascending order. */
 export class ConversationChanges {
 	last = 0;
+
 	/** Successful edit/write calls seen so far, including those evicted by a bound. */
 	total = 0;
 	truncated = false;
 	bytes = 0;
 	readonly files = new Map<string, FileAggregate>();
+
 	/** Position of every codemode call seen: its tool result's entry id once there is one, else its assistant entry. */
 	readonly #scripts = new Map<string, number>();
 	readonly #pending = new Map<string, Pending>();

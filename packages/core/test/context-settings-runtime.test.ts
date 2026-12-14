@@ -10,6 +10,7 @@ import type { ContextSettings } from "../src/context-settings.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 
 const dirs: string[] = [];
+
 afterEach(async () => {
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });

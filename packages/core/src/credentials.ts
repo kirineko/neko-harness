@@ -6,6 +6,7 @@ import { type ModelLoginId, supportsModelLogin } from "./credential-providers.ts
 import { type RenameWithRetryDeps, renameWithRetry } from "./rename-with-retry.ts";
 
 const STALE_LOCK_MS = 30_000;
+
 // Pi may hold the write lock for a bounded 15 s token refresh.
 const LOCK_ATTEMPTS = 720;
 const LOCK_RETRY_MS = 25;
@@ -37,6 +38,7 @@ export type CredentialStatus = {
 	loginPending?: boolean;
 	source: "oauth" | "saved" | "environment" | "runtime" | "keyless" | "none";
 };
+
 export const DEFAULT_CREDENTIALS_PATH = join(homedir(), ".neko", "credentials.json");
 
 export type LoginRecord = {
@@ -46,24 +48,32 @@ export type LoginRecord = {
 	revision: number;
 	credential?: OAuthCredential;
 };
+
 type LoginUpdate = (record: LoginRecord) => Promise<LoginRecord>;
+
 export interface LoginStore {
 	readLogin(id: ModelLoginId): Promise<LoginRecord | undefined>;
 	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal): Promise<LoginRecord>;
 }
+
 function initial(): LoginRecord {
 	return { type: "model_login", mode: "key", deviceId: crypto.randomUUID(), revision: 0 };
 }
+
 const prefix = "neko:login:";
+
 type Data = Record<string, Credential | LoginRecord>;
+
 function loginEntry(data: Data, id: ModelLoginId) {
 	const v = data[prefix + id];
 	return v?.type === "model_login" ? v : undefined;
 }
+
 function entry(data: Data, id: string) {
 	const v = Object.hasOwn(data, id) ? data[id] : undefined;
 	return v?.type === "model_login" ? undefined : v;
 }
+
 function validLogin(r: LoginRecord) {
 	const c = r.credential;
 	return (
@@ -80,12 +90,15 @@ function validLogin(r: LoginRecord) {
 				Number.isFinite(c.expires)))
 	);
 }
+
 class MemoryLogins implements LoginStore {
 	#records = new Map<ModelLoginId, LoginRecord>();
 	#tail = Promise.resolve();
+
 	async readLogin(id: ModelLoginId) {
 		return structuredClone(this.#records.get(id));
 	}
+
 	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal) {
 		const result = this.#tail.then(async () => {
 			const next = await update((await this.readLogin(id)) ?? initial());
@@ -101,7 +114,9 @@ class MemoryLogins implements LoginStore {
 		return result;
 	}
 }
+
 const memory = new WeakMap<CredentialStore, LoginStore>();
+
 export function loginStore(store: CredentialStore): LoginStore {
 	if (store instanceof FileCredentialStore) return store;
 	let logins = memory.get(store);
@@ -118,12 +133,14 @@ export class FileCredentialStore implements CredentialStore {
 	readonly #renameDeps: RenameWithRetryDeps;
 	readonly #lockAttempts: number;
 	readonly #lockRetryMs: number;
+
 	constructor(path = DEFAULT_CREDENTIALS_PATH, renameDeps: RenameWithRetryDeps = {}, lock: CredentialLockOptions = {}) {
 		this.path = path;
 		this.#renameDeps = renameDeps;
 		this.#lockAttempts = lock.lockAttempts ?? LOCK_ATTEMPTS;
 		this.#lockRetryMs = lock.lockRetryMs ?? LOCK_RETRY_MS;
 	}
+
 	async #read(): Promise<Data> {
 		try {
 			const data: unknown = JSON.parse(await readFile(this.path, "utf8"));
@@ -142,13 +159,16 @@ export class FileCredentialStore implements CredentialStore {
 			throw new Error("Cannot read credential storage.");
 		}
 	}
+
 	async read(id: string) {
 		const data = await this.#read();
 		return entry(data, id);
 	}
+
 	async readLogin(id: ModelLoginId) {
 		return loginEntry(await this.#read(), id);
 	}
+
 	updateLogin(id: ModelLoginId, update: LoginUpdate, signal?: AbortSignal) {
 		return this.#write(async (data) => {
 			const next = await update(loginEntry(data, id) ?? initial());
@@ -157,11 +177,13 @@ export class FileCredentialStore implements CredentialStore {
 			return next;
 		}, signal);
 	}
+
 	async list() {
 		return Object.entries(await this.#read()).flatMap(([providerId, value]) =>
 			value.type === "model_login" ? [] : [{ providerId, type: value.type }],
 		);
 	}
+
 	async #write<T>(operation: (data: Data) => Promise<T>, signal?: AbortSignal): Promise<T> {
 		await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
 		const lockPath = `${this.path}.lock`;
@@ -218,6 +240,7 @@ export class FileCredentialStore implements CredentialStore {
 			await unlink(lockPath);
 		}
 	}
+
 	modify(id: string, fn: (value: Credential | undefined) => Promise<Credential | undefined>) {
 		return this.#write(async (data) => {
 			if (id.startsWith(prefix)) throw new Error("Reserved credential ID");
@@ -227,6 +250,7 @@ export class FileCredentialStore implements CredentialStore {
 			return entry(data, id);
 		});
 	}
+
 	delete(id: string) {
 		return this.#write(async (data) => {
 			if (!id.startsWith(prefix)) delete data[id];

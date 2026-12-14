@@ -25,6 +25,7 @@ export const DESKTOP_APP_ORIGIN = "neko-app://app";
 
 const LOCAL_BODY_LIMIT_BYTES = 4096;
 const MAX_PATH_LENGTH = 4096;
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 拒绝路径中的控制字符。
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 

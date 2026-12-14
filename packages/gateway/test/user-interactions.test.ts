@@ -15,8 +15,10 @@ const options = [
 	{ id: "pg", label: "PostgreSQL", recommended: true },
 	{ id: "my", label: "MySQL" },
 ];
+
 const askRound = (args: Record<string, unknown> = { question: "Which database?", options }) =>
 	fauxAssistantMessage([fauxToolCall("ask_user", args as never)], { stopReason: "toolUse" });
+
 const toolItems = (chat: NekoChat) => chat.view.value?.items.filter((i) => i.type === "tool") ?? [];
 const users = (chat: NekoChat) => chat.view.value?.items.flatMap((i) => (i.type === "user" ? [i.text] : [])) ?? [];
 const pendingId = (chat: NekoChat) => chat.view.value?.questions?.pending[0];

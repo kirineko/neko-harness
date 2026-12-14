@@ -10,6 +10,7 @@ const start = (command: string, title?: string) =>
 	fauxAssistantMessage([fauxToolCall("job", { action: "start", command, ...(title ? { title } : {}) })], {
 		stopReason: "toolUse",
 	});
+
 const text = (value: string) => fauxAssistantMessage([fauxText(value)]);
 
 async function startJob(target: TestGateway, command: string, title = "job") {

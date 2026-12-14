@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html lang='zh-CN'><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,6 +15,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -26,6 +28,7 @@ const calls = {
 	select: [] as string[],
 	legacy: [] as string[],
 };
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		createSession: async (path?: string) => {
@@ -73,6 +76,7 @@ const MINUTE = 60 * 1000;
 const DAY = 24 * 60;
 
 type Session = ReturnType<typeof summary>;
+
 const summary = (
 	id: string,
 	workspaceRoot: string,
@@ -127,28 +131,36 @@ async function setup(options: {
 
 const panels = () => [...document.querySelectorAll<HTMLElement>("section.ws-panel")];
 const panel = (path: string) => document.querySelector<HTMLElement>(`section.ws-panel[data-workspace="${path}"]`)!;
+
 /** The arrow: folds and unfolds only. */
 const toggle = (path: string) => panel(path).querySelector<HTMLButtonElement>(".ws-disclose")!;
+
 /** The name area: switches workspace, or folds when it is already the current one. */
 const header = (path: string) => panel(path).querySelector<HTMLButtonElement>(".ws-toggle")!;
 const rowsIn = (path: string) => [...panel(path).querySelectorAll<HTMLButtonElement>(".session-select")];
 const names = () => panels().map((p) => p.querySelector(".ws-name")!.textContent);
 const click = (element: Element | null | undefined) => act(async () => (element as HTMLElement).click());
+
 /** Opens a panel the way an earlier visit leaves it, without clicking anything. */
 const unfold = (path: string, current: string) => act(() => sidebarStateStore().toggle(path, current));
+
 const type = (input: HTMLInputElement, value: string) =>
 	act(async () => {
 		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
 		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	});
+
 const searchInput = () => document.querySelector<HTMLInputElement>(`input[aria-label="${zh("sessions.searchAria")}"]`)!;
 const funnel = () => document.querySelector<HTMLButtonElement>(".ws-filter")!;
 const filterMenu = () => document.querySelector<HTMLElement>("[role=dialog].popover");
 const filterChoices = () => [...document.querySelectorAll<HTMLButtonElement>("[role=radio]")];
+
 const filterChoice = (key: "sessions.filterAll" | "sessions.filterRecent" | "sessions.filterCurrent") =>
 	filterChoices().find((choice) => choice.textContent?.includes(zh(key)))!;
+
 const hiddenNote = () => document.querySelector<HTMLElement>(".ws-filter-note");
 const storedFilter = () => dom.window.localStorage.getItem(WORKSPACE_FILTER_KEY);
+
 const keydown = (key: string) =>
 	act(async () => {
 		document.activeElement!.dispatchEvent(
@@ -168,6 +180,7 @@ beforeEach(() => {
 		workspaceFilterStore().set("all");
 	});
 });
+
 afterEach(async () => {
 	for (const mountedRoot of mounted.splice(0)) await act(async () => mountedRoot.unmount());
 	act(() => {

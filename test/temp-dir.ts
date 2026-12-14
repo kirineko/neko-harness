@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const RETRYABLE = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
 const ATTEMPTS = 20;
+
 // Dropping unreferenced SQLite handles is what frees the path on Windows; `gc` exists because vitest.config.ts passes --expose-gc.
 const collectGarbage = () => (globalThis as { gc?: () => void }).gc?.();
 const isRetryable = (error: unknown) => RETRYABLE.has((error as { code?: string }).code ?? "");

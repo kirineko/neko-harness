@@ -77,6 +77,7 @@ export const NekoMobileAdmin = remote("neko.mobile-admin", {
 		regenerateCertificate: method(undefined, obj({ fingerprint: str(), expiresAt: int() }, { open: true })),
 	},
 });
+
 export type NekoMobileAdmin = ClientRef<typeof NekoMobileAdmin>;
 
 export type NekoMobileAdminInput = { readonly token: string };

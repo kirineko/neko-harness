@@ -29,6 +29,7 @@ export const MOBILE_LIMITS = {
 } as const;
 
 export const MOBILE_API_VERSIONS: readonly number[] = [1];
+
 /** 能力随实现追加；命名以 design D6 为准。 */
 export const MOBILE_CAPABILITIES: readonly string[] = [
 	"workspaces",
@@ -41,6 +42,7 @@ export const MOBILE_CAPABILITIES: readonly string[] = [
 	"questions",
 	"plan",
 ];
+
 export const MOBILE_CLOSE_REVOKED = 4401;
 export const MOBILE_CLOSE_INCOMPATIBLE = 4402;
 export const MOBILE_CLOSE_SLOW_CONSUMER = 4408;
@@ -106,6 +108,7 @@ export function checkSchema(schema: Schema, value: unknown): boolean {
 }
 
 const helloParams = compile(MobileHelloParams);
+
 export function isMobileHelloParams(value: unknown): value is MobileHelloParamsType {
 	return helloParams.check(value);
 }
@@ -446,6 +449,7 @@ export const MobileTodoItemSchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobileTodoListSchema = obj(
 	{
 		revision: count,
@@ -453,6 +457,7 @@ export const MobileTodoListSchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobileQuestionOptionSchema = obj(
 	{
 		id: str({ minLength: 1, maxLength: QUESTION_LIMITS.optionIdChars }),
@@ -462,6 +467,7 @@ export const MobileQuestionOptionSchema = obj(
 	},
 	{ open: true },
 );
+
 /** Bounded list entry; `questions.get` returns the full record. */
 export const MobileQuestionSummarySchema = obj(
 	{
@@ -474,6 +480,7 @@ export const MobileQuestionSummarySchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobileQuestionListSchema = obj(
 	{
 		revision: count,
@@ -481,6 +488,7 @@ export const MobileQuestionListSchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobileQuestionSchema = obj(
 	{
 		id: count,
@@ -504,6 +512,7 @@ export const MobileQuestionSchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobileQuestionResponseSchema = union([
 	obj({
 		kind: lit("answer"),
@@ -512,6 +521,7 @@ export const MobileQuestionResponseSchema = union([
 	}),
 	obj({ kind: lit("skip") }),
 ]);
+
 export const MobilePlanSchema = obj(
 	{
 		version: str({ minLength: 1 }),
@@ -525,6 +535,7 @@ export const MobilePlanSchema = obj(
 	},
 	{ open: true },
 );
+
 export const MobilePlanDecisionSchema = union([
 	obj({ kind: lit("approve") }),
 	obj({ kind: lit("revise"), feedback: str({ minLength: 1, maxLength: PLAN_LIMITS.feedbackChars }) }),
@@ -538,6 +549,7 @@ const sessionListParams = obj(
 	},
 	{ open: true },
 );
+
 const sessionListResult = obj(
 	{
 		sessions: arr(MobileSessionSummarySchema),
@@ -545,8 +557,10 @@ const sessionListResult = obj(
 	},
 	{ open: true },
 );
+
 const subscription = { subscriptionId: str({ minLength: 1 }) };
 const pageResult = obj({ items: arr(MobileChatItemSchema), historyBefore: nullable(text) }, { open: true });
+
 const pageParams = obj(
 	{
 		...subscription,
@@ -555,6 +569,7 @@ const pageParams = obj(
 	},
 	{ open: true },
 );
+
 const chunkResultProperties = { data: text, nextOffset: count, total: count, done: bool() };
 const chunkResult = obj(chunkResultProperties, { open: true });
 

@@ -105,6 +105,7 @@ async function untilPhase(runtime: Awaited<ReturnType<typeof createNekoRuntime>>
 	}
 	throw new Error(`Missing phase ${phase}`);
 }
+
 for (const mode of ["failure", "cancel", "retry", "overflow"] as const) {
 	it(`projects native ${mode} without changing policy`, async () => {
 		const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });

@@ -23,17 +23,21 @@ import { listDelegations } from "../src/subagents.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-mcp-tools-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
 
 type Args = Parameters<typeof fauxToolCall>[1];
+
 const call = (name: string, args: Args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+
 const toolResults = async (runtime: NekoRuntime, id?: number) => {
 	const conv =
 		id === undefined ? runtime.conversation : (await runtime.harness.conversation(id as never, runtime.context))!;
@@ -41,6 +45,7 @@ const toolResults = async (runtime: NekoRuntime, id?: number) => {
 		.flatMap((entry) => entry.model ?? [])
 		.flatMap((m) => (m.role === "toolResult" ? [m] : []));
 };
+
 const resultText = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
 
 function stopFixtureHelper(pidFile: string) {
@@ -687,6 +692,7 @@ it.each([
 });
 
 const pendingRead = 'return await tools.mcp__docs.read_doc({id:"1"}).catch(e=>e.message);';
+
 it.each(["missing", "auth", "error", "remove"] as const)(
 	"ends a pending call when discovery settles: %s",
 	async (outcome) => {

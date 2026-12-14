@@ -15,6 +15,7 @@ type Seen = { line: string; headers: Record<string, string> };
 type ProxyBehavior = "tunnel" | "407" | "close-after-200";
 
 const closers: Array<() => Promise<void> | void> = [];
+
 afterEach(async () => {
 	vi.restoreAllMocks();
 	for (const close of closers.splice(0).reverse()) await close();

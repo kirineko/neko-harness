@@ -3,10 +3,12 @@ import { useSyncExternalStore } from "react";
 let now = Date.now();
 const listeners = new Set<() => void>();
 let timer: ReturnType<typeof setInterval> | undefined;
+
 const tick = () => {
 	now = Date.now();
 	for (const listener of listeners) listener();
 };
+
 const subscribe = (listener: () => void) => {
 	listeners.add(listener);
 	if (listeners.size === 1) {
@@ -22,4 +24,5 @@ const subscribe = (listener: () => void) => {
 		}
 	};
 };
+
 export const useSessionTime = () => useSyncExternalStore(subscribe, () => now);

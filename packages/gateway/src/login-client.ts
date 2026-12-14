@@ -1,4 +1,5 @@
 import type { NekoCredentials } from "./contract.ts";
+
 export type LoginClient = Pick<NekoCredentials, "login" | "selectAuth">;
 export type LoginStep = Awaited<ReturnType<LoginClient["login"]>>;
 

@@ -16,6 +16,7 @@ function stubFetch(handler: (call: FetchCall) => { status: number; body: unknown
 }
 
 beforeEach(() => resetMobileAdminSession());
+
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 	resetMobileAdminSession();

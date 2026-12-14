@@ -2,11 +2,13 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, { window: dom.window, document: dom.window.document });
 
 const { SVG_MAX_CHARS, looksLikeSvgDocument, mayStartSvgDocument, prepareRawSvg } = await import(
 	"../src/client/lib/svg-sanitize.ts"
 );
+
 const { isSvgLanguage, parseMarkdownSegments, renderMarkdownHtml } = await import("../src/client/lib/markdown-html.ts");
 
 describe("prepareRawSvg", () => {

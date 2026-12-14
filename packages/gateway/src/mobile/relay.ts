@@ -10,6 +10,7 @@ export type RelayErrorCode = "port_in_use" | "listen_failed" | "target_unreachab
 
 export class RelayError extends Error {
 	readonly code: RelayErrorCode;
+
 	constructor(code: RelayErrorCode, message: string) {
 		super(message);
 		this.name = "RelayError";

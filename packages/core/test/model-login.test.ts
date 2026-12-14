@@ -11,6 +11,7 @@ import { ModelLogin } from "../src/model-login.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 
 const token = { type: "oauth", access: "fixture", refresh: "", expires: Number.MAX_SAFE_INTEGER } as const;
+
 it("isolates login records from saved keys and rejects damaged selections", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "login-"));
 	const path = join(dir, "credentials.json");
@@ -47,6 +48,7 @@ it("isolates login records from saved keys and rejects damaged selections", asyn
 });
 
 const provider = modelProvider(builtinProviders().find((p) => p.id === "openai")!);
+
 it("never resolves a stored or ambient key on logout, even for compaction", async () => {
 	vi.stubEnv("OPENAI_API_KEY", "ambient");
 	const keys = new InMemoryCredentialStore();
@@ -79,6 +81,7 @@ it("never resolves a stored or ambient key on logout, even for compaction", asyn
 		await runtime.close();
 	}
 });
+
 it("reads only selected, sufficiently long-lived quota authorizations without entering a transaction", async () => {
 	const store = new InMemoryCredentialStore();
 	const auth = new ModelAuth(store);
@@ -202,6 +205,7 @@ it("bridges browser prompts privately and persists only successful authorization
 		login.close();
 	}
 });
+
 it("expires device flows, drops late results after cancellation and redacts errors", async () => {
 	const auth = new ModelAuth(new InMemoryCredentialStore());
 	const gate = Promise.withResolvers<typeof token>();

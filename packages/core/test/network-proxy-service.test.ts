@@ -39,6 +39,7 @@ class FlakyCredentials extends InMemoryCredentialStore {
 }
 
 const closers: Array<() => void | Promise<void>> = [];
+
 afterEach(async () => {
 	for (const close of closers.splice(0).reverse()) await close();
 });

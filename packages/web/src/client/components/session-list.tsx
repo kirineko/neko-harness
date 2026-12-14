@@ -22,6 +22,7 @@ type Menu =
 	| { anchor: HTMLElement; kind: "session"; id: string }
 	| { anchor: HTMLElement; kind: "workspace"; path: string }
 	| { anchor: HTMLElement; kind: "filter" };
+
 type Dialog = { kind: "rename" | "archive"; id: string } | { kind: "remove"; path: string };
 
 /**

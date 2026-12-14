@@ -42,6 +42,7 @@ export type GatewayInfo = {
 };
 
 let infoGeneration = 0;
+
 export async function fetchGatewayInfo(): Promise<GatewayInfo> {
 	const generation = ++infoGeneration;
 	const response = await fetch("/api/info", { cache: "no-store", signal: AbortSignal.timeout(5000) });
@@ -431,10 +432,12 @@ export const appActions = {
 		return requireConnection().renameSession(sessionId, title);
 	},
 };
+
 function requireConnection(): GatewayConnection {
 	if (!connection) throw new Error(getT()("gw.notStarted"));
 	return connection;
 }
+
 export function reportError(error: unknown): void {
 	storeActions.notice({ level: "error", text: error instanceof Error ? error.message : String(error) });
 }

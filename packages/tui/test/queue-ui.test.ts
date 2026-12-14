@@ -17,7 +17,9 @@ import {
 import { setActiveTheme } from "../src/theme/index.ts";
 
 setActiveTheme("light");
+
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const item = (id: number, preview: string, extra: Partial<WireQueuedInput> = {}): WireQueuedInput => ({
 	id,
 	mode: "followUp",
@@ -25,11 +27,13 @@ const item = (id: number, preview: string, extra: Partial<WireQueuedInput> = {})
 	images: 0,
 	...extra,
 });
+
 const row = (...items: WireQueuedInput[]) => {
 	const r = new QueueRow();
 	r.setItems(items);
 	return r;
 };
+
 const ALT_UP = "\x1b[1;3A";
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";

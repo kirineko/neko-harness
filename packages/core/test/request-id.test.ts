@@ -11,6 +11,7 @@ import { rm } from "../../../test/temp-dir.ts";
 import { createNekoRuntime, InMemoryCredentialStore, type NekoRuntimeOptions } from "../src/index.ts";
 
 let directory = "";
+
 afterAll(async () => {
 	if (directory !== "") await rm(directory, { recursive: true, force: true });
 });

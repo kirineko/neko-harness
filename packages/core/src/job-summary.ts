@@ -110,20 +110,25 @@ export class JobTail {
 	#dropped = 0;
 	#offset: number | undefined;
 	readonly #keep: number;
+
 	constructor(keepChars = TAIL_KEEP_CHARS) {
 		this.#keep = keepChars;
 	}
+
 	get text(): string {
 		return this.#text;
 	}
+
 	/** Bytes of earlier output that are no longer visible (server cap or local cap). */
 	get dropped(): number {
 		return this.#dropped;
 	}
+
 	/** Offset for the next read; undefined before the first one. */
 	get offset(): number | undefined {
 		return this.#offset;
 	}
+
 	apply(read: JobTailRead, transform: (text: string) => string = (text) => text): void {
 		if (this.#offset === undefined) this.#dropped = read.dropped;
 		else if (read.truncated) this.#dropped += read.dropped;

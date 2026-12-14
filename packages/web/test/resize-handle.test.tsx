@@ -5,6 +5,7 @@ import { afterEach, expect, it } from "vitest";
 const dom = new JSDOM("<!doctype html><html><head><title>neko.harness</title></head><body></body></html>", {
 	url: "http://localhost/",
 });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -22,7 +23,9 @@ const { MAIN_COLUMN_MIN_WIDTH, SIDE_PANEL_WIDTH, SIDEBAR_WIDTH } = await import(
 const BODY_CLASS = "is-resizing-panel";
 
 type Spy = { changes: number[]; commits: number; resets: number };
+
 const roots: { unmount(): void }[] = [];
+
 afterEach(() => {
 	act(() => {
 		for (const root of roots.splice(0)) root.unmount();
@@ -71,7 +74,9 @@ const pointer = (type: string, props: { pointerId?: number; clientX?: number; bu
 	const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
 	return Object.assign(event, { pointerId: 1, clientX: 0, button: 0, ...props });
 };
+
 const fire = (el: Element, event: Event) => act(() => void el.dispatchEvent(event));
+
 const press = (el: Element, name: string) => {
 	const event = new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
 	fire(el, event);

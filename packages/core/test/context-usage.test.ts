@@ -21,12 +21,15 @@ function answer(id: number, totalTokens: number, stopReason = "stop") {
 		],
 	};
 }
+
 const entries = (items: unknown[]) => items as ConversationView["entries"];
+
 it("measures the latest successful answer, not cumulative session usage", () => {
 	expect(contextTokens(entries([]))).toBeNull();
 	expect(contextTokens(entries([answer(1, 1000), answer(2, 200), answer(3, 5000, "error")]))).toBe(200);
 	expect(contextTokens(entries([answer(1, 0), answer(2, 5000, "aborted")]))).toBe(160);
 });
+
 it("does not reuse retained pre-compaction usage even if it follows the summary in display order", () => {
 	const compact = { id: 10, kind: "pi.compaction" };
 	expect(contextTokens(entries([compact, answer(2, 8000)]))).toBeNull();

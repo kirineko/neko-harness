@@ -20,6 +20,7 @@ const rule = (entry: string, options?: { allowLocal?: boolean }): BypassRule => 
 	if (!parsed) throw new Error(`not parsed: ${entry}`);
 	return parsed;
 };
+
 const hit = (entry: string, host: string, port = 443) => bypassMatches(rule(entry), host, port);
 
 it("has exactly the three modes", () => {

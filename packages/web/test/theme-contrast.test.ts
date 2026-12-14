@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 const css = readFileSync(new URL("../src/client/styles.css", import.meta.url), "utf8");
 
 const THEMES = ["sakura", "light", "dark"] as const;
+
 type Theme = (typeof THEMES)[number];
 type Tokens = Map<string, string>;
 

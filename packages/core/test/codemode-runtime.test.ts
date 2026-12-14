@@ -15,11 +15,13 @@ import type { ToolApproval } from "../src/tool-approvals.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-codemode-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
@@ -37,19 +39,25 @@ const open = (
 		...(mode ? { codemodeSettings: { mode } } : {}),
 		...extra,
 	});
+
 const toolNames = async (runtime: NekoRuntime, id?: number) => {
 	const target =
 		id === undefined ? runtime.conversation : (await runtime.harness.conversation(id as never, runtime.context))!;
 	return (await target.agent(runtime.context)).tools.map((t) => t.name);
 };
+
 const extensionNames = async (runtime: NekoRuntime) =>
 	(await runtime.conversation.agent(runtime.context)).extensions.map((e) => e.name);
+
 type Args = Parameters<typeof fauxToolCall>[1];
+
 const call = (name: string, args: Args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+
 const toolResults = async (runtime: NekoRuntime) =>
 	(await runtime.conversation.entries({ order: "ascending" }, 500, undefined, runtime.context)).items
 		.flatMap((entry) => entry.model ?? [])
 		.flatMap((m) => (m.role === "toolResult" ? [m] : []));
+
 const resultText = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
 
 it("is off by default: no codemode tool or extension", async () => {
@@ -146,6 +154,7 @@ it("does not let scripts start subagents or ask the user", async () => {
 
 const modeOf = async (runtime: NekoRuntime, id: number) =>
 	(await runtime.harness.snapshot(CodemodeDoc, id as never, runtime.context))?.mode;
+
 const sessionTools = async (runtime: NekoRuntime, id: number) => toolNames(runtime, id);
 
 it("resolves saved > config > off, validates, and survives a reopen", async () => {

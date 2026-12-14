@@ -264,6 +264,7 @@ export class SkillPreviewView implements PickerDetail {
 	scroll(delta: number): void {
 		this.#offset = Math.max(0, Math.min(this.#maxOffset, this.#offset + delta));
 	}
+
 	handleKey(data: string): boolean {
 		if (matchesKey(data, "up")) this.scroll(-1);
 		else if (matchesKey(data, "down")) this.scroll(1);

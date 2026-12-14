@@ -58,13 +58,16 @@ import { RunFailureBar } from "./run-failure-bar";
 
 type Attachment = { id: string; file: File; error?: PlainKey; processing?: boolean };
 type Draft = { text: string; files: Attachment[]; requestId: string };
+
 const drafts = new Map<string, Draft>();
 const draftListeners = new Set<() => void>();
 const submitting = new Set<string>();
 const skillCache = new Map<string, readonly NekoSkillInfo[]>();
 const COMMAND_PAGE_STEP = 6;
+
 /** The session whose input takes focus once it is enabled, set by a fork that handed text back. */
 let focusRequest: string | null = null;
+
 /**
  * Text a fork gives back goes into that session's draft, unless something is already written there, and the
  * input takes focus once the session opens. It is never sent.
@@ -76,6 +79,7 @@ export function seedComposerDraft(sessionId: string, text: string): void {
 	focusRequest = sessionId;
 	for (const listener of draftListeners) listener();
 }
+
 /** Whether the user is composing here (a non-empty draft or the input has focus); a question card then stays folded. */
 export function composerEngaged(sessionId: string): boolean {
 	const draft = drafts.get(sessionId);
@@ -83,6 +87,7 @@ export function composerEngaged(sessionId: string): boolean {
 	const active = document.activeElement;
 	return active?.tagName === "TEXTAREA" && active.hasAttribute("data-composer-input");
 }
+
 function saveDraftBeforeUpgrade(options: { readonly persistent: boolean; readonly requireWebInfo: boolean }): boolean {
 	const t = getT();
 	const state = getState(),
@@ -170,6 +175,7 @@ const subscribeDrafts = (listener: () => void) => {
 		draftListeners.delete(listener);
 	};
 };
+
 type Props = { busy: boolean; status: string | null; disabled?: boolean };
 
 function formatTokens(tokens: number): string {
@@ -181,6 +187,7 @@ function formatTokens(tokens: number): string {
 function formatCost(cost: number): string {
 	return `$${cost.toFixed(cost >= 1 ? 2 : 4)}`;
 }
+
 function Telemetry({ usage, provider }: { usage: ChatView["usage"]; provider: string | undefined }) {
 	const t = useT();
 	const id = useId();
@@ -230,6 +237,7 @@ export function Composer(props: Props) {
 		/>
 	);
 }
+
 function Thumbnail({ file }: { file: File }) {
 	const [url, setUrl] = useState("");
 	useEffect(() => {
@@ -239,6 +247,7 @@ function Thumbnail({ file }: { file: File }) {
 	}, [file]);
 	return <img src={url || undefined} alt={file.name} className="h-16 w-20 rounded-lg object-cover" />;
 }
+
 function SessionComposer(props: Props & { sessionId: string }) {
 	const { credentials, customProviders, view, models, workspaceRoot, phase, operating } = useNekoState();
 	const t = useT();

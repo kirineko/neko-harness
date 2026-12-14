@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView, question } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -17,11 +18,13 @@ Object.assign(globalThis, {
 });
 
 type Respond = { id: number; version: string; response: unknown };
+
 const gets: [string, number][] = [];
 const responds: [string, Respond][] = [];
 const submits: unknown[][] = [];
 let getImpl: (sessionId: string, id: number) => Promise<QuestionRecord | null>;
 let respondImpl: (sessionId: string, input: Respond) => Promise<QuestionRecord>;
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -55,6 +58,7 @@ const { storeActions } = await import("../src/client/lib/store.ts");
 let sessions = 0;
 let current = "";
 let records = new Map<number, QuestionRecord>();
+
 const settled = (
 	over: Partial<QuestionRecord> & Pick<QuestionRecord, "status">,
 	base = question(),
@@ -75,10 +79,12 @@ function connect(list: readonly QuestionRecord[], extra: Parameters<typeof chatV
 	});
 	return current;
 }
+
 const pendingView = (list: readonly QuestionRecord[], extra: Parameters<typeof chatView>[0] = {}) =>
 	chatView({ questions: list, ...extra });
 
 const mounted: { unmount(): void }[] = [];
+
 async function mountAll() {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -97,19 +103,25 @@ async function mountAll() {
 	await flush();
 	return host;
 }
+
 const flush = async () => {
 	for (let i = 0; i < 3; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 };
+
 const card = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-question-card]");
+
 const button = (host: ParentNode, label: string) =>
 	[...host.querySelectorAll("button")].find((b) => b.textContent === label || b.getAttribute("aria-label") === label)!;
+
 const option = (host: ParentNode, label: string) =>
 	[...host.querySelectorAll<HTMLInputElement>("input[type=radio], input[type=checkbox]")].find((input) =>
 		input.labels?.[0]?.textContent?.startsWith(label),
 	)!;
+
 const answerArea = (host: ParentNode) => host.querySelector<HTMLTextAreaElement>("[data-question-body] textarea")!;
 const composerArea = (host: ParentNode) => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息输入"]')!;
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
+
 const type = async (area: HTMLTextAreaElement, text: string) => {
 	await act(async () => {
 		const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!;
@@ -117,6 +129,7 @@ const type = async (area: HTMLTextAreaElement, text: string) => {
 		area.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	});
 };
+
 const notice = (host: ParentNode) => host.querySelector("[data-question-notice]");
 
 beforeEach(() => {
@@ -139,6 +152,7 @@ beforeEach(() => {
 				};
 	};
 });
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of mounted.splice(0)) root.unmount();

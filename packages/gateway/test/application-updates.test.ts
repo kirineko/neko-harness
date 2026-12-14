@@ -59,6 +59,7 @@ it("publishes install changes consistently without attaching or waiting for regi
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("rejects a gateway still on the previous application protocol before any management call", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-version-previous-")),
 		faux = fauxProvider();
@@ -78,6 +79,7 @@ it("rejects a gateway still on the previous application protocol before any mana
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("rejects incompatible live gateway without spawning a competing instance", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-version-protocol-")),
 		faux = fauxProvider();

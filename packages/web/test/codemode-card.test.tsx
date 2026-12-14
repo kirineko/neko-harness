@@ -3,18 +3,21 @@ import * as React from "react";
 import { expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const hljs = (await import("highlight.js/lib/core")).default;
 const { ToolOrCodemodeCard } = await import("../src/client/components/codemode-card.tsx");
 
 type Props = React.ComponentProps<typeof ToolOrCodemodeCard>;
+
 const call = (id: number, patch: Record<string, unknown> = {}) => ({
 	id,
 	name: "read",
@@ -24,6 +27,7 @@ const call = (id: number, patch: Record<string, unknown> = {}) => ({
 	error: null,
 	...patch,
 });
+
 const base: Props = {
 	name: "codemode",
 	summary: "const a = await tools.read()",

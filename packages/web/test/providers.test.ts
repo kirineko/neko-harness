@@ -31,6 +31,7 @@ const model = (provider: string, modelId: string, name: string, available = true
 		max: "high",
 	},
 });
+
 const status = (source: "saved" | "none", enabled?: boolean) => ({
 	savedConfigured: source === "saved",
 	environmentConfigured: false,

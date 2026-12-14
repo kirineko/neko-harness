@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView, plan } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -17,11 +18,13 @@ Object.assign(globalThis, {
 });
 
 type Respond = { version: string; decision: { kind: "approve" } | { kind: "revise"; feedback: string } };
+
 const responds: [string, Respond][] = [];
 const submits: unknown[][] = [];
 const modes: [string, string][] = [];
 let modeImpl: () => Promise<unknown> = async () => ({});
 let respondImpl: (sessionId: string, input: Respond) => Promise<PlanRecord>;
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -44,6 +47,7 @@ const { PlanDock } = await import("../src/client/components/plan-card.tsx");
 const { storeActions } = await import("../src/client/lib/store.ts");
 
 let sessions = 0;
+
 function connect(current: PlanRecord | null, mode: "normal" | "plan" = "plan") {
 	const id = `plan-card-session-${++sessions}`;
 	act(() => {
@@ -53,7 +57,9 @@ function connect(current: PlanRecord | null, mode: "normal" | "plan" = "plan") {
 	});
 	return id;
 }
+
 const mounted: { unmount(): void }[] = [];
+
 async function mount() {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -62,10 +68,14 @@ async function mount() {
 	await act(async () => root.render(React.createElement(PlanDock)));
 	return host;
 }
+
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
+
 const button = (host: ParentNode, label: string) =>
 	[...host.querySelectorAll("button")].find((b) => b.textContent === label)!;
+
 const card = (host: ParentNode) => host.querySelector<HTMLElement>("[data-plan-card]");
+
 const fill = (area: HTMLTextAreaElement, text: string) =>
 	act(async () => {
 		Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
@@ -85,6 +95,7 @@ beforeEach(() => {
 			settledAt: 2000,
 		});
 });
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of mounted.splice(0)) root.unmount();

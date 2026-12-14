@@ -17,6 +17,7 @@ import { createNekoRuntime, type NekoRuntimeOptions } from "../src/index.ts";
 
 const attempts: string[] = [];
 let releaseRecovery = (): void => {};
+
 const released = new Promise<void>((resolve) => {
 	releaseRecovery = resolve;
 });
@@ -57,6 +58,7 @@ async function waitFor(predicate: () => boolean, timeoutMs: number, what: string
 }
 
 let directory = "";
+
 afterAll(async () => {
 	releaseRecovery();
 	if (directory !== "") await rm(directory, { recursive: true, force: true });

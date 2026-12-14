@@ -47,14 +47,19 @@ const newFilterInput = () => new Input({ prompt: "❯ ", placeholder: t("common.
 export class PickerPanel implements Component {
 	pointerSelection = false;
 	agentNavigation = false;
+
 	/** Shown instead of "No results" when the unfiltered list is empty. */
 	emptyText: string | undefined;
+
 	/** Keep group headers (only those with matches) while filtering. Reset when the panel closes. */
 	groupedFilter = false;
+
 	/** Pre-filter for list keys (e.g. `S`, `←`); return true to consume. Reset when the panel closes. */
 	listKey: ((data: string, value: string | undefined) => boolean) | undefined;
+
 	/** Ready-state footer replacing the default select hints (e.g. extra `D` key). Reset when the panel closes. */
 	help: string | undefined;
+
 	/** Set while a step that cannot be recalled runs: every key, Esc included, is ignored. Reset when the panel closes. */
 	locked = false;
 	search = newFilterInput();
@@ -67,29 +72,37 @@ export class PickerPanel implements Component {
 	#hint = "";
 	#title = "";
 	#load: (() => Promise<readonly PickerItem[]>) | undefined;
+
 	// biome-ignore lint/suspicious/noConfusingVoidType: pick 要么无返回（关闭面板）要么返回详情视图
 	#pick: ((value: string) => Promise<void | PickerDetail>) | undefined;
 	height = 10;
 	readonly changed: () => void;
 	readonly closed: () => void;
+
 	constructor(changed: () => void, closed: () => void) {
 		this.changed = changed;
 		this.closed = closed;
 	}
+
 	get open(): boolean {
 		return this.#state !== "closed";
 	}
+
 	get focused(): boolean {
 		return this.search.focused;
 	}
+
 	set focused(value: boolean) {
 		this.search.focused = value;
 	}
+
 	/** One-shot message shown below the list until the next keypress (listKey handlers explain a no-op). */
 	set hint(value: string) {
 		this.#hint = value;
 	}
+
 	invalidate(): void {}
+
 	async show(
 		title: string,
 		load: () => Promise<readonly PickerItem[]>,
@@ -107,6 +120,7 @@ export class PickerPanel implements Component {
 		this.#index = 0;
 		await this.reload();
 	}
+
 	async reload(): Promise<void> {
 		const generation = ++this.#generation;
 		this.#state = "loading";
@@ -123,6 +137,7 @@ export class PickerPanel implements Component {
 		}
 		this.changed();
 	}
+
 	update(items: readonly PickerItem[]): void {
 		if (this.#state !== "ready") return;
 		const value = this.#filtered()[this.#index]?.value;
@@ -132,6 +147,7 @@ export class PickerPanel implements Component {
 		this.#index = index < 0 ? Math.max(0, Math.min(this.#index, filtered.length - 1)) : index;
 		this.changed();
 	}
+
 	close(): void {
 		this.pointerSelection = false;
 		this.agentNavigation = false;
@@ -148,25 +164,31 @@ export class PickerPanel implements Component {
 		this.closed();
 		this.changed();
 	}
+
 	/** Push a detail view above the current content (Esc pops one level at a time). */
 	showDetail(detail: PickerDetail): void {
 		if (!this.open) return;
 		this.#details.push(detail);
 		this.changed();
 	}
+
 	/** Pop the top detail view, back to the previous view or the list. */
 	popDetail(): void {
 		if (this.#details.length === 0) return;
 		this.#details.pop()?.close?.();
 		this.changed();
 	}
+
 	get detailOpen(): boolean {
 		return this.#details.length > 0;
 	}
+
 	get #detail(): PickerDetail | undefined {
 		return this.#details[this.#details.length - 1];
 	}
+
 	#details: PickerDetail[] = [];
+
 	#filtered(): readonly PickerItem[] {
 		const query = this.search.getValue().toLowerCase();
 		if (query === "") return this.#items;
@@ -184,13 +206,16 @@ export class PickerPanel implements Component {
 		}
 		return result;
 	}
+
 	#matches(item: PickerItem, query: string): boolean {
 		return `${item.label} ${item.description ?? ""} ${item.searchText ?? ""}`.toLowerCase().includes(query);
 	}
+
 	/** 第一个可选中（非组头）下标。 */
 	#firstSelectable(items: readonly PickerItem[]): number {
 		return items.findIndex((item) => !item.header);
 	}
+
 	#move(delta: -1 | 1): void {
 		const items = this.#filtered();
 		let next = this.#index + delta;
@@ -198,6 +223,7 @@ export class PickerPanel implements Component {
 		this.#index = Math.max(0, Math.min(Math.max(0, items.length - 1), next));
 		if (items[this.#index]?.header) this.#index = this.#firstSelectable(items);
 	}
+
 	handleInput(data: string): void {
 		if (isKeyRelease(data) || this.locked) return;
 		if (this.agentNavigation && matchesKey(data, "left")) {
@@ -271,12 +297,14 @@ export class PickerPanel implements Component {
 		}
 		this.changed();
 	}
+
 	scrollDetail(delta: number): boolean {
 		if (!this.#detail?.scroll) return false;
 		this.#detail.scroll(delta);
 		this.changed();
 		return true;
 	}
+
 	handleMouse(event: TuiMouseEvent) {
 		if (!this.open) return;
 		if (this.#detail?.handleMouse?.({ ...event, x: event.x - 1, y: event.y - 1 })) {
@@ -297,6 +325,7 @@ export class PickerPanel implements Component {
 		this.changed();
 		return { handled: true };
 	}
+
 	render(width: number): readonly string[] {
 		this.#pointerRows.clear();
 		const height = Math.max(1, this.height);

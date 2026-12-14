@@ -11,14 +11,17 @@ import { CHANGE_LIMITS, createNekoRuntime, MAIN_AGENT, normalizeChangePath } fro
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-changes-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 const tool = (name: string, args: Record<string, string>) =>
 	fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
 
@@ -161,6 +164,7 @@ const call = (id: number, tool: string, args: unknown) =>
 		kind: "pi.assistant",
 		model: [{ role: "assistant", content: [{ type: "toolCall", id: `c${id}`, name: tool, arguments: args }] }],
 	}) as never;
+
 const result = (id: number, callId: string, details: unknown, isError = false) =>
 	({
 		id,

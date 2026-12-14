@@ -6,6 +6,7 @@ import { posix, win32 } from "node:path";
 /** 本机 VS Code 与文件管理器的探测、命令构造与拉起（不经 shell，路径只作为参数）。 */
 
 export type OpenTargetId = "vscode" | "file-manager";
+
 export const OPEN_TARGET_IDS: readonly OpenTargetId[] = ["vscode", "file-manager"];
 
 export type OpenTargetInfo = {
@@ -31,6 +32,7 @@ export type OpenErrorCode = "invalid_target" | "unavailable" | "launch_failed";
 
 export class OpenError extends Error {
 	readonly code: OpenErrorCode;
+
 	constructor(code: OpenErrorCode, message: string) {
 		super(message);
 		this.name = "OpenError";

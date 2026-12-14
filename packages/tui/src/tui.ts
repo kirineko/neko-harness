@@ -109,6 +109,7 @@ export type NekoTuiOptions = {
 const EXIT_COMMANDS = new Set(["/exit", "/quit"]);
 const SESSIONS_COMMANDS = new Set(["/sessions", "/session"]);
 const NEW_SESSION_VALUE = "__new__";
+
 /** /think 接受的 thinking level（pi-ai ModelThinkingLevel）。 */
 
 type ItemEntry =
@@ -152,11 +153,14 @@ class NekoTuiApp {
 	readonly #editor: BoundedEditor;
 	#historyItems: ChatView["items"] | undefined;
 	readonly #footer = new StatusFooter();
+
 	/** 空会话欢迎屏(design D10):转录为空且不忙碌时挂载,首条消息到达即移除。 */
 	readonly #welcome = new WelcomeScreen();
 	#welcomeAttached = false;
+
 	/** 忙碌行(design D7):accent spinner + muted 状态文案,仅忙碌时可见。 */
 	readonly #busyLoader: Loader;
+
 	/** 运行中工具卡的动画驱动:仅在有运行中工具时运转(design D6)。 */
 	readonly #toolSpinner = new ToolSpinnerTicker(() => this.#onToolSpinnerTick());
 
@@ -164,6 +168,7 @@ class NekoTuiApp {
 	#agentsPanel = false;
 	#jobsPanel = false;
 	#queueBusy = false;
+
 	/** Skills of the attached session; completion entries are built per language when the list is synced. */
 	#skills: { name: string; description: string }[] = [];
 	#commandCaps = "";
@@ -705,6 +710,7 @@ class NekoTuiApp {
 		}
 		void this.sendImages(text);
 	}
+
 	private async addImagePaths(paths: string[]): Promise<string> {
 		return paths
 			.map((path) =>
@@ -715,6 +721,7 @@ class NekoTuiApp {
 			)
 			.join(" ");
 	}
+
 	private addImage(file: Promise<ImageFile>, name: string): string {
 		const ref = `[Image ${++this.#imageCounter}: ${name.replace(/[\]\r\n]/g, "")}]`;
 		let images = this.#imageDrafts.get(this.#sessionId);
@@ -726,6 +733,7 @@ class NekoTuiApp {
 		void file.catch(() => {});
 		return ref;
 	}
+
 	private async pasteClipboard(): Promise<void> {
 		if (this.#clipboardPending) return;
 		this.#clipboardPending = true;
@@ -754,6 +762,7 @@ class NekoTuiApp {
 			this.#clipboardPending = false;
 		}
 	}
+
 	private async sendImages(text: string): Promise<void> {
 		const chat = this.#chat;
 		const session = this.#sessionId;
@@ -954,6 +963,7 @@ class NekoTuiApp {
 			this.#sessionOperation = false;
 		}
 	}
+
 	async createSession(): Promise<void> {
 		const created = await this.#gateway.client.management.create({
 			...(this.#options.cwd !== undefined ? { cwd: this.#options.cwd } : {}),
@@ -1031,6 +1041,7 @@ class NekoTuiApp {
 			),
 		];
 	}
+
 	openSessionsOverlay(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		void this.#panel.show(
@@ -1191,6 +1202,7 @@ class NekoTuiApp {
 		this.#ui.setFocus(this.#panel);
 		if (taskId !== undefined) this.#panel.showDetail(this.#agentDetail(taskId));
 	}
+
 	/** `/todos`: read-only list of the model's todos; an old gateway gets a notice instead. */
 	#showTodos(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
@@ -1200,6 +1212,7 @@ class NekoTuiApp {
 		});
 		if (opened) this.#ui.setFocus(this.#panel);
 	}
+
 	/** `/question` and Ctrl+O: open the assistant's question; the panel itself closes on Esc or Ctrl+O. */
 	#toggleQuestion(): void {
 		if (this.#exitStarted) return;
@@ -1213,6 +1226,7 @@ class NekoTuiApp {
 		}
 		if (!this.#question.openPanel()) this.addNotice(t("question.none"));
 	}
+
 	/**
 	 * A new question opens by itself only when nothing else holds the keys: empty editor without completion, no
 	 * picker/login/approval, no queue selection. Otherwise the prompt bar is all that appears.
@@ -1235,6 +1249,7 @@ class NekoTuiApp {
 		// A waiting plan opens under the same rules; a question that just opened already holds the keys.
 		this.#plan.autoOpen(allowed() && !this.#question.open);
 	}
+
 	/**
 	 * `/plan` and Shift+Tab: with nothing waiting this toggles plan mode, with a plan awaiting approval it opens the
 	 * plan panel. `draft` is the typed command; a refused toggle (e.g. while running) puts it back in the editor.
@@ -1273,6 +1288,7 @@ class NekoTuiApp {
 				keep();
 			});
 	}
+
 	#showJobs(): void {
 		if (this.#panel.open || this.#login.open) return;
 		const chat = this.#chat;
@@ -1303,6 +1319,7 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+
 	/** Alt+Up selects the queued messages above the editor; Enter steers, Esc withdraws, other keys leave. */
 	#queueKey(data: string): { consume: true } | undefined {
 		const row = this.#queueRow;
@@ -1321,6 +1338,7 @@ class NekoTuiApp {
 		this.#ui.requestRender();
 		return { consume: true };
 	}
+
 	#queueAct(action: "steer" | "withdraw"): { consume: true } {
 		const chat = this.#chat;
 		const item = this.#queueRow.current;
@@ -1357,6 +1375,7 @@ class NekoTuiApp {
 			});
 		return { consume: true };
 	}
+
 	#showLogin(initial?: { provider: string; group: "model" | "custom" | "search" }): void {
 		if (this.#panel.open || this.#login.open) return;
 		const service = this.#gateway.client.credentials;
@@ -1367,6 +1386,7 @@ class NekoTuiApp {
 		});
 		this.#ui.setFocus(this.#login);
 	}
+
 	#showSearch(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#searchStop = openSearchPanel(
@@ -1377,16 +1397,19 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#showContext(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#contextStop = openContextPanel(this.#panel, this.#gateway.client, (message) => this.addNotice(message));
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#showCodemode(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#codemodeStop = openCodemodePanel(this.#panel, this.#gateway.client, (message) => this.addNotice(message));
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#showMcp(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#mcpStop = openMcpPanel(this.#panel, this.#gateway.client, (message, level, opts) =>
@@ -1394,6 +1417,7 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#showPermissions(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#permissionStop = openPermissionPanel(
@@ -1406,6 +1430,7 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#showNetwork(): void {
 		if (this.#exitStarted || this.#panel.open || this.#login.open) return;
 		this.#networkStop = openNetworkPanel(this.#panel, this.#gateway.client, (message, level) =>
@@ -1413,6 +1438,7 @@ class NekoTuiApp {
 		);
 		this.#ui.setFocus(this.#panel);
 	}
+
 	#agentDetail(target: string | number) {
 		const round = typeof target === "number" ? this.#lastView?.subagents?.find((r) => r.taskId === target) : undefined;
 		const id = typeof target === "string" ? target : (round?.agentId ?? `agent-${round?.childId}`);
@@ -1429,6 +1455,7 @@ class NekoTuiApp {
 		if (typeof target === "number") detail.locate(target);
 		return detail;
 	}
+
 	#closeOverlay(): void {
 		if (this.#panel.open) this.#panel.close();
 		if (this.#login.open) this.#login.close();

@@ -108,9 +108,11 @@ async function expectLocalHandshake(target: Parameters<typeof connectTestClient>
 }
 
 let dir: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-listener-"));
 });
+
 afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });

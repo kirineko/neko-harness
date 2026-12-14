@@ -16,8 +16,10 @@ type Fixture = {
 const fixture = JSON.parse(
 	readFileSync(new URL("../../core/test/fixtures/core-ui-strings.json", import.meta.url), "utf8"),
 ) as Fixture;
+
 const zh = translator("zh");
 const en = translator("en");
+
 const byId = <T extends { id: string }>(items: T[], id: string): T => {
 	const item = items.find((entry) => entry.id === id);
 	if (!item) throw new Error(`fixture entry missing: ${id}`);

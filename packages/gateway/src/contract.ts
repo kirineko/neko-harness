@@ -80,8 +80,7 @@ export function encodeSubagentTarget(target: number | string): string {
 }
 
 export type DecodedSubagentTarget =
-	| { readonly kind: "round"; readonly taskId: number }
-	| { readonly kind: "agent"; readonly agentId: string };
+	{ readonly kind: "round"; readonly taskId: number } | { readonly kind: "agent"; readonly agentId: string };
 
 /** Decodes `NekoSubagent`'s flat `target` param; returns `undefined` for malformed values. */
 export function decodeSubagentTarget(target: string): DecodedSubagentTarget | undefined {
@@ -112,10 +111,12 @@ const model = obj({ provider: text, modelId: text }, { open: true });
 const modelInput = obj({ provider: text, modelId: text });
 const changeProperties = { model: opt(modelInput), thinkingLevel: opt(thinking) };
 const change = obj(changeProperties);
+
 const usage = obj(
 	{ input: number, output: number, cacheRead: number, cacheWrite: number, cost: number },
 	{ open: true },
 );
+
 const SubagentReportSchema = obj(
 	{
 		kind: oneOf(["final", "progress", "blocked"]),
@@ -130,6 +131,7 @@ const SubagentReportSchema = obj(
 	},
 	{ open: true },
 );
+
 const image = obj(
 	{
 		name: text,
@@ -142,6 +144,7 @@ const image = obj(
 	},
 	{ open: true },
 );
+
 const skill = obj({ name: text, location: text, body: text, args: text }, { open: true });
 
 /** Nested calls of a codemode script; the projection bounds the list, previews and errors. */
@@ -165,6 +168,7 @@ export const CodemodeViewSchema = obj(
 	},
 	{ open: true },
 );
+
 const call = obj(
 	{
 		callId: text,
@@ -181,6 +185,7 @@ const call = obj(
 	},
 	{ open: true },
 );
+
 export const DelegationSchema = obj(
 	{
 		parentId: integer,
@@ -210,6 +215,7 @@ export const DelegationSchema = obj(
 	},
 	{ open: true },
 );
+
 export const SubagentSummarySchema = obj(
 	{
 		agentId: text,
@@ -231,7 +237,9 @@ export const SubagentSummarySchema = obj(
 	},
 	{ open: true },
 );
+
 const jobStatus = oneOf(["running", "exited", "failed", "stopped", "lost"]);
+
 /** One background job without its output; `command` is clipped by the host so the list stays bounded. */
 export const JobSummarySchema = obj(
 	{
@@ -250,6 +258,7 @@ export const JobSummarySchema = obj(
 	},
 	{ open: true },
 );
+
 export const JobOutputSchema = obj(
 	{
 		job: JobSummarySchema,
@@ -261,6 +270,7 @@ export const JobOutputSchema = obj(
 	},
 	{ open: true },
 );
+
 /** A user input waiting in the inbox; the preview is clipped by the host so the view stays bounded. */
 export const QueuedInputSchema = obj(
 	{
@@ -272,6 +282,7 @@ export const QueuedInputSchema = obj(
 	},
 	{ open: true },
 );
+
 /** `text` is the full original input of a withdrawn message, for restoring the draft. */
 export const WithdrawResultSchema = obj(
 	{
@@ -281,6 +292,7 @@ export const WithdrawResultSchema = obj(
 	},
 	{ open: true },
 );
+
 /** `steered` carries the input's new submission id; `withdrawn` only when it could not be re-admitted, with its text. */
 export const SteerResultSchema = obj(
 	{
@@ -291,11 +303,13 @@ export const SteerResultSchema = obj(
 	},
 	{ open: true },
 );
+
 export const TodoItemSchema = obj({
 	id: str({ minLength: 1, maxLength: TODO_LIMITS.idChars }),
 	text: str({ minLength: 1, maxLength: TODO_LIMITS.textChars }),
 	status: oneOf(["pending", "in_progress", "completed"]),
 });
+
 export const TodoListSchema = obj(
 	{
 		revision: integer,
@@ -303,13 +317,16 @@ export const TodoListSchema = obj(
 	},
 	{ open: true },
 );
+
 export const QuestionOptionSchema = obj({
 	id: str({ minLength: 1, maxLength: QUESTION_LIMITS.optionIdChars }),
 	label: str({ minLength: 1, maxLength: QUESTION_LIMITS.labelChars }),
 	description: opt(str({ maxLength: QUESTION_LIMITS.descriptionChars })),
 	recommended: opt(boolean),
 });
+
 const questionStatus = oneOf(["pending", "answered", "skipped", "cancelled"]);
+
 /** Bounded entry of the pending list; the full record is read with `questionGet`. */
 export const QuestionSummarySchema = obj(
 	{
@@ -322,6 +339,7 @@ export const QuestionSummarySchema = obj(
 	},
 	{ open: true },
 );
+
 /** Wire bounds mirror core's browse and change limits; the host enforces the real ones before sending. */
 const WorkspaceEntrySchema = obj({
 	name: text,
@@ -329,6 +347,7 @@ const WorkspaceEntrySchema = obj({
 	kind: oneOf(["file", "directory", "symlink"]),
 	protected: opt(lit(true)),
 });
+
 export const WorkspaceDirSchema = obj(
 	{
 		path: text,
@@ -338,6 +357,7 @@ export const WorkspaceDirSchema = obj(
 	},
 	{ open: true },
 );
+
 export const WorkspaceFileSchema = obj(
 	{
 		path: text,
@@ -349,6 +369,7 @@ export const WorkspaceFileSchema = obj(
 	},
 	{ open: true },
 );
+
 export const ChangeSummarySchema = obj(
 	{ revision: integer, files: integer, added: integer, removed: integer },
 	{ open: true },
@@ -440,6 +461,7 @@ export const ChangedFileSchema = obj({
 	agents: arr(text, { maxItems: 64 }),
 	lastSeq: integer,
 });
+
 export const ChangeListSchema = obj(
 	{
 		revision: integer,
@@ -448,6 +470,7 @@ export const ChangeListSchema = obj(
 	},
 	{ open: true },
 );
+
 export const ChangeOpSchema = obj({
 	seq: integer,
 	agent: text,
@@ -457,6 +480,7 @@ export const ChangeOpSchema = obj({
 	removed: integer,
 	truncated: boolean,
 });
+
 export const ChangeDetailSchema = obj(
 	{
 		path: text,
@@ -466,6 +490,7 @@ export const ChangeDetailSchema = obj(
 	},
 	{ open: true },
 );
+
 export const QuestionListSchema = obj(
 	{
 		revision: integer,
@@ -473,6 +498,7 @@ export const QuestionListSchema = obj(
 	},
 	{ open: true },
 );
+
 export const QuestionRecordSchema = obj(
 	{
 		id: integer,
@@ -497,6 +523,7 @@ export const QuestionRecordSchema = obj(
 	},
 	{ open: true },
 );
+
 export const QuestionResponseSchema = union([
 	obj({
 		kind: lit("answer"),
@@ -505,6 +532,7 @@ export const QuestionResponseSchema = union([
 	}),
 	obj({ kind: lit("skip") }),
 ]);
+
 export const PlanRecordSchema = obj(
 	{
 		version: text,
@@ -518,6 +546,7 @@ export const PlanRecordSchema = obj(
 	},
 	{ open: true },
 );
+
 export const PlanViewSchema = obj(
 	{
 		mode: oneOf(["normal", "plan"]),
@@ -526,10 +555,12 @@ export const PlanViewSchema = obj(
 	},
 	{ open: true },
 );
+
 export const PlanDecisionSchema = union([
 	obj({ kind: lit("approve") }),
 	obj({ kind: lit("revise"), feedback: str({ minLength: 1, maxLength: PLAN_LIMITS.feedbackChars }) }),
 ]);
+
 /** What a todo / ask_user call shows in history, from the persisted tool details. */
 export const ToolInteractionSchema = union([
 	obj(
@@ -567,10 +598,12 @@ export const ToolInteractionSchema = union([
 		{ open: true },
 	),
 ]);
+
 const permissionMode = oneOf([...PERMISSION_MODES]);
 const approvalDecision = oneOf([...APPROVAL_DECISIONS]);
 const approvalRisk = oneOf([...APPROVAL_RISKS]);
 const approvalStatus = oneOf(["pending", "allowed", "denied", "cancelled"]);
+
 export const ApprovalPreviewSchema = union([
 	obj({ kind: lit("bash"), command: text, cwd: text, timeout: union([number, nil]) }, { open: true }),
 	obj(
@@ -593,6 +626,7 @@ export const ApprovalPreviewSchema = union([
 	),
 	obj({ kind: lit("mcp"), server: text, tool: text, argsJson: text, truncated: boolean }, { open: true }),
 ]);
+
 export const ToolApprovalSchema = obj(
 	{
 		id: integer,
@@ -622,6 +656,7 @@ export const ToolApprovalSchema = obj(
 	},
 	{ open: true },
 );
+
 export const SessionPermissionViewSchema = obj(
 	{
 		mode: permissionMode,
@@ -630,6 +665,7 @@ export const SessionPermissionViewSchema = obj(
 	},
 	{ open: true },
 );
+
 export const ApprovalDecisionResultSchema = obj(
 	{
 		status: approvalStatus,
@@ -638,6 +674,7 @@ export const ApprovalDecisionResultSchema = obj(
 	},
 	{ open: true },
 );
+
 export const SetSessionPermissionModeResultSchema = obj(
 	{
 		view: SessionPermissionViewSchema,
@@ -645,6 +682,7 @@ export const SetSessionPermissionModeResultSchema = obj(
 	},
 	{ open: true },
 );
+
 export const ChatViewSchema = obj(
 	{
 		historyBefore: opt(union([integer, nil])),
@@ -797,6 +835,7 @@ export const ChatViewSchema = obj(
 	},
 	{ open: true },
 );
+
 export const SessionSummarySchema = obj(
 	{
 		workspaceRoot: text,
@@ -819,9 +858,11 @@ export const SessionSummarySchema = obj(
 	},
 	{ open: true },
 );
+
 export const DirectoryStateSchema = obj({ revision: integer, sessions: arr(SessionSummarySchema) }, { open: true });
 export const WorkspaceSummarySchema = obj({ path: text, createdAt: number }, { open: true });
 export const WorkspaceStateSchema = obj({ revision: integer, workspaces: arr(WorkspaceSummarySchema) }, { open: true });
+
 const credentialStatus = obj(
 	{
 		savedConfigured: boolean,
@@ -835,6 +876,7 @@ const credentialStatus = obj(
 	},
 	{ open: true },
 );
+
 export const CredentialStateSchema = obj(
 	{
 		revision: integer,
@@ -843,6 +885,7 @@ export const CredentialStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const AttachmentSchema = obj({ sessionId: text, attachmentId: text }, { open: true });
 
 export const NekoSessionDirectory = remote("neko.session-directory", {
@@ -881,6 +924,7 @@ const resize = obj(
 	},
 	{ open: true },
 );
+
 const inputLimits = obj(
 	{
 		maxRequestBytes: opt(integer),
@@ -897,6 +941,7 @@ const inputLimits = obj(
 	},
 	{ open: true },
 );
+
 const modelInfo = obj(
 	{
 		provider: text,
@@ -962,6 +1007,7 @@ export const NekoSubagent = remote("neko.subagent", {
 		stop: method(union([nil, obj({ taskId: integer })]), nil),
 	},
 });
+
 export type NekoSubagent = ClientRef<typeof NekoSubagent>;
 
 export const NekoChat = remote("neko.chat", {
@@ -1041,6 +1087,7 @@ export const NekoChat = remote("neko.chat", {
 });
 
 const browse = obj({ path: text, query: opt(text), showHidden: opt(boolean), cursor: opt(text) });
+
 const page = obj(
 	{
 		path: text,
@@ -1065,11 +1112,13 @@ export const NekoWorkspaces = remote("neko.workspaces", {
 
 const quotaAmount = num({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const quotaPlan: Schema<string> = oneOf(QUOTA_PLANS);
+
 const quotaWindow = obj({
 	durationMs: union([int({ minimum: 1, maximum: QUOTA_LIMITS.maxWindowMs }), nil]),
 	remainingPercent: num({ minimum: 0, maximum: 100 }),
 	resetAt: opt(int({ minimum: QUOTA_LIMITS.minResetAt, maximum: QUOTA_LIMITS.maxResetAt })),
 });
+
 const quotaEntry = obj({
 	quota: opt(
 		union([
@@ -1092,9 +1141,11 @@ const quotaEntry = obj({
 	refreshing: opt(boolean),
 	busy: opt(boolean),
 });
+
 const quotaItems = Object.fromEntries(MODEL_LOGIN_IDS.map((id) => [id, opt(quotaEntry)])) as {
 	[K in (typeof MODEL_LOGIN_IDS)[number]]: ReturnType<typeof opt<typeof quotaEntry>>;
 };
+
 export const NekoModelQuota = remote("neko.model-quota", {
 	version: 1,
 	params: {},
@@ -1111,6 +1162,7 @@ export const NekoModelQuota = remote("neko.model-quota", {
 });
 
 const provider = str({ minLength: 1, maxLength: 64 });
+
 export const NekoCredentials = remote("neko.credentials", {
 	version: 3,
 	params: {},
@@ -1149,6 +1201,7 @@ export const SearchSettingsStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoSearchSettings = remote("neko.search-settings", {
 	version: 1,
 	params: {},
@@ -1160,6 +1213,7 @@ export const NekoSearchSettings = remote("neko.search-settings", {
 });
 
 const contextSource = oneOf(["default", "config", "saved"]);
+
 export const ContextSettingsStateSchema = obj(
 	{
 		revision: integer,
@@ -1208,7 +1262,9 @@ export const ContextSettingsStateSchema = obj(
 	},
 	{ open: true },
 );
+
 const nullable = <T>(schema: Schema<T>) => union([schema, nil]);
+
 const ContextSettingsPatchSchema = obj({
 	compaction: opt(
 		obj({
@@ -1227,6 +1283,7 @@ const ContextSettingsPatchSchema = obj({
 		}),
 	),
 });
+
 export const NekoContextSettings = remote("neko.context-settings", {
 	version: 1,
 	params: {},
@@ -1248,19 +1305,23 @@ const profileFields = {
 	model: opt(modelInput),
 	thinking: opt(thinking),
 };
+
 const policyFields = {
 	revision: integer,
 	enabled: boolean,
 	mode: oneOf(["foreground", "background"]),
 	limit: integer,
 };
+
 // Requests stay closed so a typo cannot slip into the saved profile; results stay open so a newer host can add fields.
 const profileSchema = obj(profileFields);
 const policySchema = obj(policyFields);
+
 const roleEntry = obj(
 	{ id: text, version: text, trusted: boolean, profile: obj(profileFields, { open: true }) },
 	{ open: true },
 );
+
 export const NekoRoles = remote("neko.subagent-settings", {
 	version: 1,
 	params: {},
@@ -1284,8 +1345,10 @@ export const NekoRoles = remote("neko.subagent-settings", {
 		),
 	},
 });
+
 export type NekoRoles = ClientRef<typeof NekoRoles>;
 export type WireRole = Static<typeof roleEntry>;
+
 export const CodemodeSettingsStateSchema = obj(
 	{
 		revision: integer,
@@ -1294,6 +1357,7 @@ export const CodemodeSettingsStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 	version: 1,
 	params: {},
@@ -1306,6 +1370,7 @@ export const NekoCodemodeSettings = remote("neko.codemode-settings", {
 });
 
 const permissionRuleListKind = oneOf(["allow", "deny"]);
+
 export const PermissionSettingsStateSchema = obj(
 	{
 		revision: integer,
@@ -1337,6 +1402,7 @@ export const PermissionSettingsStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoPermissions = remote("neko.permissions", {
 	version: 1,
 	params: {},
@@ -1358,6 +1424,7 @@ export const NekoPermissions = remote("neko.permissions", {
 
 const proxyErrorCode = oneOf([...PROXY_ERROR_CODES]);
 const proxyVia = oneOf(["proxy", "direct"]);
+
 export const NetworkProxyStateSchema = obj(
 	{
 		revision: integer,
@@ -1415,12 +1482,14 @@ export const NetworkProxyStateSchema = obj(
 	},
 	{ open: true },
 );
+
 /** Keep / replace / remove the saved proxy password; the password itself only ever travels in `set`. */
 const NetworkProxyPasswordSchema = union([
 	obj({ kind: lit("keep") }),
 	obj({ kind: lit("set"), value: str({ minLength: 1, maxLength: NETWORK_PROXY_LIMITS.passwordChars }) }),
 	obj({ kind: lit("clear") }),
 ]);
+
 const NetworkProxyInputSchema = obj({
 	mode: oneOf([...NETWORK_PROXY_MODES]),
 	custom: opt(
@@ -1434,6 +1503,7 @@ const NetworkProxyInputSchema = obj({
 		}),
 	),
 });
+
 export const NekoNetworkProxy = remote("neko.network-proxy", {
 	version: 1,
 	params: {},
@@ -1462,6 +1532,7 @@ const mcpOAuthInputFields = {
 	clientRegistration: opt(oneOf(["auto", "dcr"])),
 	authServerMetadataUrl: opt(text),
 };
+
 const mcpBaseConfigFields = {
 	enabled: opt(boolean),
 	description: opt(text),
@@ -1469,7 +1540,9 @@ const mcpBaseConfigFields = {
 	exposure: opt(mcpExposure),
 	protocol: opt(mcpProtocol),
 };
+
 const keyValuePair = obj({ key: text, value: text });
+
 export const McpServerConfigInputSchema = union([
 	obj({
 		transport: lit("stdio"),
@@ -1487,6 +1560,7 @@ export const McpServerConfigInputSchema = union([
 		...mcpBaseConfigFields,
 	}),
 ]);
+
 const McpServerConfigStateSchema = union([
 	obj(
 		{
@@ -1510,6 +1584,7 @@ const McpServerConfigStateSchema = union([
 		{ open: true },
 	),
 ]);
+
 export const McpToolInfoSchema = obj(
 	{
 		name: text,
@@ -1520,6 +1595,7 @@ export const McpToolInfoSchema = obj(
 	},
 	{ open: true },
 );
+
 export const McpServerSnapshotSchema = obj(
 	{
 		name: text,
@@ -1535,6 +1611,7 @@ export const McpServerSnapshotSchema = obj(
 	},
 	{ open: true },
 );
+
 export const McpSignInSnapshotSchema = obj(
 	{
 		id: text,
@@ -1545,6 +1622,7 @@ export const McpSignInSnapshotSchema = obj(
 	},
 	{ open: true },
 );
+
 export const McpStateSchema = obj(
 	{
 		revision: integer,
@@ -1557,10 +1635,12 @@ export const McpStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const McpBeginSignInResultSchema = union([
 	obj({ status: lit("authorized") }, { open: true }),
 	obj({ status: lit("redirect"), id: text, authorizationUrl: text }, { open: true }),
 ]);
+
 export const NekoMcp = remote("neko.mcp", {
 	version: 1,
 	params: {},
@@ -1582,6 +1662,7 @@ export const NekoMcp = remote("neko.mcp", {
 const customProviderApi = oneOf(CUSTOM_PROVIDER_APIS);
 const customProviderAuth = oneOf(CUSTOM_PROVIDER_AUTH_MODES);
 const customModelModality = oneOf(["text", "image"]);
+
 const customModelFields = {
 	id: text,
 	name: opt(text),
@@ -1594,7 +1675,9 @@ const customModelFields = {
 	samplingParamsJson: opt(text),
 	compatJson: opt(text),
 };
+
 export const CustomModelInputSchema = obj(customModelFields);
+
 export const CustomProviderConfigInputSchema = obj({
 	name: text,
 	api: customProviderApi,
@@ -1607,7 +1690,9 @@ export const CustomProviderConfigInputSchema = obj({
 	compatJson: opt(text),
 	models: arr(CustomModelInputSchema),
 });
+
 export const CustomModelStateSchema = obj(customModelFields, { open: true });
+
 export const CustomProviderEntrySchema = obj(
 	{
 		id: text,
@@ -1624,6 +1709,7 @@ export const CustomProviderEntrySchema = obj(
 	},
 	{ open: true },
 );
+
 export const CustomProvidersStateSchema = obj(
 	{
 		revision: integer,
@@ -1635,6 +1721,7 @@ export const CustomProvidersStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const DiscoveredModelSchema = obj(
 	{
 		id: text,
@@ -1646,6 +1733,7 @@ export const DiscoveredModelSchema = obj(
 	},
 	{ open: true },
 );
+
 export const DiscoverModelsResultSchema = obj(
 	{
 		models: arr(DiscoveredModelSchema),
@@ -1653,6 +1741,7 @@ export const DiscoverModelsResultSchema = obj(
 	},
 	{ open: true },
 );
+
 export const DiscoverModelsInputSchema = obj({
 	id: opt(text),
 	api: customProviderApi,
@@ -1663,6 +1752,7 @@ export const DiscoverModelsInputSchema = obj({
 	authHeader: opt(boolean),
 	headers: opt(arr(keyValuePair)),
 });
+
 export const NekoCustomProviders = remote("neko.custom-providers", {
 	version: 1,
 	params: {},
@@ -1687,6 +1777,7 @@ export const NekoCustomProviders = remote("neko.custom-providers", {
 });
 
 const defaultModelSource = oneOf(["cli", "saved", "config", "default"]);
+
 export const DefaultModelStateSchema = obj(
 	{
 		effective: model,
@@ -1694,6 +1785,7 @@ export const DefaultModelStateSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoDefaultModel = remote("neko.default-model", {
 	version: 1,
 	params: {},
@@ -1715,6 +1807,7 @@ export const FileCandidatesSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoWorkspaceFiles = remote("neko.workspace-files", {
 	version: 1,
 	params: {},
@@ -1740,9 +1833,11 @@ const marketSkill = obj(
 	},
 	{ open: true },
 );
+
 const preview = obj({ body: text, files: arr(text) }, { open: true });
 const scope = oneOf(["user", "project"]);
 const installResult = obj({ name: text, scope, path: text, shadowedBy: opt(scope) }, { open: true });
+
 export const NekoSkillMarket = remote("neko.skill-market", {
 	version: 1,
 	params: {},
@@ -1849,6 +1944,7 @@ export const ShellStatusSchema = union([
 		{ open: true },
 	),
 ]);
+
 export type NekoShellStatus = Static<typeof ShellStatusSchema>;
 
 /** Stable bootstrap contract: keep this available even when business protocol changes. */
@@ -1865,6 +1961,7 @@ export const ApplicationInfoSchema = obj(
 	},
 	{ open: true },
 );
+
 export const NekoApplicationInfo = remote("neko.application-info", {
 	version: 1,
 	params: {},
@@ -1872,9 +1969,11 @@ export const NekoApplicationInfo = remote("neko.application-info", {
 	state: { info: ApplicationInfoSchema },
 	methods: { check: method(undefined, ApplicationInfoSchema) },
 });
+
 export type NekoApplicationInfo = ClientRef<typeof NekoApplicationInfo>;
 
 const storageFiles = obj({ main: integer, wal: integer, shm: integer, journal: integer }, { open: true });
+
 const storageItem = {
 	id: integer,
 	path: text,
@@ -1886,6 +1985,7 @@ const storageItem = {
 	parent: union([integer, nil]),
 	forks: integer,
 };
+
 const storagePreview = obj(
 	{
 		token: text,
@@ -1898,6 +1998,7 @@ const storagePreview = obj(
 	},
 	{ open: true },
 );
+
 const storageSummary = obj(
 	{
 		revision: integer,
@@ -1913,10 +2014,12 @@ const storageSummary = obj(
 	},
 	{ open: true },
 );
+
 const storageList = obj(
 	{ total: integer, items: arr(obj(storageItem, { open: true }), { maxItems: 50 }) },
 	{ open: true },
 );
+
 const storageSelection = obj({
 	revision: integer,
 	ids: opt(arr(integer, { maxItems: 10000 })),
@@ -1925,6 +2028,7 @@ const storageSelection = obj({
 	archived: opt(lit(true)),
 	includeForks: opt(boolean),
 });
+
 export const NekoStorage = remote("neko.storage", {
 	version: 1,
 	params: {},
@@ -1950,6 +2054,7 @@ export const NekoStorage = remote("neko.storage", {
 		vacuum: method(obj({}), obj({ before: storageFiles, after: storageFiles }, { open: true })),
 	},
 });
+
 export type NekoStorage = ClientRef<typeof NekoStorage>;
 export type StoragePreview = Static<typeof storagePreview>;
 export type StorageSummary = Static<typeof storageSummary>;

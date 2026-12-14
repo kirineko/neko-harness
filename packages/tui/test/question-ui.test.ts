@@ -51,6 +51,7 @@ const CTRL_C = "\x03";
 const ALT_UP = "\x1b[1;3A";
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const tick = async () => {
 	for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
@@ -72,6 +73,7 @@ const record = (id: number, extra: Partial<WireQuestionRecord> = {}): WireQuesti
 	settledAt: null,
 	...extra,
 });
+
 const summary = (r: WireQuestionRecord): WireQuestionSummary => ({
 	id: r.id,
 	version: r.version,
@@ -80,6 +82,7 @@ const summary = (r: WireQuestionRecord): WireQuestionSummary => ({
 	optionCount: r.options.length,
 	createdAt: r.createdAt,
 });
+
 const list = (...records: WireQuestionRecord[]): WireQuestionList => ({ revision: 1, pending: records.map(summary) });
 
 type Fake = {
@@ -89,6 +92,7 @@ type Fake = {
 	responds: Array<{ id: number; version: string; response: WireQuestionResponse }>;
 	respond: ((input: Fake["responds"][number]) => Promise<WireQuestionRecord>) | undefined;
 };
+
 /** The first valid decision wins: a later respond returns the saved record unchanged. */
 function fake(...records: WireQuestionRecord[]): Fake {
 	const state: Fake = {
@@ -149,7 +153,9 @@ function setup(...records: WireQuestionRecord[]) {
 	dock.bind("s1", f.client);
 	return { dock, f, events };
 }
+
 const view = (dock: QuestionDock, width = 80) => plain(dock.render(width));
+
 const open = async (dock: QuestionDock, ...records: WireQuestionRecord[]) => {
 	dock.update(list(...records));
 	expect(dock.openPanel()).toBe(true);

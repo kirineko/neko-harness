@@ -34,6 +34,7 @@ export const localKinds = [
 	"todo-receipt",
 	"todos",
 ].map((k) => `app.neko.${k}`);
+
 export const piKinds = [
 	"pi.agent",
 	"pi.inbox",

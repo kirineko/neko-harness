@@ -4,7 +4,9 @@ import * as React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 dom.window.HTMLElement.prototype.scrollTo = () => {};
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -21,6 +23,7 @@ Object.assign(globalThis, {
 });
 
 const submits: unknown[][] = [];
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -44,12 +47,14 @@ const { chatView } = await import("./support/interaction-fixtures.ts");
 
 const NOTE = "只回退对话，不还原磁盘文件";
 const roots: { unmount(): void }[] = [];
+
 afterEach(() => {
 	act(() => {
 		for (const root of roots.splice(0)) root.unmount();
 	});
 	document.body.replaceChildren();
 });
+
 beforeEach(() => {
 	submits.length = 0;
 });
@@ -62,6 +67,7 @@ function render(node: React.ReactElement) {
 	act(() => root.render(node));
 	return host;
 }
+
 const click = (el: Element) => act(() => void el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 
 const assistant = (id: number, over: Record<string, unknown> = {}) =>
@@ -76,6 +82,7 @@ const assistant = (id: number, over: Record<string, unknown> = {}) =>
 		note: null,
 		...over,
 	}) as ChatView["items"][number];
+
 const toolItem = (id: number) =>
 	({
 		type: "tool",
@@ -95,6 +102,7 @@ const toolItem = (id: number) =>
 		diffRemoved: null,
 		images: [],
 	}) as ChatView["items"][number];
+
 const items: ChatView["items"] = [
 	{ type: "user", key: "e1", id: 1, text: "first question" },
 	assistant(2, { stopReason: "toolUse", text: "let me check" }),
@@ -122,6 +130,7 @@ const items: ChatView["items"] = [
 		images: [{ entryId: 10, contentIndex: 1, name: "a.png", mimeType: "image/png", width: 1, height: 1, bytes: 1 }],
 	},
 ];
+
 const forkButtons = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>("[data-fork-button]")];
 
 it("offers fork only on user messages and finished answers", () => {
@@ -236,7 +245,9 @@ function PageComposer() {
 	const { phase, operating } = useNekoState();
 	return React.createElement(Composer, { busy: false, status: null, disabled: phase !== "ready" || operating });
 }
+
 const idleView = { ...chatView({ busy: false }) } as ChatView;
+
 async function mountComposer() {
 	const host = document.createElement("div");
 	document.body.append(host);

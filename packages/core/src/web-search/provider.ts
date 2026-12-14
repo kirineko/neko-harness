@@ -12,8 +12,7 @@ export type SearchHit = {
 
 /** One entry per requested URL: either page text or a failure reason. */
 export type ExtractOutcome =
-	| { readonly url: string; readonly text: string }
-	| { readonly url: string; readonly error: string };
+	{ readonly url: string; readonly text: string } | { readonly url: string; readonly error: string };
 
 /** A web backend; implementations throw `WebToolError` for failures that may be shown to the model. */
 export interface WebSearchProvider {

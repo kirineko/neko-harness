@@ -19,6 +19,7 @@ const profile = {
 	prompt: "private role instruction",
 	tools: ["read"],
 };
+
 it("scopes profiles, requires trust for exact content and isolates role prompts", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "roles-"));
 	const faux = fauxProvider();

@@ -21,4 +21,5 @@ export const RUN_FAILURE_REASONS = [
 // A Pi upgrade that adds or removes a reason fails here: update the list, the fixture and the frontend dictionaries.
 type Missing = Exclude<RunFailureReason, (typeof RUN_FAILURE_REASONS)[number]>;
 type Unknown = Exclude<(typeof RUN_FAILURE_REASONS)[number], RunFailureReason>;
+
 export const RUN_FAILURE_REASONS_COMPLETE: [Missing, Unknown] extends [never, never] ? true : never = true;

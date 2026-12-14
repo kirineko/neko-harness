@@ -12,9 +12,12 @@ import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
+
 type Args = Parameters<typeof fauxToolCall>[1];
+
 const call = (name: string, args: Args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
 const plan1 = { title: "Add flag", steps: ["Read the config", "Add the flag"], note: "Keep defaults." };
+
 const open = (faux: ReturnType<typeof fauxProvider>, extra: Record<string, unknown> = {}) =>
 	createNekoRuntime({ storage: "memory", providers: [faux.provider], model, ...extra });
 
@@ -27,13 +30,16 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
 		await sleep(10);
 	}
 }
+
 const toolNames = async (runtime: NekoRuntime, id?: number) => {
 	const target =
 		id === undefined ? runtime.conversation : (await runtime.harness.conversation(id as never, runtime.context))!;
 	return (await target.agent(runtime.context)).tools.map((t) => t.name);
 };
+
 const entries = async (runtime: NekoRuntime) =>
 	(await runtime.conversation.entries({ order: "ascending" }, 500, undefined, runtime.context)).items;
+
 const userTexts = async (runtime: NekoRuntime) =>
 	(await entries(runtime))
 		.flatMap((entry) => entry.model ?? [])
@@ -42,9 +48,12 @@ const userTexts = async (runtime: NekoRuntime) =>
 				? [typeof m.content === "string" ? m.content : m.content.map((c) => ("text" in c ? c.text : "")).join("")]
 				: [],
 		);
+
 const toolResults = async (runtime: NekoRuntime) =>
 	(await entries(runtime)).flatMap((entry) => entry.model ?? []).flatMap((m) => (m.role === "toolResult" ? [m] : []));
+
 const resultText = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
+
 const awaitingPlan = async (runtime: NekoRuntime, session = runtime.root) => {
 	const view = await until(
 		() => session.plan(),

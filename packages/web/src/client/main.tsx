@@ -32,60 +32,73 @@ const rootRoute = createRootRoute({
 		</>
 	),
 });
+
 const chatRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: ChatPage });
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsPage });
+
 const settingsSearchRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/search",
 	component: SettingsSearchPage,
 });
+
 const settingsRolesRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/subagents",
 	component: SettingsRolesPage,
 });
+
 const settingsCodemodeRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/codemode",
 	component: SettingsCodemodePage,
 });
+
 const settingsMcpRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/mcp",
 	component: SettingsMcpPage,
 });
+
 const settingsPermissionsRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/permissions",
 	component: SettingsPermissionsPage,
 });
+
 const settingsNetworkRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/network",
 	component: SettingsNetworkPage,
 });
+
 const settingsContextRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/context",
 	component: SettingsContextPage,
 });
+
 const settingsAppearanceRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/appearance",
 	component: SettingsAppearancePage,
 });
+
 const settingsLanguageRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/language",
 	component: SettingsLanguagePage,
 });
+
 const settingsMobileRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/mobile",
 	component: SettingsMobilePage,
 });
+
 const skillsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/skills", component: SkillsPage });
 const aboutRoute = createRoute({ getParentRoute: () => rootRoute, path: "/about", component: AboutPage });
+
 const routeTree = rootRoute.addChildren([
 	chatRoute,
 	settingsRoute,
@@ -113,11 +126,15 @@ declare module "@tanstack/react-router" {
 }
 
 appearanceStore().start();
+
 startDesktopChrome();
+
 languageStore().start();
+
 startNekoApp({ seedDraft: seedComposerDraft });
 
 const container = document.getElementById("root");
+
 if (container !== null) {
 	createRoot(container).render(
 		<StrictMode>

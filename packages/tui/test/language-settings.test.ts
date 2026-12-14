@@ -15,9 +15,11 @@ import {
 } from "../src/language-settings.ts";
 
 let dir: string;
+
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "neko-lang-"));
 });
+
 afterEach(() => removeDirSync(dir));
 
 it("resolves --lang > NEKO_LANG > saved value > zh and skips invalid values", () => {

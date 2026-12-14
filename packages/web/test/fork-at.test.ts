@@ -28,6 +28,7 @@ type Probe = {
 };
 
 const open: GatewayConnection[] = [];
+
 afterEach(() => {
 	for (const web of open.splice(0)) web.dispose();
 });
@@ -64,6 +65,7 @@ function probe(url: string, serverId: string, workspaceRoot: string): Probe {
 
 const texts = (items: readonly ChatItem[]) =>
 	items.map((item) => (item.type === "user" || item.type === "assistant" ? item.text : item.type));
+
 const user = (items: readonly ChatItem[], text: string) => {
 	const found = items.find(
 		(item): item is Extract<ChatItem, { type: "user" }> => item.type === "user" && item.text === text,

@@ -39,7 +39,9 @@ try{
  if(rows.some(row=>row.id==null))throw Error("STORAGE_UNSUPPORTED");
  parentPort.postMessage({revision,free,rows});
 }finally{db.close()}`;
+
 export type UsageScan = { revision: number; free: number; rows: { id: number; bytes: number; busy: number }[] };
+
 export function scanUsage(path: string): Promise<UsageScan> {
 	const db = new DatabaseSync(path, { readOnly: true });
 	try {
@@ -66,6 +68,7 @@ function available(path: string) {
 	const { bavail, bsize } = statfsSync(path);
 	return bavail * bsize;
 }
+
 export function vacuumClosedStore(path: string, space = available) {
 	const before = fileSizes(path);
 	const db = new DatabaseSync(path);

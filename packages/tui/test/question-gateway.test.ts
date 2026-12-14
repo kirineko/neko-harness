@@ -12,10 +12,12 @@ import { sessionPickerItems } from "../src/workspace.ts";
 setActiveTheme("light");
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
+
 const options = [
 	{ id: "pg", label: "PostgreSQL", recommended: true },
 	{ id: "my", label: "MySQL" },
 ];
+
 const ask = (question: string) =>
 	fauxAssistantMessage([fauxToolCall("ask_user", { question, options } as never)], { stopReason: "toolUse" });
 

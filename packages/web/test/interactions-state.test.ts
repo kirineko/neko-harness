@@ -14,6 +14,7 @@ import { getState, storeActions } from "../src/client/lib/store.ts";
 import { chatView, question } from "./support/interaction-fixtures.ts";
 
 const base = { phase: "ready", operating: false, currentSessionId: "s1", retained: null } as const;
+
 const todos = {
 	revision: 3,
 	items: [

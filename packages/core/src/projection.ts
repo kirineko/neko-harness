@@ -103,6 +103,7 @@ export type ChatView = {
 
 /** 已提交条目投影；`key` 是稳定的 React key。 */
 export type ChatImage = ImageInfo & { entryId: number; contentIndex: number };
+
 export type ChatItem = { order?: number } & (
 	| {
 			type: "user";
@@ -255,6 +256,7 @@ export function truncateMiddle(text: string, maxWidth: number): string {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
+
 const strings = (value: unknown): string[] | undefined =>
 	Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : undefined;
 
@@ -566,9 +568,12 @@ export type ChatCompactionStatus = {
 	attempt: number;
 	retry?: { from?: number; at: number; error: string };
 };
+
 export type ChatCompactionFailure = { taskId: number; reason: CompactionReason; error: string };
+
 /** Pi's `RunFailureReason` passed through as text, so a newer Pi reason never breaks an older client. */
 export type ChatRunFailure = { reason: string; detail?: string };
+
 /** Run failure details are broadcast on every change, so they are clipped. */
 export const RUN_FAILURE_DETAIL_CHARS = 500;
 

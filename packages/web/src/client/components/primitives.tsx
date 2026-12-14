@@ -117,6 +117,7 @@ export function Icon({
 		</svg>
 	);
 }
+
 export function useMobile(): boolean {
 	const [mobile, setMobile] = useState(() =>
 		typeof window.matchMedia === "function" ? window.matchMedia(MOBILE_QUERY).matches : false,
@@ -130,6 +131,7 @@ export function useMobile(): boolean {
 	}, []);
 	return mobile;
 }
+
 let modalCount = 0;
 let bodyOverflow = "";
 
@@ -203,6 +205,7 @@ export function Modal(props: {
 		document.body,
 	);
 }
+
 export function Popover(props: { anchor: HTMLElement; label: string; onClose: () => void; children: ReactNode }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const close = useRef(props.onClose);
@@ -260,7 +263,9 @@ export function Popover(props: { anchor: HTMLElement; label: string; onClose: ()
 		props.anchor.closest("dialog") ?? document.body,
 	);
 }
+
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
 /** The folder holding `path`, cut to its last two segments: what tells two same-named folders apart. */
 export const parentHint = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(0, -1).slice(-2).join("/");
 

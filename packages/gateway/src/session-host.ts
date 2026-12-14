@@ -61,6 +61,7 @@ const emptyView: ChatView = {
 
 /** The job list is broadcast on every change, so a long command is clipped there; output is read on demand. */
 const JOB_COMMAND_PREVIEW_CHARS = 1000;
+
 const clipJob = (job: JobSummary): JobSummary =>
 	job.command.length > JOB_COMMAND_PREVIEW_CHARS
 		? { ...job, command: `${job.command.slice(0, JOB_COMMAND_PREVIEW_CHARS)}…` }

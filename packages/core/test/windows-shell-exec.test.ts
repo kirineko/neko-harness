@@ -17,6 +17,7 @@ const MISSING: WindowsShellStatus = {
 	detail: "No Git Bash was found.",
 	searched: ["C:\\Program Files\\Git\\bin\\bash.exe"],
 };
+
 const resolverOf = (status: WindowsShellStatus): WindowsShellResolver => ({ status: () => status });
 
 it("fails shell strings with guidance but still runs argv commands when Git Bash is missing", async () => {

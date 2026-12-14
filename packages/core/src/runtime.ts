@@ -240,6 +240,7 @@ export type NekoModelRef = {
 
 /** Which link of the default-model chain produced the effective model. */
 export type NekoDefaultModelSource = "cli" | "saved" | "config" | "default";
+
 /** The effective default model for new sessions, with the chain link that produced it. */
 export type NekoDefaultModelState = {
 	readonly effective: NekoModelRef;
@@ -341,8 +342,10 @@ export type NekoSubmitOptions = {
 
 /** `placed`: already in the transcript; `settled`: already finished; `unknown`: not a queued user input of this session. */
 export type NekoWithdrawResult = "withdrawn" | "placed" | "settled" | "unknown";
+
 /** A withdrawn input returns its full text (skills in their typed `/skill:` form) so a frontend can restore the draft. */
 export type NekoWithdrawal = { result: NekoWithdrawResult; text?: string; images?: number };
+
 /** `steered`: the queued input now waits as a steer (`id` is its new submission id); `withdrawn` only when it could not be re-admitted. */
 export type NekoSteering = { result: "steered" | NekoWithdrawResult; id?: number; text?: string; images?: number };
 

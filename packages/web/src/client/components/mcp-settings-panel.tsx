@@ -33,14 +33,19 @@ export type McpSettingsActions = {
 
 const INPUT_CLASS =
 	"focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-base px-3.5 py-2.5 text-sm text-ink-900 placeholder:text-ink-400 disabled:opacity-60";
+
 const SELECT_CLASS = `${INPUT_CLASS} appearance-none pr-9 cursor-pointer disabled:cursor-not-allowed`;
 const MONO_INPUT_CLASS = `${INPUT_CLASS} font-mono`;
+
 const PRIMARY_BTN =
 	"btn-primary btn-lift focus-neko inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50";
+
 const PRIMARY_BTN_SM =
 	"btn-primary btn-lift focus-neko inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50";
+
 const SECONDARY_BTN =
 	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-4 py-2 text-sm font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+
 const SECONDARY_BTN_SM =
 	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
 

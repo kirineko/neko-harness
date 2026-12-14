@@ -14,6 +14,7 @@ beforeAll(() => {
 	dir = mkdtempSync(join(tmpdir(), "neko-tui-help-"));
 	storage = join(dir, "neko.sqlite");
 });
+
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 // Each run starts a fresh Node process on the TypeScript sources; on a loaded CI runner several of them exceed the 5 s default.

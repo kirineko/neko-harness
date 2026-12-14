@@ -13,8 +13,11 @@ import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import { createAskUserTool, QuestionDoc, QuestionsDoc } from "../src/user-questions.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
+
 type Args = Parameters<typeof fauxToolCall>[1];
+
 const ask = (args: Args) => fauxAssistantMessage([fauxToolCall("ask_user", args)], { stopReason: "toolUse" });
+
 const single: Args = {
 	question: "Which database?",
 	options: [
@@ -23,6 +26,7 @@ const single: Args = {
 		{ id: "lite", label: "SQLite", description: "Embedded" },
 	],
 };
+
 const multi: Args = { ...single, question: "Which features?", multiple: true };
 
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, what = "state"): Promise<T> {
@@ -34,6 +38,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, wha
 		await sleep(10);
 	}
 }
+
 const firstPending = async (runtime: NekoRuntime, session = runtime.root) => {
 	const list = await until(
 		() => session.questions(),
@@ -42,22 +47,27 @@ const firstPending = async (runtime: NekoRuntime, session = runtime.root) => {
 	);
 	return list.pending[0]!;
 };
+
 async function results(runtime: NekoRuntime, id?: number) {
 	const target =
 		id === undefined ? runtime.conversation : (await runtime.harness.conversation(id as never, runtime.context))!;
 	const page = await target.entries({ order: "ascending" }, 500, undefined, runtime.context);
 	return page.items.flatMap((entry) => entry.model ?? []).flatMap((m) => (m.role === "toolResult" ? [m] : []));
 }
+
 const userMessages = async (runtime: NekoRuntime) => {
 	const page = await runtime.conversation.entries({ order: "ascending" }, 500, undefined, runtime.context);
 	return page.items.flatMap((entry) => entry.model ?? []).filter((m) => m.role === "user");
 };
+
 const text = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
+
 const answer = (optionIds?: string[], answerText?: string): QuestionResponse => ({
 	kind: "answer",
 	...(optionIds ? { optionIds } : {}),
 	...(answerText !== undefined ? { text: answerText } : {}),
 });
+
 const open = (faux: ReturnType<typeof fauxProvider>, extra: Record<string, unknown> = {}) =>
 	createNekoRuntime({ storage: "memory", providers: [faux.provider], model, ...extra });
 

@@ -14,7 +14,9 @@ const state: UpdateState = {
 	latestVersion: "1.0.0",
 	checkedAt: 1,
 };
+
 const options = { runningVersion: "1.0.0", platform: "darwin" as const };
+
 it("keeps the default overview concise and distinguishes incomplete check states", () => {
 	expect(versionOverview(state, "1.0.0", options)).toBe("Current: v1.0.0\nUp to date");
 	for (const [checkState, expected] of [

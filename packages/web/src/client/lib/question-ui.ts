@@ -7,6 +7,7 @@ import { useSyncExternalStore } from "react";
  * the chat composer draft is a separate store and is never touched here.
  */
 type FoldState = "open" | "folded";
+
 type UiState = {
 	drafts: Readonly<Record<string, QuestionDraft>>;
 	fold: Readonly<Record<string, FoldState>>;

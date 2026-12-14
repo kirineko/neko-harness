@@ -33,6 +33,7 @@ for (const method of ["commit", "scanEntries"] as const) {
 		}
 	});
 }
+
 it("keeps an invalid independent read non-fatal but fails an invalid storage commit", async () => {
 	const runtime = await createNekoRuntime({
 		storage: "memory",

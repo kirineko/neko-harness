@@ -49,6 +49,7 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
 type StoreOptions = {
 	storage?: StorageLike;
 	target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -128,6 +129,7 @@ export function createCommandHistoryStore(options: StoreOptions = {}) {
 export type CommandHistoryStore = ReturnType<typeof createCommandHistoryStore>;
 
 let shared: CommandHistoryStore | undefined;
+
 export function commandHistoryStore(): CommandHistoryStore {
 	shared ??= createCommandHistoryStore();
 	return shared;

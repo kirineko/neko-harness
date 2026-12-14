@@ -9,6 +9,7 @@ import { FocusTerminal, QuotaView, quotaDetails, quotaSummaries } from "../src/q
 import { setActiveTheme } from "../src/theme/index.ts";
 
 const now = Date.UTC(2026, 11, 13);
+
 const subscription: QuotaEntry = {
 	updatedAt: now,
 	quota: {
@@ -20,11 +21,13 @@ const subscription: QuotaEntry = {
 		],
 	},
 };
+
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.setSystemTime(now);
 	setLanguage("en");
 });
+
 afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();

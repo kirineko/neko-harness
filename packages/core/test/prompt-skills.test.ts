@@ -7,11 +7,13 @@ import { BUILTIN_SKILLS_DIR, createResourceLoader } from "../src/prompt/resource
 import { formatSkillsForPrompt, mergeSkills, parseSkillFile, scanSkillsDir } from "../src/prompt/skills.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-skills-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

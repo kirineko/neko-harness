@@ -61,6 +61,7 @@ it("rejects forged attachments and malformed calls before side effects, preservi
 		await cleanup(target);
 	}
 }, 15000);
+
 it("closes both transports and clears Web busy state after fatal storage failure", async () => {
 	const target = await makeGateway();
 	const peer = await connectTestClient(target);

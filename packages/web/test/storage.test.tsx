@@ -3,6 +3,7 @@ import * as React from "react";
 import { expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -12,6 +13,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -25,6 +27,7 @@ const { StoragePanel } = await import("../src/client/components/storage-panel.ts
 import type { StorageApi } from "../src/client/components/storage-panel.tsx";
 
 const { act } = React;
+
 const data = {
 	revision: 1,
 	time: 1,
@@ -32,6 +35,7 @@ const data = {
 	files: { main: 2048, wal: 50, shm: 12, journal: 0 },
 	groups: [{ path: "/work", archived: 1, count: 2, bytes: 4096, removed: true, missing: true }],
 };
+
 function render() {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -67,6 +71,7 @@ function render() {
 		},
 	};
 }
+
 it("renders estimates, retries unavailable storage and ignores stale refreshes", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -84,6 +89,7 @@ it("renders estimates, retries unavailable storage and ignores stale refreshes",
 	await act(async () => stale.resolve(data));
 	expect(host.textContent).toContain("没有匹配");
 });
+
 const item = {
 	id: 7,
 	title: "Stored",
@@ -95,14 +101,18 @@ const item = {
 	forks: 0,
 	bytes: 128,
 };
+
 const sessions = (total: number) =>
 	Array.from({ length: total }, (_, i) => ({ ...item, id: i + 1, title: `Session ${i + 1}`, archived: i === 0 }));
+
 const serve = (api: ReturnType<typeof render>["api"], total: number) => {
 	const all = sessions(total);
 	api.list.mockImplementation(async (q) => ({ total, items: all.slice(q.offset ?? 0, (q.offset ?? 0) + 50) }));
 };
+
 const titles = (host: HTMLElement) =>
 	[...host.querySelectorAll("li li label span.block.font-medium")].map((x) => x.textContent);
+
 it("keeps selections across pages, clears on switching and reloads after restore", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -119,6 +129,7 @@ it("keeps selections across pages, clears on switching and reloads after restore
 	expect(api.restore).toHaveBeenCalledWith({ id: 1 });
 	expect(api.summary).toHaveBeenCalledTimes(2);
 });
+
 it("shows ten sessions per page and asks the gateway again only when a page leaves its 50-row chunk", async ({
 	onTestFinished,
 }) => {
@@ -145,6 +156,7 @@ it("shows ten sessions per page and asks the gateway again only when a page leav
 	expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
 	expect(titles(host)[0]).toBe("Session 41");
 });
+
 it("keeps the previous page on screen while the next gateway chunk loads", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -161,6 +173,7 @@ it("keeps the previous page on screen while the next gateway chunk loads", async
 	expect(host.querySelector("[aria-busy=true]")).toBeNull();
 	expect(titles(host)[0]).toBe("Session 51");
 });
+
 it("returns to the first page when a filter changes and when a refresh shrinks the list", async ({
 	onTestFinished,
 }) => {
@@ -187,6 +200,7 @@ it("returns to the first page when a filter changes and when a refresh shrinks t
 	expect(titles(host)).toEqual(["Session 11", "Session 12"]);
 	expect(host.querySelector("nav")?.textContent).toContain("11–12 / 12");
 });
+
 it("pages through workspaces ten at a time, collapsing the open one and restarting on search", async ({
 	onTestFinished,
 }) => {
@@ -218,17 +232,21 @@ it("pages through workspaces ten at a time, collapsing the open one and restarti
 	expect(heads()).toHaveLength(6);
 	expect(host.querySelector("section nav")).toBeNull();
 });
+
 dom.window.HTMLDialogElement.prototype.showModal = function () {
 	this.open = true;
 };
+
 dom.window.HTMLDialogElement.prototype.close = function () {
 	this.open = false;
 };
+
 async function dialogClick(label: string) {
 	const b = [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find((el) => el.textContent === label);
 	expect(b, label).toBeDefined();
 	await act(async () => b!.click());
 }
+
 const preview = {
 	token: "one",
 	count: 1,
@@ -238,6 +256,7 @@ const preview = {
 	canSubmit: true,
 	rows: [{ ...item, reason: "", blocking: null }],
 };
+
 it("requires another confirmation after expanding forks and locks a pending deletion", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -266,6 +285,7 @@ it("requires another confirmation after expanding forks and locks a pending dele
 	await act(async () => wait.resolve());
 	expect(host.textContent).toContain("已删除 1");
 });
+
 it.for([30, 90, 180])("previews a strict %i day cutoff", async (n, { onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -281,6 +301,7 @@ it.for([30, 90, 180])("previews a strict %i day cutoff", async (n, { onTestFinis
 	await click(`清理 ${n} 天前的会话`);
 	expect(Math.abs(api.preview.mock.calls[0]![0].before - time + n * 86400000)).toBeLessThan(2000);
 });
+
 it("reports busy and low space, keeps zero reduction and refreshes on reconnect", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -307,14 +328,18 @@ it("reports busy and low space, keeps zero reduction and refreshes on reconnect"
 
 const second = { ...data.groups[0]!, path: "/other", bytes: 1024, removed: false, missing: false };
 const two = { ...data, groups: [data.groups[0]!, second] };
+
 const expanded = (host: HTMLElement) =>
 	[...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].map((b) => b.getAttribute("aria-expanded"));
+
 const region = (button: HTMLElement) => document.getElementById(button.getAttribute("aria-controls") ?? "");
+
 function type(input: HTMLInputElement, value: string) {
 	const set = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
 	set.call(input, value);
 	input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 }
+
 it("opens a workspace's sessions inside its own row, one workspace at a time", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -335,6 +360,7 @@ it("opens a workspace's sessions inside its own row, one workspace at a time", a
 	expect(expanded(host)).toEqual(["false", "false"]);
 	expect(host.textContent).not.toContain("Stored");
 });
+
 it("keeps the open workspace while the search still matches it and collapses it otherwise", async ({
 	onTestFinished,
 }) => {
@@ -352,6 +378,7 @@ it("keeps the open workspace while the search still matches it and collapses it 
 	await act(async () => type(box, ""));
 	expect(expanded(host)).toEqual(["false", "false"]);
 });
+
 it("shows totals, the usage split and the statistics time", async ({ onTestFinished }) => {
 	const { api, host, show, close } = render();
 	onTestFinished(close);
@@ -365,6 +392,7 @@ it("shows totals, the usage split and the statistics time", async ({ onTestFinis
 	expect(text).toContain("统计于");
 	expect([...host.querySelectorAll("dl > div")].map((x) => x.textContent)).toEqual(["工作区2", "会话4", "已归档2"]);
 });
+
 it("keeps the previous statistics visible while refreshing", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -378,6 +406,7 @@ it("keeps the previous statistics visible while refreshing", async ({ onTestFini
 	expect(host.textContent).toContain("没有匹配");
 	expect(host.querySelector("svg.animate-spin")).toBeNull();
 });
+
 it("selects the whole page without touching busy sessions", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -407,6 +436,7 @@ it("selects the whole page without touching busy sessions", async ({ onTestFinis
 	await click("永久删除");
 	expect(api.preview).toHaveBeenCalledWith(expect.objectContaining({ ids: [3], revision: 1 }));
 });
+
 it("names the scope in the confirmation and lets the success notice be dismissed", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);
@@ -423,6 +453,7 @@ it("names the scope in the confirmation and lets the success notice be dismissed
 	await act(async () => notice!.querySelector("button")!.click());
 	expect(host.textContent).not.toContain("已删除 1");
 });
+
 it("shows the cutoff of an age-based cleanup in the confirmation", async ({ onTestFinished }) => {
 	const { api, show, click, close } = render();
 	onTestFinished(close);
@@ -439,6 +470,7 @@ it("shows the cutoff of an age-based cleanup in the confirmation", async ({ onTe
 	expect(text).toContain("/work");
 	expect(text).toContain("早于");
 });
+
 it("explains that deleting all sessions equals selecting everything and names that scope in the confirmation", async ({
 	onTestFinished,
 }) => {
@@ -463,6 +495,7 @@ it("explains that deleting all sessions equals selecting everything and names th
 	expect(api.preview).toHaveBeenLastCalledWith({ revision: 1, path: "/work", archived: true, includeForks: false });
 	expect(document.querySelector("dialog")?.textContent).not.toContain("全部会话");
 });
+
 it("draws the three filters as equally sized fields with their own arrow", async ({ onTestFinished }) => {
 	const { host, show, click, close } = render();
 	onTestFinished(close);
@@ -477,6 +510,7 @@ it("draws the three filters as equally sized fields with their own arrow", async
 	}
 	expect(host.querySelector<HTMLInputElement>('section input[type="search"]')!.className).toContain("h-10");
 });
+
 it("marks sessions that forks depend on right in the list", async ({ onTestFinished }) => {
 	const { api, host, show, click, close } = render();
 	onTestFinished(close);

@@ -20,8 +20,10 @@ const userEntry = (id: number, text: string, data?: unknown) => ({
 	model: [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }],
 	...(data === undefined ? {} : { data }),
 });
+
 const view = (entries: unknown[]) =>
 	({ docs: { "pi.agent": { cwd: "/work/demo" } }, entries }) as unknown as ConversationView;
+
 const report = { jobId: "job-1", status: "failed", exitCode: 2 };
 
 it("projects a job report as a system item with its jobId, never as a user item", () => {
@@ -77,9 +79,11 @@ it("leaves job reports out of the input history", () => {
 });
 
 const dirs: string[] = [];
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 const rules = async (tools: string[]) => {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "neko-prompt-")));
 	dirs.push(home);

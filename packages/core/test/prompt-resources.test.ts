@@ -6,16 +6,19 @@ import { removeDirSync } from "../../../test/temp-dir.ts";
 import { createResourceLoader } from "../src/prompt/resources.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-resources-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
 
 const writeAgents = (dir: string, content: string) => writeFileSync(join(dir, "AGENTS.md"), content);
+
 const writeSkill = (dir: string, name: string, description: string) => {
 	const skillDir = join(dir, ".agents", "skills", name);
 	mkdirSync(skillDir, { recursive: true });

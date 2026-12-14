@@ -10,6 +10,7 @@ export const QUEUE_BLOCK_LINES = QUEUE_ROWS + 1;
 
 const modeLabel = (mode: WireQueuedInput["mode"]) => (mode === "steer" ? t("queue.steer") : t("queue.queued"));
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 const content = (item: WireQueuedInput) =>
 	oneLine(item.preview) ||
 	(item.images > 0 ? t(item.images > 1 ? "queue.imagesMany" : "queue.imagesOne", { count: item.images }) : "");
@@ -27,24 +28,30 @@ export class QueueRow implements Component {
 		if (items.length === 0) this.#selected = undefined;
 		else if (this.#selected !== undefined) this.#selected = Math.min(this.#selected, items.length - 1);
 	}
+
 	get visible(): boolean {
 		return this.#items.length > 0;
 	}
+
 	get selecting(): boolean {
 		return this.#selected !== undefined;
 	}
+
 	get current(): WireQueuedInput | undefined {
 		return this.#selected === undefined ? undefined : this.#items[this.#selected];
 	}
+
 	/** Start selecting at the newest message. */
 	select(): boolean {
 		if (this.#items.length === 0) return false;
 		this.#selected = this.#items.length - 1;
 		return true;
 	}
+
 	clear(): void {
 		this.#selected = undefined;
 	}
+
 	/** Move toward older (-1) or newer (+1) messages; moving past the newest one leaves the selection. */
 	move(delta: -1 | 1): void {
 		if (this.#selected === undefined) return;
@@ -72,6 +79,7 @@ export class QueueRow implements Component {
 		rows.push(truncateToWidth(theme.dim(` ${earlier}${later}${hint}`), width));
 		return rows;
 	}
+
 	invalidate(): void {}
 }
 

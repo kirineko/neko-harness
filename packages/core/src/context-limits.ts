@@ -1,7 +1,6 @@
 /** Bounds and built-in defaults of the context settings; validation and resolution both read them. */
 export type ContextFieldLimit =
-	| { readonly kind: "boolean" }
-	| { readonly kind: "int"; readonly min: number; readonly max: number };
+	{ readonly kind: "boolean" } | { readonly kind: "int"; readonly min: number; readonly max: number };
 
 const PERCENT = { kind: "int", min: 1, max: 99 } as const;
 
@@ -28,4 +27,5 @@ export const PRUNING_DEFAULTS = {
 	minChars: 4000,
 	minSavePercent: 5,
 } as const;
+
 export const COMPACTION_KEEP_RECENT_DEFAULT = 20_000;

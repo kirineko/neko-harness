@@ -62,6 +62,7 @@ it("reports immutable web version and changing installed version with no-store",
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("rediscovers a changed gateway address and drops incompatible retries", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-web-reconnect-")),
 		faux = fauxProvider(),

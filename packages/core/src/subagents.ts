@@ -37,6 +37,7 @@ import { emptySubagentUsage, subagentUsageTotals, subtractSubagentUsage } from "
 import { cancelRoundApprovals } from "./tool-approvals.ts";
 
 export type SubagentRole = SubagentBase;
+
 export type Delegation = {
 	parentId: number;
 	taskId: number;
@@ -70,6 +71,7 @@ export type Delegation = {
 	historyThrough?: number;
 	historyUsage?: UsageTotals;
 };
+
 export type SubagentIdentity = {
 	agentId: string;
 	parentId: number;
@@ -81,6 +83,7 @@ export type SubagentIdentity = {
 	createdAt: number;
 	activeRoundId: number | null;
 };
+
 export type SubagentSummary = {
 	agentId: string;
 	parentId: number;
@@ -99,7 +102,9 @@ export type SubagentSummary = {
 	historyThrough?: number;
 	historyUsage?: UsageTotals;
 };
+
 export const agentIdFor = (childId: number) => `agent-${childId}`;
+
 export const DelegationsDoc = defineDoc<{ items: Delegation[] }>({
 	kind: "app.neko.delegations",
 	checkpointWhen: () => false,
@@ -109,6 +114,7 @@ export const DelegationsDoc = defineDoc<{ items: Delegation[] }>({
 	fork: "initial",
 	initial: () => ({ items: [] }),
 });
+
 export const SubagentsDoc = defineDoc<{ items: SubagentIdentity[] }>({
 	kind: "app.neko.subagents",
 	checkpointWhen: () => false,
@@ -118,6 +124,7 @@ export const SubagentsDoc = defineDoc<{ items: SubagentIdentity[] }>({
 	fork: "initial",
 	initial: () => ({ items: [] }),
 });
+
 export const SubagentDoc = defineDoc<{
 	role: SubagentRole | null;
 	prompt?: string;
@@ -132,10 +139,13 @@ export const SubagentDoc = defineDoc<{
 	fork: "initial",
 	initial: () => ({ role: null, parentId: null }),
 });
+
 export type SlotItem = { taskId: number; runnerId?: number; parentId: number };
 export type SlotWaiter = { runnerId: number; taskId: number; parentId: number; wakeSeq: number };
+
 /** Delegation settings of a session that never saved any. */
 export const ORCHESTRATION_DEFAULTS = { limit: 4, enabled: true, mode: "background" } as const;
+
 export type Orchestration = {
 	overrides?: Record<string, Profile>;
 	trust?: Record<string, string>;
@@ -144,6 +154,7 @@ export type Orchestration = {
 	enabled: boolean;
 	mode: "foreground" | "background";
 };
+
 export const OrchestrationDoc = defineDoc<Orchestration>({
 	kind: "app.neko.orchestration",
 	version: 1,
@@ -151,6 +162,7 @@ export const OrchestrationDoc = defineDoc<Orchestration>({
 	checkpointWhen: () => false,
 	initial: () => ({ ...ORCHESTRATION_DEFAULTS }),
 });
+
 export const SlotsDoc = defineDoc<{ items: SlotItem[]; waiters?: SlotWaiter[] }>({
 	kind: "app.neko.subagent-slots",
 	checkpointWhen: () => false,
@@ -158,6 +170,7 @@ export const SlotsDoc = defineDoc<{ items: SlotItem[]; waiters?: SlotWaiter[] }>
 	scope: "session",
 	initial: () => ({ items: [], waiters: [] }),
 });
+
 export const SlotWakeSignal = defineSignal({
 	name: "app.neko.subagent-slot",
 	version: 1,
@@ -165,6 +178,7 @@ export const SlotWakeSignal = defineSignal({
 		seq: int(),
 	}),
 });
+
 export const ROLE_PROMPTS: Record<SubagentRole, string> = {
 	explore:
 		"You are neko's exploration subagent. Read and search by default. Bash requires explicit user approval for each call and may have side effects. Respect the assigned constraints. After denial use another approach or report the limitation; do not bypass or repeatedly request denied operations. Return findings with paths and line numbers.",
@@ -172,6 +186,7 @@ export const ROLE_PROMPTS: Record<SubagentRole, string> = {
 	coder:
 		"You are neko's coding subagent. Implement only the assigned scope and verify it. Coordinate through the main agent; do not overwrite unrelated changes. Report changed files and verification results.",
 };
+
 /** What the main agent reads when choosing a role, until the user writes their own. */
 export const ROLE_DESCRIPTIONS: Record<SubagentRole, string> = {
 	explore:
@@ -180,8 +195,10 @@ export const ROLE_DESCRIPTIONS: Record<SubagentRole, string> = {
 	coder:
 		"Implements and verifies a scoped change: edits files, runs commands and background jobs. Give concurrent coders disjoint files.",
 };
+
 export const SUBAGENT_DELIVERY =
 	" Work from the assigned task, your own prior conversation context and project resources; you cannot see the main conversation. Do not delegate or ask the user directly. The main agent may send extra instructions while you work; they arrive as new messages and update your assignment. Your final message must be a self-contained delivery to the main agent, including evidence, results and limitations. Skills never expand your allowed tools.";
+
 /** Tools only the main agent may use: a subagent reports to its parent instead of planning for or asking the user. */
 export const MAIN_ONLY_TOOLS: ReadonlySet<string> = new Set(["todo", "ask_user", "submit_plan"]);
 export const MAIN_ONLY_EXTENSIONS: ReadonlySet<string> = new Set(["neko-todos", "neko-questions", "neko-plan"]);
@@ -236,6 +253,7 @@ export async function refreshDelegations(tx: Tx, id: ConversationId): Promise<De
 	}
 	return JSON.parse(JSON.stringify(doc.items));
 }
+
 export function summarizeSubagents(
 	rounds: readonly Delegation[],
 	identities: readonly SubagentIdentity[] = [],
@@ -365,6 +383,7 @@ export async function releaseAndWakeSlots(tx: Tx, freedTaskId?: number): Promise
 type RoundInput = { parentId: number; childId: number; taskId: number; task: string; cwd: string };
 type RoundState = { phase: "admission" | "deliver" | "settle" };
 type RoundResult = { status: "completed" | "failed" | "cancelled"; report: string };
+
 type SubagentParkCheckpoint = {
 	runnerId: number;
 	childId: number;
@@ -373,6 +392,7 @@ type SubagentParkCheckpoint = {
 	role: SubagentRole;
 	title: string;
 };
+
 type SubagentToolDetails = {
 	conversationId: number;
 	agentId: string;
@@ -381,6 +401,7 @@ type SubagentToolDetails = {
 	title: string;
 	status?: RoundResult["status"];
 };
+
 // Moonshot rejects property schemas without `type`, which `oneOf` omits; every model-visible enum goes through StringEnum.
 const mode = opt(
 	StringEnum(["foreground", "background", "default"], {
@@ -388,16 +409,19 @@ const mode = opt(
 			"create/continue only. background returns a receipt at once; foreground blocks for the final report; default follows the user's setting (normally background). Omitted means foreground.",
 	}),
 );
+
 const roundIds = arr(int({ minimum: 1 }), {
 	minItems: 1,
 	maxItems: 100,
 	description: "wait only: the rounds to wait for.",
 });
+
 const policy = opt(
 	StringEnum(["any", "all"], {
 		description: "wait only. any returns once one round has ended; all waits for every round. Defaults to any.",
 	}),
 );
+
 const actionParameters = union([
 	obj({ action: lit("send"), roundId: int(), message: str({ minLength: 1, maxLength: 8192 }) }),
 	obj({ action: lit("wait"), roundIds, policy }),
@@ -537,6 +561,7 @@ const SUBAGENT_TOOL_DESCRIPTION = [
 	"wait: roundIds and policy any/all; blocks until those rounds end, and ends early when a subagent reports, so handle the report and wait again if the rounds are still needed. result: roundId; reads a round's report without blocking (partial while it runs). stop: roundId; cancels a round, edits already made stay. send: roundId and message; adds an instruction to a running round, delivered at its next step, and is rejected once the round has ended.",
 	"A few rounds run at once (default 4, set by the user); the rest queue. Coders share the working directory: give them disjoint files, because a write to a file that changed since it was read is rejected and must be re-read. A job a coder started stops when its round ends unless you take it over with the job tool's takeover (jobId, roundId). Explore's bash needs per-call user approval. Subagents cannot delegate.",
 ].join(" ");
+
 const WAIT_INTERRUPTED =
 	"The wait ended early because a subagent reported; the report follows. Handle it, then wait again if the rounds above are still needed.";
 
@@ -566,6 +591,7 @@ function roundsOutcome(rounds: readonly Delegation[], early: boolean): ToolExecu
 		},
 	};
 }
+
 const RoundWake = defineSignal({ name: "app.neko.round-ready", version: 1, schema: obj({ seq: int() }) });
 export const activeRound = (r: Delegation) => r.status === "queued" || r.status === "running";
 export const executionId = (r: Delegation) => (r.background ? r.runnerId! : r.taskId) as TaskId;
@@ -1166,10 +1192,12 @@ export async function listDelegations(harness: Harness, parent: ConversationId, 
 	}
 	return harness.commit((tx) => refreshDelegations(tx, parent), context);
 }
+
 export async function listSubagents(harness: Harness, parent: ConversationId, context: Context) {
 	const rounds = await listDelegations(harness, parent, context);
 	return summarizeSubagents(rounds, (await harness.snapshot(SubagentsDoc, parent, context))?.items);
 }
+
 /** Startup repair: a subagent that somehow lists a main-only tool loses it, whatever its stored configuration says. */
 export async function removeMainOnlyTools(harness: Harness, ids: ConversationId[], context: Context) {
 	for (const id of ids) {
@@ -1183,6 +1211,7 @@ export async function removeMainOnlyTools(harness: Harness, ids: ConversationId[
 		);
 	}
 }
+
 function reportOf(r: Delegation, kind: SubagentReport["kind"], text: string): SubagentReport {
 	return {
 		kind,
@@ -1267,6 +1296,7 @@ export async function retractReport(
 	}, ctx);
 	await notifyRounds(h, parent, ctx);
 }
+
 export async function installSubagentCoordinator(harness: Harness, parents: ConversationId[], context: Context) {
 	const known = new Set(parents);
 	let running = false;

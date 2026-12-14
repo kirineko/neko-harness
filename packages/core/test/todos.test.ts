@@ -12,8 +12,11 @@ import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import { createTodoTool, TodosDoc } from "../src/todos.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
+
 type Item = { id: string; text: string; status: "pending" | "in_progress" | "completed" };
+
 const todo = (id: string, text: string, status: Item["status"] = "pending"): Item => ({ id, text, status });
+
 const call = (args: Parameters<typeof fauxToolCall>[1]) =>
 	fauxAssistantMessage([fauxToolCall("todo", args)], { stopReason: "toolUse" });
 
@@ -23,6 +26,7 @@ async function results(runtime: NekoRuntime, id?: number) {
 	const page = await target.entries({ order: "ascending" }, 500, undefined, runtime.context);
 	return page.items.flatMap((entry) => entry.model ?? []).flatMap((m) => (m.role === "toolResult" ? [m] : []));
 }
+
 const text = (m: { content: { type: string; text?: string }[] }) => m.content.map((c) => c.text ?? "").join("");
 
 async function run(faux: ReturnType<typeof fauxProvider>, rounds: ReturnType<typeof call>[]) {

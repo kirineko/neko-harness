@@ -1,13 +1,16 @@
 /** Browser-safe transfer helpers. Ownership stays with the captured session facade. */
 export type ImageFile = { name: string; mimeType: string; bytes: Uint8Array };
+
 export function encodeChunk(bytes: Uint8Array): string {
 	let text = "";
 	for (const b of bytes) text += String.fromCharCode(b);
 	return btoa(text);
 }
+
 export function decodeChunk(data: string): Uint8Array {
 	return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
+
 export async function uploadImage(
 	file: ImageFile,
 	api: {
@@ -28,6 +31,7 @@ export async function uploadImage(
 		throw error;
 	}
 }
+
 export async function downloadImage(
 	read: (offset: number) => Promise<{ data: string; total: number; mimeType: string }>,
 ): Promise<ImageFile> {
@@ -61,6 +65,7 @@ export async function downloadImage(
 	}
 	return { name: "Image", mimeType, bytes };
 }
+
 export function compactInstructions(text: string): string | null {
 	const match = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
 	return match ? (match[1]?.trim() ?? "") : null;

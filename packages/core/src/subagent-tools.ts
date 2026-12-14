@@ -5,6 +5,7 @@
 import { CODEMODE_NAME } from "./codemode-mode.ts";
 
 export const SUBAGENT_BASES = ["explore", "plan", "coder"] as const;
+
 export type SubagentBase = (typeof SUBAGENT_BASES)[number];
 
 /** What every subagent may use to read; a role's `tools` can only narrow its base. */

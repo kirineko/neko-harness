@@ -8,16 +8,21 @@ import { CopyButton } from "./copy-button";
 import { Icon, Modal } from "./primitives";
 
 const CERT_EXPIRY_WARN_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** 设置页打开期间刷新设备在线/入口状态的轮询间隔。 */
 const ADMIN_POLL_INTERVAL_MS = 5_000;
 
 const INPUT_CLASS =
 	"focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-base px-3.5 py-2 text-sm text-ink-900 placeholder:text-ink-400 disabled:opacity-60";
+
 const SELECT_CLASS = `${INPUT_CLASS} appearance-none pr-9 cursor-pointer disabled:cursor-not-allowed`;
+
 const PRIMARY_BTN =
 	"btn-primary btn-lift focus-neko inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50";
+
 const SECONDARY_BTN =
 	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-4 py-2 text-sm font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+
 const SECONDARY_BTN_SM =
 	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-3 py-1.5 text-xs font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
 

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html lang='zh-CN'><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,21 +15,26 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
 	removeEventListener() {},
 })) as unknown as typeof dom.window.matchMedia;
+
 const dialog = dom.window.HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+
 dialog.showModal ??= function (this: HTMLDialogElement) {
 	this.setAttribute("open", "");
 };
+
 dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
 const calls = { rename: [] as [string, string][], select: [] as string[] };
 let renameImpl: (id: string, title: string) => Promise<void> = async () => {};
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		createSession: async () => {},
@@ -98,10 +104,13 @@ async function setup() {
 }
 
 const click = (element: Element) => act(async () => (element as HTMLElement).click());
+
 const moreButton = (name: string) =>
 	document.querySelector<HTMLButtonElement>(`.row-more[aria-label="${zh("sessions.actionsFor", { name })}"]`)!;
+
 const rowNames = () =>
 	[...document.querySelectorAll(".session-row .session-copy > .truncate")].map((el) => el.textContent);
+
 async function openRename(name: string) {
 	const more = moreButton(name);
 	act(() => more.focus());
@@ -112,15 +121,18 @@ async function openRename(name: string) {
 	await click(item);
 	return more;
 }
+
 const input = () => document.querySelector<HTMLInputElement>("dialog input")!;
 const form = () => document.querySelector<HTMLFormElement>("dialog form")!;
 const alertText = () => document.querySelector("dialog [role=alert]")?.textContent;
+
 const typeInto = async (value: string) =>
 	act(async () => {
 		const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
 		setter.call(input(), value);
 		input().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	});
+
 const submit = () => act(async () => form().requestSubmit());
 
 beforeEach(() => {
@@ -130,6 +142,7 @@ beforeEach(() => {
 	renameImpl = async () => {};
 	act(() => store.reset());
 });
+
 afterEach(async () => {
 	for (const root of mounted.splice(0)) await act(async () => root.unmount());
 	act(() => storeActions.setDirectory([]));

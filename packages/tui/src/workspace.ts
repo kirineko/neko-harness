@@ -28,6 +28,7 @@ export function sessionStatusText(
 
 /** Row marker of a forked session; it trails the title, so a long title shortens it away before anything else. */
 export const FORK_MARK = "↳";
+
 /** Keeps "Forked from <name>" on the one detail line a 60-column panel has room for beside the date. */
 const FORK_SOURCE_COLUMNS = 20;
 

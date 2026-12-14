@@ -81,6 +81,7 @@ import { getT } from "./i18n/index.ts";
 import { workspaceActivity } from "./workspace-filter.ts";
 
 export type ConnPhase = "connecting" | "ready" | "reconnecting" | "error";
+
 export type GatewayEvents = {
 	onPhase(phase: ConnPhase): void;
 	onUpdates?(state: UpdateState | null): void;
@@ -106,6 +107,7 @@ export type GatewayEvents = {
 	/** Text a fork gives back for editing; called before the fork is attached so its composer starts with it. */
 	onDraft?(sessionId: string, text: string): void;
 };
+
 export type GatewayConnectionOptions = {
 	readonly url: string;
 	readonly serverId: string;
@@ -116,6 +118,7 @@ export type GatewayConnectionOptions = {
 	readonly retryBaseMs?: number;
 	readonly retryMaxMs?: number;
 };
+
 export function workspaceSessions(sessions: readonly NekoSessionSummary[], path: string): NekoSessionSummary[] {
 	return sessions.filter((s) => s.workspaceRoot === path).sort(byMessage);
 }
@@ -136,6 +139,7 @@ export class GatewayConnection {
 		if (!this.ready || !this.#client) throw new Error(getT()("gw.sessionNotReady"));
 		return this.#client.subagent(taskId);
 	}
+
 	readonly #options: GatewayConnectionOptions;
 	#client: NekoGatewayConnection | undefined;
 	#management: NekoSessionManagement | undefined;
@@ -166,130 +170,163 @@ export class GatewayConnection {
 	#connected = false;
 	#incompatible = false;
 	#operating = false;
+
 	/** The current workspace was in the last workspace list seen; a later list without it means it was removed. */
 	#workspaceListed = false;
 	#workspaceGone = false;
 	#initialized = false;
+
 	constructor(options: GatewayConnectionOptions) {
 		this.#options = options;
 		this.#workspace = options.workspaceRoot;
 		this.#currentSessionId = options.preferredSession;
 	}
+
 	get currentSessionId() {
 		return this.#currentSessionId;
 	}
+
 	get workspaceRoot() {
 		return this.#workspace;
 	}
+
 	get ready() {
 		return this.#connected && !this.#operating && this.#chat !== undefined;
 	}
+
 	get managementReady() {
 		return this.#connected && !this.#operating;
 	}
+
 	requestQuota(provider: string, manual = false) {
 		if (this.#connected) this.#client?.modelQuota?.request(provider, manual);
 	}
+
 	modelLoginClient() {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
 		return this.#credentials;
 	}
+
 	async saveCredential(provider: string, key: string): Promise<void> {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
 		await this.#credentials.save({ provider, key });
 	}
+
 	async removeCredential(provider: string): Promise<void> {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
 		await this.#credentials.remove({ provider });
 	}
+
 	async setProviderEnabled(provider: string, enabled: boolean): Promise<void> {
 		if (!this.#connected || !this.#credentials) throw new Error(getT()("gw.notConnected"));
 		await this.#credentials.setEnabled({ provider, enabled });
 	}
+
 	async setSearchProvider(provider: SearchProviderId): Promise<void> {
 		if (!this.#connected || !this.#searchSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#searchSettings.set({ provider });
 	}
+
 	async setContextSettings(patch: NekoContextSettingsPatch): Promise<void> {
 		if (!this.#connected || !this.#contextSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#contextSettings.set(patch);
 	}
+
 	async setCodemodeMode(mode: NekoCodemodeSettingsState["effective"]["mode"]): Promise<void> {
 		if (!this.#connected || !this.#codemodeSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#codemodeSettings.set({ mode });
 	}
+
 	async resetCodemodeMode(): Promise<void> {
 		if (!this.#connected || !this.#codemodeSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#codemodeSettings.reset({});
 	}
+
 	async setPermissionDefaultMode(mode: PermissionMode): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.setDefaultMode({ mode });
 	}
+
 	async addPermissionRule(list: PermissionRuleListKind, rule: string): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.addRule({ list, rule });
 	}
+
 	async removePermissionRule(list: PermissionRuleListKind, rule: string): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.removeRule({ list, rule });
 	}
+
 	async resetPermissionSettings(): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.reset({});
 	}
+
 	storage() {
 		if (!this.#connected || !this.#client) throw Error("STORAGE_UNSUPPORTED");
 		return this.#client.storage;
 	}
+
 	async setNetworkProxy(input: NekoNetworkProxyInput): Promise<void> {
 		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
 		await this.#networkProxy.set(input);
 	}
+
 	async resetNetworkProxy(): Promise<void> {
 		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
 		await this.#networkProxy.reset({});
 	}
+
 	async testNetworkProxy(): Promise<void> {
 		if (!this.#connected || !this.#networkProxy) throw new Error(getT()("gw.notConnected"));
 		await this.#networkProxy.test({});
 	}
+
 	async upsertMcpServer(name: string, config: NekoMcpServerConfigInput): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.upsertServer({ name, config });
 	}
+
 	async removeMcpServer(name: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.removeServer({ name });
 	}
+
 	async setMcpServerEnabled(name: string, enabled: boolean): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.setEnabled({ name, enabled });
 	}
+
 	async saveMcpRawConfig(rawJson: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.saveRawConfig({ rawJson });
 	}
+
 	async reconnectMcpServer(name: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.reconnect({ name });
 	}
+
 	async beginMcpSignIn(server: string): Promise<NekoMcpBeginSignInResult> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.beginSignIn({ server });
 	}
+
 	async pasteMcpSignIn(id: string, redirectUrl: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.pasteSignIn({ id, redirectUrl });
 	}
+
 	async cancelMcpSignIn(id: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.cancelSignIn({ id });
 	}
+
 	async signOutMcpServer(server: string): Promise<NekoMcpState> {
 		if (!this.#connected || !this.#mcp) throw new Error(getT()("gw.notConnected"));
 		return this.#mcp.signOut({ server });
 	}
+
 	async upsertCustomProvider(input: {
 		id: string;
 		config: NekoCustomProviderConfigInput;
@@ -300,34 +337,42 @@ export class GatewayConnection {
 		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
 		return this.#customProviders.upsertProvider(input);
 	}
+
 	async removeCustomProvider(id: string): Promise<NekoCustomProvidersState> {
 		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
 		return this.#customProviders.removeProvider({ id });
 	}
+
 	async setCustomProviderEnabled(id: string, enabled: boolean): Promise<NekoCustomProvidersState> {
 		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
 		return this.#customProviders.setEnabled({ id, enabled });
 	}
+
 	async saveCustomProvidersRawConfig(rawJson: string): Promise<NekoCustomProvidersState> {
 		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
 		return this.#customProviders.saveRawConfig({ rawJson });
 	}
+
 	async discoverCustomProviderModels(input: NekoDiscoverModelsInput): Promise<NekoDiscoverModelsResult> {
 		if (!this.#connected || !this.#customProviders) throw new Error(getT()("gw.notConnected"));
 		return this.#customProviders.discoverModels(input);
 	}
+
 	async resetContextSettings(): Promise<void> {
 		if (!this.#connected || !this.#contextSettings) throw new Error(getT()("gw.notConnected"));
 		await this.#contextSettings.reset({});
 	}
+
 	async setDefaultModel(model: NekoModelRef): Promise<void> {
 		if (!this.#connected || !this.#defaultModel) throw new Error(getT()("gw.notConnected"));
 		await this.#defaultModel.set(model);
 	}
+
 	async clearDefaultModel(): Promise<void> {
 		if (!this.#connected || !this.#defaultModel) throw new Error(getT()("gw.notConnected"));
 		await this.#defaultModel.clear();
 	}
+
 	async start(): Promise<void> {
 		this.#options.events.onPhase("connecting");
 		this.#options.events.onWorkspace(this.#workspace);
@@ -342,6 +387,7 @@ export class GatewayConnection {
 			} else this.#scheduleReconnect();
 		}
 	}
+
 	#error(error: unknown) {
 		this.#options.events.onError(
 			error instanceof ApplicationProtocolError
@@ -351,9 +397,11 @@ export class GatewayConnection {
 					: String(error),
 		);
 	}
+
 	#assert(epoch: number) {
 		if (this.#disposed || epoch !== this.#epoch) throw new Error(getT()("gw.connectionChanged"));
 	}
+
 	async #operate(operation: (epoch: number) => Promise<void>): Promise<void> {
 		if (!this.managementReady) throw new Error(getT()("gw.busy"));
 		this.#operating = true;
@@ -367,6 +415,7 @@ export class GatewayConnection {
 			if (epoch === this.#epoch) this.#reconcile();
 		}
 	}
+
 	async selectWorkspace(path: string): Promise<void> {
 		await this.#operate(async (epoch) => {
 			if (!this.#workspaces || !safeValue(this.#workspaces.snapshot)?.workspaces.some((w) => w.path === path))
@@ -374,6 +423,7 @@ export class GatewayConnection {
 			await this.#select(path, undefined, epoch);
 		});
 	}
+
 	async addWorkspace(path: string): Promise<void> {
 		await this.#operate(async (epoch) => {
 			const item = await this.#workspaces!.add({ path });
@@ -381,6 +431,7 @@ export class GatewayConnection {
 			await this.#select(item.path, undefined, epoch);
 		});
 	}
+
 	/** Removing the current workspace moves to the next one only after the server accepted; a rejection changes nothing. */
 	async removeWorkspace(path: string): Promise<void> {
 		await this.#operate(async (epoch) => {
@@ -392,10 +443,12 @@ export class GatewayConnection {
 			if (next) await this.#select(next.path, undefined, epoch);
 		});
 	}
+
 	async browse(options: NekoBrowseOptions): Promise<NekoDirectoryPage> {
 		if (!this.#connected || !this.#workspaces) throw new Error(getT()("gw.notConnected"));
 		return this.#workspaces.browse(options);
 	}
+
 	async attachTo(id: string): Promise<void> {
 		await this.#operate(async (epoch) => {
 			const entry = this.#sessions.find((s) => s.id === id && s.workspaceRoot === this.#workspace);
@@ -403,6 +456,7 @@ export class GatewayConnection {
 			await this.#attach(id, epoch);
 		});
 	}
+
 	/**
 	 * Open a session of any registered workspace; another workspace becomes the current one together with it.
 	 * Nothing changes unless the session is still in the directory.
@@ -416,6 +470,7 @@ export class GatewayConnection {
 			await this.#select(entry.workspaceRoot, id, epoch);
 		});
 	}
+
 	/** Creates in `path` (default: the current workspace); another workspace becomes the current one with it. */
 	async createSession(path: string = this.#workspace): Promise<void> {
 		await this.#operate(async (epoch) => {
@@ -426,16 +481,19 @@ export class GatewayConnection {
 			if (path !== this.#workspace) this.#enterWorkspace(path);
 		});
 	}
+
 	#workspaceRegistered(path: string): boolean {
 		return this.#workspaces
 			? (safeValue(this.#workspaces.snapshot)?.workspaces.some((w) => w.path === path) ?? false)
 			: false;
 	}
+
 	#enterWorkspace(path: string): void {
 		this.#workspace = path;
 		this.#workspaceListed = this.#workspaceRegistered(path);
 		this.#options.events.onWorkspace(path);
 	}
+
 	/**
 	 * Fork the open session at an anchor and move to the fork. Nothing changes unless the server accepted; the original
 	 * session stays as it was and is the one left open when attaching the fork fails.
@@ -458,6 +516,7 @@ export class GatewayConnection {
 		});
 		return { imagesDropped };
 	}
+
 	/** Rename leaves the open session, the draft and the order alone; the directory update carries the new title. */
 	async renameSession(id: string, title: string): Promise<void> {
 		await this.#operate(async (epoch) => {
@@ -465,6 +524,7 @@ export class GatewayConnection {
 			this.#assert(epoch);
 		});
 	}
+
 	async archiveSession(id: string): Promise<void> {
 		await this.#operate(async (epoch) => {
 			await this.#management!.archive(id);
@@ -473,6 +533,7 @@ export class GatewayConnection {
 			if (this.#currentSessionId === id) await this.#select(this.#workspace, undefined, epoch);
 		});
 	}
+
 	async #select(path: string, preferred: string | undefined, epoch: number): Promise<void> {
 		const sessions = workspaceSessions(this.#sessions, path).sort(byVisited);
 		const target = sessions.find((s) => s.id === preferred) ?? sessions[0];
@@ -491,6 +552,7 @@ export class GatewayConnection {
 			throw error;
 		}
 	}
+
 	async #attach(id: string, epoch: number): Promise<void> {
 		if (this.#currentSessionId === id && this.#chat) return;
 		const client = this.#client!;
@@ -510,6 +572,7 @@ export class GatewayConnection {
 		};
 		this.#unsubView = subscribeState(chat.view, publish);
 	}
+
 	async #clear(epoch: number): Promise<void> {
 		this.#dropView();
 		this.#currentSessionId = undefined;
@@ -517,6 +580,7 @@ export class GatewayConnection {
 		await this.#client!.detach();
 		this.#assert(epoch);
 	}
+
 	#reconcile(): void {
 		if (!this.managementReady) return;
 		if (this.#workspaceGone) {
@@ -532,10 +596,12 @@ export class GatewayConnection {
 		if (!this.#currentSessionId || this.#sessions.some((s) => s.id === this.#currentSessionId)) return;
 		void this.#operate((epoch) => this.#select(this.#workspace, undefined, epoch)).catch((e) => this.#error(e));
 	}
+
 	async configure(change: NekoConversationChange): Promise<void> {
 		if (!this.ready) throw new Error(getT()("gw.sessionNotReady"));
 		await this.#chat!.configure(change);
 	}
+
 	async submit(
 		content: string,
 		files: ImageFile[] = [],
@@ -562,6 +628,7 @@ export class GatewayConnection {
 			for (const id of ids) await chat.releaseImage(id).catch(() => {});
 		}
 	}
+
 	async searchFiles(query: string, workspaceRoot: string, signal: AbortSignal) {
 		if (!this.managementReady || !this.#workspaceFiles || workspaceRoot !== this.#workspace)
 			throw new Error(getT()("gw.workspaceNotReady"));
@@ -570,6 +637,7 @@ export class GatewayConnection {
 			withAbortSignal(signal, BACKGROUND_CONTEXT),
 		);
 	}
+
 	async workspaceImage(path: string, sessionId: string, signal: AbortSignal): Promise<ImageFile> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedDraft"));
 		const chat = this.#chat!;
@@ -586,31 +654,37 @@ export class GatewayConnection {
 			withAbortSignal(signal, BACKGROUND_CONTEXT),
 		);
 	}
+
 	async compact(instructions: string, sessionId?: string): Promise<void> {
 		if (sessionId !== undefined && sessionId !== this.#currentSessionId)
 			throw new Error(getT()("gw.sessionChangedDraft"));
 		if (!this.ready) throw new Error(getT()("gw.sessionNotReady"));
 		await this.#chat!.compact({ instructions });
 	}
+
 	/** Background job calls are bound to the session the panel was opened for. */
 	#jobs(sessionId: string) {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChanged"));
 		return jobsClient(this.#chat!);
 	}
+
 	/** Queued-input calls are bound to the session the queue bar shows. */
 	async steer(sessionId: string, id: number): Promise<WireSteerResult> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChanged"));
 		return queueClient(this.#chat!).steer(id);
 	}
+
 	async withdraw(sessionId: string, id: number): Promise<WireWithdrawResult> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChanged"));
 		return queueClient(this.#chat!).withdraw(id);
 	}
+
 	/** Question calls are bound to the session the card shows; answering is never a chat submit. */
 	async questionGet(sessionId: string, id: number): Promise<WireQuestionRecord | null> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return questionsClient(this.#chat!).get(id);
 	}
+
 	async questionRespond(
 		sessionId: string,
 		input: { id: number; version: string; response: WireQuestionResponse },
@@ -618,15 +692,18 @@ export class GatewayConnection {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedAnswerDraft"));
 		return questionsClient(this.#chat!).respond(input);
 	}
+
 	/** Plan calls are bound to the session the card or composer shows; deciding is never a chat submit. */
 	async planMode(sessionId: string, mode: "normal" | "plan"): Promise<WirePlanView> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return planClient(this.#chat!).setMode(mode);
 	}
+
 	async planGet(sessionId: string, version: string): Promise<WirePlanRecord | null> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return planClient(this.#chat!).get(version);
 	}
+
 	async planRespond(
 		sessionId: string,
 		input: { version: string; decision: WirePlanDecision },
@@ -634,6 +711,7 @@ export class GatewayConnection {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedFeedbackDraft"));
 		return planClient(this.#chat!).respond(input);
 	}
+
 	async setSessionPermissionMode(
 		sessionId: string,
 		mode: PermissionMode,
@@ -641,10 +719,12 @@ export class GatewayConnection {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return this.#chat!.setPermissionMode({ mode });
 	}
+
 	async clearSessionPermissionRules(sessionId: string): Promise<WireSessionPermissionView> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return this.#chat!.clearSessionPermissionRules();
 	}
+
 	async decideApproval(
 		sessionId: string,
 		input: { id: number; version: string; decision: ApprovalDecision; reason?: string },
@@ -652,22 +732,27 @@ export class GatewayConnection {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return this.#chat!.decideApproval(input);
 	}
+
 	/** Run again on the context as it is after a run that ended without an answer. */
 	async continueRun(sessionId: string): Promise<void> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		await continueClient(this.#chat!).continueRun();
 	}
+
 	/** Workspace browsing is bound to the session the sidebar was opened for; the host makes signals cancel requests. */
 	workspace(sessionId: string) {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionChangedOrNotReady"));
 		return workspaceClient(this.#chat!, this.#client!.host);
 	}
+
 	async jobOutput(sessionId: string, jobId: string, since?: number) {
 		return this.#jobs(sessionId).output(jobId, since);
 	}
+
 	roles() {
 		return this.#client?.roles;
 	}
+
 	async roundAction(sessionId: string, roundId: number, action: { message: string; key: string } | { jobId: string }) {
 		if (!this.ready || sessionId !== this.#currentSessionId || !this.#chat)
 			throw new Error(getT()("gw.sessionChangedDraft"));
@@ -675,9 +760,11 @@ export class GatewayConnection {
 			? this.#chat.sendRound({ roundId, ...action })
 			: this.#chat.takeOverJob({ roundId, ...action });
 	}
+
 	async jobStop(sessionId: string, jobId: string) {
 		return this.#jobs(sessionId).stop(jobId);
 	}
+
 	async image(entryId: number, contentIndex: number, sessionId?: string): Promise<ImageFile> {
 		if (sessionId !== undefined && sessionId !== this.#currentSessionId)
 			throw new Error(getT()("gw.sessionChangedDraft"));
@@ -685,29 +772,36 @@ export class GatewayConnection {
 		const chat = this.#chat!;
 		return downloadImage((offset) => chat.getImage({ entryId, contentIndex, offset }));
 	}
+
 	abort(): void {
 		if (this.ready) void this.#chat!.abort().catch((e: unknown) => this.#error(e));
 	}
+
 	async listSkills(sessionId: string, signal: AbortSignal): Promise<readonly NekoSkillInfo[]> {
 		if (!this.ready || sessionId !== this.#currentSessionId) throw new Error(getT()("gw.sessionNotReady"));
 		return this.#client!.host.root((ctx) => this.#chat!.skills(ctx), withAbortSignal(signal, BACKGROUND_CONTEXT));
 	}
+
 	async listModels(): Promise<readonly NekoSelectableModel[]> {
 		return this.#models?.list() ?? [];
 	}
+
 	/** 技能市场：读操作直发；工作区缺省用当前工作区（项目级状态判定的依据）。 */
 	marketList(query?: string): Promise<readonly NekoMarketSkill[]> {
 		if (!this.#skillMarket) return Promise.reject(new Error(getT()("gw.notConnected")));
 		return this.#skillMarket.list({ ...(query ? { query } : {}), workspaceRoot: this.#workspace });
 	}
+
 	marketDetail(name: string): Promise<NekoMarketSkill> {
 		if (!this.#skillMarket) return Promise.reject(new Error(getT()("gw.notConnected")));
 		return this.#skillMarket.detail({ name, workspaceRoot: this.#workspace });
 	}
+
 	marketPreview(name: string): Promise<NekoMarketPreview> {
 		if (!this.#skillMarket) return Promise.reject(new Error(getT()("gw.notConnected")));
 		return this.#skillMarket.preview({ name });
 	}
+
 	marketInstall(name: string, scope: "user" | "project", overwrite?: boolean): Promise<NekoMarketInstallResult> {
 		if (!this.#skillMarket) return Promise.reject(new Error(getT()("gw.notConnected")));
 		return this.#skillMarket.install({
@@ -717,10 +811,12 @@ export class GatewayConnection {
 			...(overwrite ? { overwrite } : {}),
 		});
 	}
+
 	async marketUninstall(name: string, scope: "user" | "project"): Promise<void> {
 		if (!this.#skillMarket) return Promise.reject(new Error(getT()("gw.notConnected")));
 		await this.#skillMarket.uninstall({ name, scope, workspaceRoot: this.#workspace });
 	}
+
 	async #connect(): Promise<void> {
 		const epoch = ++this.#epoch;
 		const address = this.#options.discover
@@ -870,7 +966,9 @@ export class GatewayConnection {
 		this.#options.events.onPhase("ready");
 		this.#refreshModels(epoch);
 	}
+
 	#modelRequest = 0;
+
 	#refreshModels(epoch: number): void {
 		const request = ++this.#modelRequest;
 		void this.#models
@@ -880,10 +978,12 @@ export class GatewayConnection {
 			})
 			.catch(() => {});
 	}
+
 	async checkUpdates(): Promise<UpdateState> {
 		if (!this.#client) throw new Error(getT()("gw.notConnected"));
 		return this.#client.application.check();
 	}
+
 	#scheduleReconnect(): void {
 		if (this.#disposed || this.#incompatible || this.#timer) return;
 		++this.#epoch;
@@ -909,6 +1009,7 @@ export class GatewayConnection {
 				});
 		}, delay);
 	}
+
 	#dropView(): void {
 		++this.#viewEpoch;
 		this.#unsubView?.();
@@ -917,6 +1018,7 @@ export class GatewayConnection {
 		this.#chat = undefined;
 		this.#options.events.onView(null);
 	}
+
 	async #teardown(): Promise<void> {
 		for (const unsubscribe of this.#unsub.splice(0)) unsubscribe();
 		this.#dropView();
@@ -948,6 +1050,7 @@ export class GatewayConnection {
 		this.#client = undefined;
 		await client?.close().catch(() => {});
 	}
+
 	dispose(): void {
 		this.#disposed = true;
 		++this.#epoch;
@@ -956,4 +1059,5 @@ export class GatewayConnection {
 		void this.#teardown();
 	}
 }
+
 export type { NekoDirectoryState, NekoSessionSummary };

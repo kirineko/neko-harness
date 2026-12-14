@@ -13,10 +13,12 @@ const VALIDITY_MS = 825 * 24 * 60 * 60 * 1000;
 
 let dir: string;
 let store: MobileStore;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-cert-"));
 	store = await MobileStore.open(dir);
 });
+
 afterEach(async () => {
 	await chmod(join(dir, "mobile"), 0o700).catch(() => undefined);
 	await rm(dir, { recursive: true, force: true });
@@ -31,12 +33,14 @@ function fingerprintOf(certPem: string): string {
 }
 
 type NamedExtension = { readonly name: string } & Record<string, unknown>;
+
 function extension(certPem: string, name: string): NamedExtension | undefined {
 	const parsed = forge.pki.certificateFromPem(certPem);
 	return (parsed.extensions as NamedExtension[]).find((e) => e.name === name);
 }
 
 type DerElement = { readonly tag: number; readonly content: Buffer; readonly next: number };
+
 function derElement(buffer: Buffer, offset: number): DerElement {
 	const tag = buffer.readUInt8(offset);
 	const lengthByte = buffer.readUInt8(offset + 1);

@@ -7,12 +7,14 @@ import { searchOptions, searchWarning } from "../src/client/lib/search-settings.
 import { getState, storeActions } from "../src/client/lib/store.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { SearchServiceCard } = await import("../src/client/components/search-service-card.tsx");
@@ -22,16 +24,19 @@ const status = (source: NekoCredentialState["statuses"]["deepseek"]["source"]) =
 	environmentConfigured: source === "environment",
 	source,
 });
+
 const credentials = (deepseek: NekoCredentialState["statuses"]["deepseek"]["source"]): NekoCredentialState => ({
 	revision: 1,
 	statuses: { deepseek: status(deepseek), tavily: status("keyless") },
 });
+
 const settings = (selected: NekoSearchSettingsState["selected"], revision = 1): NekoSearchSettingsState => ({
 	revision,
 	selected,
 });
 
 type Props = React.ComponentProps<typeof SearchServiceCard>;
+
 async function mount(props: Props) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -43,6 +48,7 @@ async function mount(props: Props) {
 		unmount: () => act(async () => root.unmount()),
 	};
 }
+
 const radio = (host: HTMLElement, value: string) => host.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
 
 it("derives option state and the missing-key warning", () => {

@@ -9,11 +9,13 @@ import { createNekoPrompt } from "../src/prompt/prompt.ts";
 import { createResourceLoader } from "../src/prompt/resources.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-prompt-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

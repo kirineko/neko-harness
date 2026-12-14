@@ -3,6 +3,7 @@ import * as React from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -20,6 +21,7 @@ const { storeActions } = await import("../src/client/lib/store.ts");
 const { shellBannerText, shellRow } = await import("../src/client/lib/shell-status.ts");
 
 type Root = ReturnType<typeof createRoot>;
+
 let container: HTMLElement;
 let root: Root;
 
@@ -30,6 +32,7 @@ beforeEach(() => {
 	root = createRoot(container);
 	act(() => root.render(React.createElement(ShellNotice)));
 });
+
 afterEach(() => {
 	act(() => root.unmount());
 	container.remove();

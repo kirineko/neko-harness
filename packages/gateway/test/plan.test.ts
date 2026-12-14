@@ -13,8 +13,10 @@ import { cleanup, connectTestClient, makeGateway, waitFor } from "./helpers.ts";
 import { eventually, type MobileHarness, startMobileHarness } from "./mobile/harness.ts";
 
 const plan = { title: "Add flag", steps: ["Read the config", "Add the flag"], note: "Keep defaults." };
+
 const submitRound = (args: Record<string, unknown> = plan) =>
 	fauxAssistantMessage([fauxToolCall("submit_plan", args as never)], { stopReason: "toolUse" });
+
 const current = (chat: NekoChat) => chat.view.value?.plan?.current ?? null;
 const users = (chat: NekoChat) => chat.view.value?.items.flatMap((i) => (i.type === "user" ? [i.text] : [])) ?? [];
 
@@ -126,6 +128,7 @@ it("reports an unsupported gateway through the client", async () => {
 });
 
 let harness: MobileHarness | undefined;
+
 afterEach(async () => {
 	await harness?.close();
 	harness = undefined;

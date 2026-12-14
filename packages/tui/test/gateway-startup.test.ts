@@ -59,6 +59,7 @@ class TestChild extends EventEmitter {
 	signalCode: NodeJS.Signals | null = null;
 	stdout = new PassThrough();
 	stderr = new PassThrough();
+
 	kill(): boolean {
 		this.signalCode = "SIGTERM";
 		this.emit("exit", null, "SIGTERM");

@@ -11,11 +11,13 @@ import { removeDirSync } from "../../../test/temp-dir.ts";
 import { activeLevelOf, createSkillMarketClient, SkillMarketError } from "../src/skill-market.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-market-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

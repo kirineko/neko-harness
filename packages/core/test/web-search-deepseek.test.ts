@@ -35,8 +35,10 @@ function textOf(result: unknown): string {
 	const content = (result as { output: { type: string; text?: string }[] }).output;
 	return content.flatMap((block) => (block.type === "text" ? [block.text ?? ""] : [])).join("");
 }
+
 const isError = (result: unknown) => (result as { isError?: boolean }).isError === true;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
 const apiError = (status: number, message = "failed") =>
 	json({ error: { message, type: "invalid_request_error", param: null, code: "x" } }, status);
 

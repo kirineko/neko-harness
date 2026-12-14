@@ -13,11 +13,13 @@ import { createNekoRuntime, type NekoSession, projectChatView } from "../src/ind
 import { SessionMetadataDoc } from "../src/session-metadata.ts";
 
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-fork-at-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
@@ -29,10 +31,12 @@ const gate = () => {
 	});
 	return { promise, resolve };
 };
+
 const todoCall = (id: string, text: string) =>
 	fauxAssistantMessage([fauxToolCall("todo", { action: "replace", items: [{ id, text, status: "pending" }] })], {
 		stopReason: "toolUse",
 	});
+
 const say = (text: string) => fauxAssistantMessage([fauxText(text)]);
 
 /** Three finished turns on a created session; turns 2 and 3 run a `todo` tool round before they answer. */

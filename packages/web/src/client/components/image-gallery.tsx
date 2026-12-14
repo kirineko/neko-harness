@@ -99,6 +99,7 @@ function HistoryImage({ image }: { image: ChatImage }) {
 		</div>
 	);
 }
+
 export function ImageGallery({ images, className = "mt-2" }: { images: readonly ChatImage[]; className?: string }) {
 	if (images.length === 0) return null;
 	return (

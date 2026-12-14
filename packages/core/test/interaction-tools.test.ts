@@ -21,14 +21,17 @@ import { createQuestionExtension } from "../src/user-questions.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-interaction-tools-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 const toolNames = async (runtime: NekoRuntime, id: number) =>
 	(await (await runtime.harness.conversation(id as never, runtime.context))!.agent(runtime.context)).tools.map(
 		(t) => t.name,

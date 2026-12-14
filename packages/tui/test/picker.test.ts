@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { PickerPanel } from "../src/components/picker.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 it("ignores late loads, prevents duplicate panels and restores focus on close", async () => {
 	let resolve!: (items: { value: string; label: string }[]) => void;
 	let closed = 0;
@@ -32,6 +33,7 @@ it("ignores late loads, prevents duplicate panels and restores focus on close", 
 	expect(panel.open).toBe(false);
 	expect(closed).toBe(1);
 });
+
 it("filters, navigates, retries failure and applies at most once", async () => {
 	let attempts = 0,
 		picks = 0;

@@ -52,6 +52,7 @@ function limitWorkspaces(next: Record<string, boolean>): OpenMap {
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
 type StoreOptions = {
 	storage?: StorageLike;
 	target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -142,6 +143,7 @@ export function createSidebarStateStore(options: StoreOptions = {}) {
 export type SidebarStateStore = ReturnType<typeof createSidebarStateStore>;
 
 let shared: SidebarStateStore | undefined;
+
 export function sidebarStateStore(): SidebarStateStore {
 	shared ??= createSidebarStateStore();
 	return shared;

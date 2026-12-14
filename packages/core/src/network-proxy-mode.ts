@@ -5,6 +5,7 @@
 
 /** `system`: environment variables, then the operating system's proxy. `direct`: never a proxy. `custom`: the saved one. */
 export const NETWORK_PROXY_MODES = ["system", "direct", "custom"] as const;
+
 export type NetworkProxyMode = (typeof NETWORK_PROXY_MODES)[number];
 
 export const DEFAULT_NETWORK_PROXY_MODE: NetworkProxyMode = "system";
@@ -34,6 +35,7 @@ export const PROXY_ERROR_CODES = [
 	"proxy-unreachable",
 	"unknown",
 ] as const;
+
 export type ProxyErrorCode = (typeof PROXY_ERROR_CODES)[number];
 
 export const isProxyErrorCode = (value: unknown): value is ProxyErrorCode =>
@@ -110,9 +112,7 @@ export type NetworkProxyState = {
 
 /** What to do with the saved password: keep it, replace it, or remove it. */
 export type NetworkProxyPassword =
-	| { readonly kind: "keep" }
-	| { readonly kind: "set"; readonly value: string }
-	| { readonly kind: "clear" };
+	{ readonly kind: "keep" } | { readonly kind: "set"; readonly value: string } | { readonly kind: "clear" };
 
 export type NetworkProxyCustomInput = {
 	readonly url: string;

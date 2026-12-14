@@ -11,6 +11,7 @@ import { MOBILE_LIMITS } from "./protocol.ts";
 export const CONTENT_PREVIEW_BYTES = 2048;
 export const CONTENT_REF_BYTES = 8192;
 export const MERGE_MS = 100;
+
 /** 快照中流式区每个文本字段最多携带的尾部字符数。 */
 const STREAMING_TAIL_CHARS = 16_384;
 
@@ -19,6 +20,7 @@ type RawUsage = ChatView["usage"];
 type Delegation = NonNullable<ChatView["subagents"]>[number];
 
 export type MobileChatItem = Record<string, unknown> & { readonly key: string };
+
 export type MobileStreaming = {
 	readonly text: string;
 	readonly thinking: string;
@@ -26,7 +28,9 @@ export type MobileStreaming = {
 	readonly thinkingOmitted: number;
 	readonly toolCalls: ReadonlyArray<{ callId: string; name: string; summary: string; status: "running" | "done" }>;
 };
+
 export type MobileChatPage = { readonly items: MobileChatItem[]; readonly historyBefore: string | null };
+
 export type MobileChatSnapshot = Record<string, unknown> &
 	MobileChatPage & { readonly streaming: MobileStreaming | null };
 
@@ -45,6 +49,7 @@ export type ProjectionNotice =
 
 export class ProjectionError extends Error {
 	readonly code: "stale_ref" | "content_changed" | "invalid_params";
+
 	constructor(code: "stale_ref" | "content_changed" | "invalid_params", message: string) {
 		super(message);
 		this.code = code;
@@ -376,6 +381,7 @@ export class MobileChatProjection {
 	private lastStatus = "";
 	private sentStreaming: StreamingFull | null = null;
 	private disposed = false;
+
 	/** reset 之后等待 App 重新取快照，期间不再产生补丁。 */
 	private stalled = false;
 

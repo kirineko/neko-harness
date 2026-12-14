@@ -12,6 +12,7 @@ const HOST = "upstream.test";
 const SECRET = "t0p-s3cret";
 
 const closers: Array<() => Promise<void> | void> = [];
+
 afterEach(async () => {
 	vi.restoreAllMocks();
 	for (const close of closers.splice(0).reverse()) await close();
@@ -30,6 +31,7 @@ function stubDns(): void {
 		return (real as (...args: unknown[]) => unknown)(host, options, callback);
 	}) as typeof dns.lookup);
 }
+
 beforeEach(() => stubDns());
 
 function listen(server: net.Server & { closeAllConnections?: () => void }): Promise<number> {
@@ -109,9 +111,11 @@ async function deadPort(): Promise<number> {
 
 class MemoryStore implements NetworkProxyStore {
 	saved: SavedNetworkProxy = { mode: null, custom: null };
+
 	async load(): Promise<SavedNetworkProxy> {
 		return structuredClone(this.saved);
 	}
+
 	async save(next: SavedNetworkProxy): Promise<void> {
 		this.saved = structuredClone(next);
 	}

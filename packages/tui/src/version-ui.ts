@@ -11,11 +11,13 @@ import type { PickerDetail, PickerPanel } from "./components/picker.ts";
 import { t } from "./i18n/index.ts";
 
 type VersionOptions = { runningVersion?: string; platform?: NodeJS.Platform };
+
 function actionFor(state: UpdateState | null, installed: string | null, runningVersion: string) {
 	const action = updateAction({ gateway: state, frontend: runningVersion, installed });
 	// A newer running build must never be directed to install an older registry version.
 	return action === "install" && !newer(state?.latestVersion, runningVersion) ? "none" : action;
 }
+
 export function versionNotice(
 	state: UpdateState | null,
 	installed: string | null,
@@ -31,6 +33,7 @@ export function versionNotice(
 		incompatible: t("version.notice.incompatible"),
 	}[action];
 }
+
 export function versionOverview(
 	state: UpdateState | null,
 	installed: string | null,
@@ -75,20 +78,25 @@ export function versionOverview(
 		status += `\n${t("version.checkFailed")}`;
 	return `${current}\n${status}`;
 }
+
 class VersionDetail implements PickerDetail {
 	get help() {
 		return t("version.help");
 	}
+
 	#offset = 0;
 	readonly body: string;
+
 	constructor(body: string) {
 		this.body = body;
 	}
+
 	lines(width: number, height: number) {
 		const lines = new Text(this.body, 0, 0).render(width);
 		this.#offset = Math.min(this.#offset, Math.max(0, lines.length - height));
 		return lines.slice(this.#offset, this.#offset + height);
 	}
+
 	handleKey(data: string) {
 		if (matchesKey(data, "up")) this.#offset = Math.max(0, this.#offset - 1);
 		else if (matchesKey(data, "down")) this.#offset++;
@@ -96,6 +104,7 @@ class VersionDetail implements PickerDetail {
 		return true;
 	}
 }
+
 export function openVersion(
 	panel: PickerPanel,
 	read: () => Promise<{ state: UpdateState | null; installed: string | null }>,

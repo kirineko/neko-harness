@@ -5,12 +5,14 @@ import type { NekoMcpServer, NekoMcpState } from "../src/client/lib/contract.ts"
 import { getState, storeActions } from "../src/client/lib/store.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 // jsdom does not implement HTMLDialogElement.showModal/close natively
 if (!dom.window.HTMLDialogElement.prototype.showModal) {
 	dom.window.HTMLDialogElement.prototype.showModal = function showModal() {

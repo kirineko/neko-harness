@@ -23,6 +23,7 @@ import type { ChatImage } from "./projection.ts";
 export const MAX_EMBEDDED_IMAGE_BYTES = 32 * 1024 * 1024;
 const SAFE_IMAGE_TYPE = /^image\/(png|jpeg|webp|gif)$/i;
 const SAFE_LINK = /^(https?:|mailto:)/i;
+
 /** A multiple of 3, so every base64 slice is padding-free and the slices concatenate. */
 const BASE64_SLICE_BYTES = 3 * 16 * 1024;
 const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";

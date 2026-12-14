@@ -10,9 +10,11 @@ import { FileCredentialStore, InMemoryCredentialStore } from "../src/credentials
 import { createNekoRuntime } from "../src/runtime.ts";
 
 const paths: string[] = [];
+
 afterEach(async () => {
 	for (const path of paths.splice(0)) await rm(path, { recursive: true, force: true });
 });
+
 it("serializes file stores, persists private credentials and preserves invalid files", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-credentials-"));
 	paths.push(dir);
@@ -34,6 +36,7 @@ it("serializes file stores, persists private credentials and preserves invalid f
 	);
 	expect(await readFile(path, "utf8")).toBe("broken-secret");
 });
+
 it("boots without a key, preserves input state and uses Pi capabilities and defaults", async () => {
 	const old = process.env.DEEPSEEK_API_KEY;
 	delete process.env.DEEPSEEK_API_KEY;
@@ -70,6 +73,7 @@ it("boots without a key, preserves input state and uses Pi capabilities and defa
 		else process.env.DEEPSEEK_API_KEY = old;
 	}
 });
+
 it("does not mutate the environment for explicit runtime keys", async () => {
 	const before = process.env.DEEPSEEK_API_KEY;
 	const runtime = await createNekoRuntime({

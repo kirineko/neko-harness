@@ -37,6 +37,7 @@ export const commands = (): SlashCommand[] => [
 	{ name: "archive", description: t("command.archive") },
 	{ name: "skills", description: t("command.skills") },
 ];
+
 export const labels = {
 	get ready() {
 		return t("common.ready");

@@ -62,6 +62,7 @@ const userEntries = async (runtime: NekoRuntime) => {
 	follower.dispose();
 	return count;
 };
+
 const live = (runtime: NekoRuntime) => runtime.harness.snapshot(LiveDoc, runtime.root.id, runtime.context);
 
 it("continues a stopped run on its own context without a new user message", async () => {

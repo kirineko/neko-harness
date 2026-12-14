@@ -56,12 +56,14 @@ const TODO_STATUS_KEY: Record<TodoStatus, PlainKey> = {
 	in_progress: "todo.status.in_progress",
 	completed: "todo.status.completed",
 };
+
 const QUESTION_STATUS_KEY: Record<QuestionStatus, PlainKey> = {
 	pending: "question.status.pending",
 	answered: "question.status.answered",
 	skipped: "question.status.skipped",
 	cancelled: "question.status.cancelled",
 };
+
 export const todoStatusLabel = (status: TodoStatus): string => getT()(TODO_STATUS_KEY[status]);
 export const questionStatusLabel = (status: QuestionStatus): string => getT()(QUESTION_STATUS_KEY[status]);
 

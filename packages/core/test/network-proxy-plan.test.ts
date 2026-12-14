@@ -11,6 +11,7 @@ import {
 
 const resolve = (patch: Partial<ResolveProxyInput> = {}): ProxyPlan =>
 	resolveProxyPlan({ mode: "system", env: {}, system: null, ...patch });
+
 const route = (plan: ProxyPlan, target: string) => routeFor(target, plan);
 const systemInfo = (patch: Partial<SystemProxyInfo> = {}): SystemProxyInfo => ({ bypass: [], ...patch });
 
@@ -224,6 +225,7 @@ it("compares plans field by field", () => {
 	expect(samePlan(make(), resolve({ env: { HTTPS_PROXY: "http://u:other@proxy:1", NO_PROXY: "a.test" } }))).toBe(false);
 	expect(samePlan(make(), resolve())).toBe(false);
 });
+
 it("bounds the bypass entries that the environment or the system supplies", () => {
 	const many = Array.from({ length: 1500 }, (_, i) => `h${i}.test`).join(",");
 	const tooLong = `${"a".repeat(250)}.example`;

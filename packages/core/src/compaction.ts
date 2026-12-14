@@ -7,12 +7,15 @@ import {
 	type Storage,
 	type TaskId,
 } from "@earendil-works/pi-durable";
+
 export type CompactionResultState = "applied" | "nothing" | "skipped" | "cancelled" | "failed";
+
 export type CompactionRecord = {
 	taskId: number;
 	phase: "summarizing" | "waiting-to-apply" | CompactionResultState;
 	at: number;
 };
+
 /** Read native receipts, without persisting a second copy of scheduler state. */
 export async function readCompaction(
 	harness: Harness,

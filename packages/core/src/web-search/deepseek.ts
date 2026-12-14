@@ -59,6 +59,7 @@ function httpError(status: number, text: string): WebToolError {
 
 const retryable = (status: number | undefined) =>
 	status !== undefined && (status === 429 || status === 408 || status >= 500);
+
 /** Credential and balance problems affect every URL, so they fail the whole call instead of one entry. */
 const wholeCall = (status: number | undefined) => status === 401 || status === 402;
 

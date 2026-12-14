@@ -11,6 +11,7 @@ import { BoundedEditor } from "../src/components/editor.ts";
 import { getEditorTheme } from "../src/theme/index.ts";
 
 let files = new WorkspaceFiles();
+
 afterEach(async () => {
 	await files.close();
 	files = new WorkspaceFiles();
@@ -18,11 +19,13 @@ afterEach(async () => {
 
 // 用小型临时工作区代替整个仓库，避免枚举耗时受 CI 磁盘速度影响。
 let fixtureRoot = "";
+
 beforeAll(async () => {
 	fixtureRoot = await realpath(await mkdtemp(join(tmpdir(), "neko-file-completion-")));
 	await mkdir(join(fixtureRoot, "packages/core/src"), { recursive: true });
 	await writeFile(join(fixtureRoot, "packages/core/src/runtime.ts"), "export {};\n");
 });
+
 afterAll(async () => {
 	await rm(fixtureRoot, { recursive: true, force: true });
 });

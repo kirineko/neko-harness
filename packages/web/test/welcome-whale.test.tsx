@@ -7,7 +7,9 @@ import { chatView } from "./support/interaction-fixtures.ts";
 const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(dom.window.HTMLElement.prototype, { scrollTo: () => {} });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,

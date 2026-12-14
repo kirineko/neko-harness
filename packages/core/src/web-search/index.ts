@@ -24,6 +24,7 @@ function toolError(error: unknown) {
 		isError: true,
 	};
 }
+
 function content(text: string) {
 	return { output: [{ type: "text" as const, text }] };
 }

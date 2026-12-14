@@ -26,6 +26,7 @@ const MAC_HTTP_AND_HTTPS = `<dictionary> {
   SOCKSEnable : 0
 }
 `;
+
 const MAC_NONE = `<dictionary> {
   ExcludeSimpleHostnames : 1
   FTPPassive : 1
@@ -35,6 +36,7 @@ const MAC_NONE = `<dictionary> {
   SOCKSEnable : 0
 }
 `;
+
 const macOnly = (fields: string) => `<dictionary> {
   ExceptionsList : <array> {
     0 : *.local

@@ -4,6 +4,7 @@ import { getActiveThemeMode, setActiveTheme, theme } from "../src/theme/slots.ts
 import { highlightCodeToAnsiLines, loadAllHighlightLanguages } from "../src/theme/syntax.ts";
 
 const originalMode = getActiveThemeMode();
+
 afterEach(() => {
 	setActiveTheme(originalMode);
 });

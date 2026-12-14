@@ -19,6 +19,7 @@ async function until(test: () => Promise<boolean>) {
 	}
 	throw new Error("metadata timeout");
 }
+
 it("names the first answered question off-thread, persists usage and keeps independent recency", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-naming-"));
 	const faux = fauxProvider();
@@ -70,6 +71,7 @@ it("names the first answered question off-thread, persists usage and keeps indep
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("falls back after two invalid title responses without polluting the transcript", async () => {
 	const faux = fauxProvider();
 	faux.setResponses([
@@ -102,6 +104,7 @@ it("falls back after two invalid title responses without polluting the transcrip
 		await runtime.close();
 	}
 });
+
 it("normalizes titles and separates message order from visits and relative time", () => {
 	expect(cleanTitle("  **“标题”**\n")).toBe("标题");
 	expect(cleanTitle("\x1b[31m[标题](https://example.com)\x1b[0m")).toBe("标题");
@@ -176,6 +179,7 @@ it("restores an interrupted naming attempt and ignores results after archive", a
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("keeps a naming retry's sleep across a restart and requests the title once", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-naming-sleep-"));
 	const faux = fauxProvider();
@@ -219,6 +223,7 @@ it("keeps a naming retry's sleep across a restart and requests the title once", 
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("does not retry a failed first answer using a later question", async () => {
 	const faux = fauxProvider();
 	faux.setResponses([fauxAssistantMessage([]), fauxAssistantMessage([fauxText("later answer")])]);

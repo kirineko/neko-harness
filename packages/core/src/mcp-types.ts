@@ -3,12 +3,15 @@
  */
 
 export const MCP_EXPOSURES = ["auto", "direct"] as const;
+
 export type McpExposure = (typeof MCP_EXPOSURES)[number];
 
 export const MCP_PROTOCOLS = ["auto", "2026-07-28"] as const;
+
 export type McpProtocolMode = (typeof MCP_PROTOCOLS)[number];
 
 export const MCP_TRANSPORTS = ["stdio", "http"] as const;
+
 export type McpTransportKind = (typeof MCP_TRANSPORTS)[number];
 
 export const MCP_SERVER_STATUSES = [
@@ -19,9 +22,11 @@ export const MCP_SERVER_STATUSES = [
 	"auth_required",
 	"error",
 ] as const;
+
 export type McpServerStatus = (typeof MCP_SERVER_STATUSES)[number];
 
 export const MCP_SIGN_IN_STATUSES = ["waiting", "failed"] as const;
+
 export type McpSignInStatus = (typeof MCP_SIGN_IN_STATUSES)[number];
 
 export const MCP_LIMITS = {

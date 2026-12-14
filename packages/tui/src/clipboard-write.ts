@@ -15,6 +15,7 @@ export type ClipboardWriteResult = {
 	/** True when an OSC 52 sequence was emitted, always for SSH/mosh sessions. */
 	osc52Sent: boolean;
 };
+
 export type ClipboardWriteDeps = {
 	/** Writes a raw escape sequence to the controlling terminal. */
 	osc52: (sequence: string) => void;

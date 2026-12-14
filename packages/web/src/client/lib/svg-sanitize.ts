@@ -4,8 +4,7 @@ import DOMPurify from "dompurify";
 export const SVG_MAX_CHARS = 100_000;
 
 export type SvgPrepareResult =
-	| { readonly ok: true; readonly svg: string }
-	| { readonly ok: false; readonly reason: "too-large" | "invalid-svg" };
+	{ readonly ok: true; readonly svg: string } | { readonly ok: false; readonly reason: "too-large" | "invalid-svg" };
 
 const BASE_FORBID_TAGS = [
 	"script",
@@ -39,6 +38,7 @@ const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const LEADING_XML_PROLOG_RE = /^(?:\s*(?:<\?xml[\s\S]*?\?>|<!DOCTYPE[\s\S]*?>|<!--[\s\S]*?-->))*\s*/i;
 const POSITIVE_LENGTH_RE = /^(\d+(?:\.\d+)?)(?:px)?$/i;
 const NON_VISUAL_TAGS = new Set(["style", "title", "desc", "metadata", "defs"]);
+
 const URL_REF_ATTRS = new Set([
 	"fill",
 	"stroke",

@@ -6,12 +6,14 @@ import { isClipboardShortcut } from "../src/image-input.ts";
 import { getEditorTheme } from "../src/theme/index.ts";
 
 const ref = "[Image 1: Clipboard.png]";
+
 function editor() {
 	const e = new BoundedEditor(new TuiAltScreen({ columns: 80, rows: 24 } as Terminal), getEditorTheme());
 	e.isImageReference = (text) => text === ref;
 	e.render(80);
 	return e;
 }
+
 it("accepts only the initial clipboard key press, not Kitty release or repeat", () => {
 	expect(isClipboardShortcut("\x16", "darwin")).toBe(true);
 	expect(isClipboardShortcut("\x1b[118;5u", "darwin")).toBe(true);
@@ -22,6 +24,7 @@ it("accepts only the initial clipboard key press, not Kitty release or repeat", 
 	expect(isClipboardShortcut("\x16", "linux", true)).toBe(false);
 	expect(isClipboardShortcut("\x16", "linux", false)).toBe(true);
 });
+
 it("deletes an image reference as a single undoable operation without eating adjacent text", () => {
 	const e = editor();
 	e.setText(`hello ${ref} world`);
@@ -39,6 +42,7 @@ it("deletes an image reference as a single undoable operation without eating adj
 	e.handleInput("\x7f");
 	expect(e.getText()).toBe("[Image 99: plain text");
 });
+
 it("deletes from inside a reference and preserves expanded Pi text pastes", () => {
 	const e = editor();
 	e.handleInput(`\x1b[200~${"line\n".repeat(15)}\x1b[201~`);
@@ -50,6 +54,7 @@ it("deletes from inside a reference and preserves expanded Pi text pastes", () =
 	e.handleInput("\x1f");
 	expect(e.getExpandedText()).toBe(before);
 });
+
 it("requires two consecutive Escape presses; release and repeat cannot clear the draft", () => {
 	const e = editor();
 	let clears = 0;

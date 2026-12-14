@@ -10,11 +10,13 @@ import { formatSkillsForPrompt, type Skill } from "../src/prompt/skills.ts";
 import type { SkillInvocation } from "../src/skill-invocation.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-invoke-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });

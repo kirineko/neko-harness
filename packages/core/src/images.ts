@@ -7,8 +7,10 @@ export const IMAGE_LIMITS = {
 	maxTotalBytes: 40 * 1024 * 1024,
 	maxProcessedBytes: 18 * 1024 * 1024,
 } as const;
+
 export type ImageInfo = { name: string; mimeType: string; width: number; height: number; bytes: number };
 export type PreparedImage = { content: ImageContent; info: ImageInfo };
+
 export function imagePrompt(content: UserMessage["content"]): string {
 	if (typeof content === "string") return content;
 	const text = content
@@ -17,6 +19,7 @@ export function imagePrompt(content: UserMessage["content"]): string {
 		.trim();
 	return text || `[Image message: ${content.filter((b) => b.type === "image").length}]`;
 }
+
 export function decodeImage(data: string): Buffer {
 	if (
 		data.length > Math.ceil(IMAGE_LIMITS.maxBytes / 3) * 4 ||
@@ -25,6 +28,7 @@ export function decodeImage(data: string): Buffer {
 		throw new Error("Invalid or oversized image data");
 	return Buffer.from(data, "base64");
 }
+
 export async function prepareImage(
 	bytes: Uint8Array,
 	mimeType: string,
@@ -86,6 +90,7 @@ export async function prepareImage(
 		throw new Error("Cannot decode image, or image exceeds the 40 megapixel limit");
 	}
 }
+
 export async function prepareInput(
 	content: UserMessage["content"],
 	model: Model<Api>,

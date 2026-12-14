@@ -7,12 +7,14 @@ import { sessionStatusText } from "../src/client/lib/interactions.ts";
 import { parsePermissionCommandMode, permissionCommandArgs } from "../src/client/lib/permission-ui.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
 	navigator: dom.window.navigator,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { ApprovalCard } = await import("../src/client/components/approval-card.tsx");

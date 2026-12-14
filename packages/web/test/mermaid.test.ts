@@ -4,6 +4,7 @@ import { THEMES, type Theme } from "../src/client/lib/appearance.ts";
 
 // DOMPurify binds global window on import, so initialize jsdom before dynamic import.
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
+
 Object.assign(globalThis, { window: dom.window, document: dom.window.document });
 
 const {
@@ -15,6 +16,7 @@ const {
 	sanitizeMermaidSvg,
 	setMermaidLoaderForTest,
 } = await import("../src/client/lib/mermaid.ts");
+
 const { isClosedFence, isMermaidLanguage, parseMarkdownSegments, renderMarkdownHtml } = await import(
 	"../src/client/lib/markdown-html.ts"
 );

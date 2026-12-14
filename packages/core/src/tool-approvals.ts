@@ -447,9 +447,7 @@ type PolicySnapshot = {
 };
 
 type PolicyVerdict =
-	| { readonly outcome: "allow" }
-	| { readonly outcome: "deny"; readonly message: string }
-	| { readonly outcome: "ask" };
+	{ readonly outcome: "allow" } | { readonly outcome: "deny"; readonly message: string } | { readonly outcome: "ask" };
 
 function matchShellRuleList(
 	rules: readonly string[],
@@ -1382,6 +1380,7 @@ function isControlledTool(name: string, args?: Record<string, unknown>): boolean
 
 /** Files up to this size get a content hash as their baseline; larger ones are told apart by size and mtime. */
 const BASELINE_HASH_LIMIT = 4 * 1024 * 1024;
+
 /** What a caller recorded after reading a path that did not exist; a hash or `stat:` string never equals it. */
 const MISSING_BASELINE = "missing";
 

@@ -23,6 +23,7 @@ it("drains input, rejects races and retires old handles", async () => {
 	expect(await job).toBe(1);
 	await expect(gate.run(async () => 0)).rejects.toThrow("STORAGE_BUSY");
 });
+
 it("keeps unrelated work running and distinguishes postcommit failures", async () => {
 	const gate = new MaintenanceGate(() => {});
 	let closed = false;

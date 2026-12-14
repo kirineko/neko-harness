@@ -16,6 +16,7 @@ export type LoginView = {
 	code?: string;
 	manual?: boolean;
 };
+
 type Flow = {
 	owner: string;
 	view: LoginView;
@@ -23,12 +24,15 @@ type Flow = {
 	timer: NodeJS.Timeout;
 	answer?: (value: string) => void;
 };
+
 type Login = (id: ModelLoginId, interaction: AuthInteraction, options: LoginOptions) => Promise<Credential>;
+
 const piLogin: Login = async (id, interaction, options) => {
 	const models = createModels({ credentials: new InMemoryCredentialStore() });
 	models.setProvider(builtinProviders().find((p) => p.id === id)!);
 	return models.login(id, "oauth", interaction, options);
 };
+
 function check(id: string): asserts id is ModelLoginId {
 	if (!supportsModelLogin(id)) throw new Error("Unsupported login provider");
 }
@@ -40,22 +44,27 @@ export class ModelLogin {
 	#auth: ModelAuth;
 	#login: Login;
 	#committed?: (id: ModelLoginId, oauth: boolean) => void;
+
 	constructor(auth: ModelAuth, login: Login = piLogin, committed?: (id: ModelLoginId, oauth: boolean) => void) {
 		this.#committed = committed;
 		this.#auth = auth;
 		this.#login = login;
 	}
+
 	/** Login flow transitions. Explicit method selections are published by the caller after commit. */
 	onFlowChange(listener: () => void) {
 		this.#listeners.add(listener);
 		return () => this.#listeners.delete(listener);
 	}
+
 	#changed() {
 		for (const listener of this.#listeners) listener();
 	}
+
 	busy(id: ModelLoginId) {
 		return this.#flows.get(id)?.view.phase === "waiting";
 	}
+
 	#clear(id: ModelLoginId, notify = true) {
 		const f = this.#flows.get(id);
 		if (!f) return;
@@ -64,13 +73,16 @@ export class ModelLogin {
 		f.controller.abort();
 		if (notify && f.view.phase === "waiting") this.#changed();
 	}
+
 	disconnect(owner: string) {
 		for (const [id, f] of this.#flows) if (f.owner === owner) this.#clear(id);
 	}
+
 	close() {
 		this.#listeners.clear();
 		for (const id of this.#flows.keys()) this.#clear(id);
 	}
+
 	async change(provider: string, action: "logout" | "key" | "oauth") {
 		check(provider);
 		const cancelled = this.busy(provider);
@@ -85,6 +97,7 @@ export class ModelLogin {
 			throw error;
 		}
 	}
+
 	interact(
 		owner: string,
 		provider: string,
@@ -135,6 +148,7 @@ export class ModelLogin {
 		}
 		return { ...f.view };
 	}
+
 	#finish(id: ModelLoginId, f: Flow, phase: LoginView["phase"]) {
 		if (this.#flows.get(id) !== f || f.view.phase !== "waiting") return;
 		clearTimeout(f.timer);
@@ -144,6 +158,7 @@ export class ModelLogin {
 		f.timer = setTimeout(() => this.#clear(id), 60000).unref();
 		this.#changed();
 	}
+
 	async #run(id: ModelLoginId, f: Flow) {
 		const signal = f.controller.signal;
 		const record = await this.#auth.records.updateLogin(id, async (r) => r, signal);

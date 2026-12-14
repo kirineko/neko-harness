@@ -14,6 +14,7 @@ const IS_WINDOWS = process.platform === "win32";
 let dir: string;
 let originalKey: string | undefined;
 let port: number;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-start-"));
 	originalKey = process.env.DEEPSEEK_API_KEY;
@@ -22,6 +23,7 @@ beforeEach(async () => {
 	port = await freePort();
 	await writeFile(join(dir, "neko.config.json"), JSON.stringify({ gateway: { port } }));
 });
+
 afterEach(async () => {
 	if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
 	else process.env.DEEPSEEK_API_KEY = originalKey;

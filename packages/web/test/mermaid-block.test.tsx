@@ -4,16 +4,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "http://localhost/" });
 const dialogProto = dom.window.HTMLDialogElement.prototype;
+
 if (typeof dialogProto.showModal !== "function") {
 	dialogProto.showModal = function showModal(this: HTMLDialogElement) {
 		this.setAttribute("open", "");
 	};
 }
+
 if (typeof dialogProto.close !== "function") {
 	dialogProto.close = function close(this: HTMLDialogElement) {
 		this.removeAttribute("open");
 	};
 }
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,

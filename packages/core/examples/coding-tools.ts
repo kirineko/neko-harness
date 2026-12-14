@@ -9,9 +9,11 @@ import { createNekoRuntime } from "../src/index.ts";
 
 const dir = "/tmp/neko-test";
 const file = join(dir, "hello.txt");
+
 await mkdir(dir, { recursive: true });
 
 const runtime = await createNekoRuntime({ cwd: dir });
+
 try {
 	// Pi 1.5 renders state, not events: tool slots in `pi.live.tools`, results as appended entries.
 	const watch = await runtime.watch();
@@ -51,7 +53,9 @@ try {
 }
 
 const onDisk = await readFile(file, "utf8").catch(() => undefined);
+
 console.log(`file on disk: ${JSON.stringify(onDisk)}`);
+
 if (onDisk?.trim() !== "hello neko") {
 	console.error("verification failed: file content mismatch");
 	process.exitCode = 1;

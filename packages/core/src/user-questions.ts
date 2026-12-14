@@ -65,6 +65,7 @@ export const QuestionAnsweredSignal = defineSignal({
 });
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
 const MISSING: QuestionRecord = {
 	id: 0,
 	callId: "",
@@ -77,6 +78,7 @@ const MISSING: QuestionRecord = {
 	createdAt: 0,
 	settledAt: null,
 };
+
 const argsOf = (record: Pick<QuestionRecord, "question" | "multiple" | "options">): QuestionArgs => ({
 	question: record.question,
 	multiple: record.multiple,
@@ -114,6 +116,7 @@ export class UserQuestions {
 	#context: Context;
 	#running = false;
 	#dirty = false;
+
 	constructor(harness: Harness, context: Context) {
 		this.harness = harness;
 		this.#context = context;
@@ -276,11 +279,13 @@ const optionSchema = obj({
 	description: opt(str({ maxLength: QUESTION_LIMITS.descriptionChars })),
 	recommended: opt(bool({ description: "Your suggested choice; shown as a hint, never preselected." })),
 });
+
 const parameters = obj({
 	question: str({ minLength: 1, maxLength: QUESTION_LIMITS.questionChars }),
 	multiple: opt(bool({ description: "Let the user pick several options; needs at least 2 options. Default false." })),
 	options: opt(arr(optionSchema, { maxItems: QUESTION_LIMITS.maxOptions })),
 });
+
 const structuredOutputSchema = obj({
 	status: StringEnum(["answered", "skipped", "cancelled"]),
 	optionIds: opt(arr(str())),

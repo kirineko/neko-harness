@@ -21,6 +21,7 @@ export class RunFailureRow implements Component {
 	set(failure: WireRunFailure | undefined): void {
 		this.#failure = failure;
 	}
+
 	get visible(): boolean {
 		return this.#failure !== undefined;
 	}
@@ -32,6 +33,7 @@ export class RunFailureRow implements Component {
 		const hint = NOT_CONTINUABLE.has(failure.reason) ? "" : theme.dim(` · ${t("runFailure.hint")}`);
 		return [truncateToWidth(` ${theme.warning(`${runFailureReason(failure.reason)}${detail}`)}${hint}`, width)];
 	}
+
 	invalidate(): void {}
 }
 

@@ -22,6 +22,7 @@ import { createFakeWatchable } from "./support/fake-watchable.ts";
 
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 const newPanel = () =>
 	new PickerPanel(
 		() => {},
@@ -35,6 +36,7 @@ const user = (id: number, text: string, extra: object = {}): ChatItem => ({
 	text,
 	...extra,
 });
+
 const answer = (id: number, text: string, stopReason: string | null = "stop"): ChatItem => ({
 	type: "assistant",
 	key: `a${id}`,
@@ -45,6 +47,7 @@ const answer = (id: number, text: string, stopReason: string | null = "stop"): C
 	errorMessage: null,
 	note: null,
 });
+
 const tool = (callId: string): ChatItem => ({
 	type: "tool",
 	key: `t${callId}`,
@@ -273,6 +276,7 @@ const rewindHost = (over: Partial<RewindHost> = {}) => {
 	};
 	return { host, log };
 };
+
 const live = { dismissed: () => false, lock: () => () => {} };
 
 it("switches to the fork and puts the original text in the editor, with a notice for dropped images", async () => {

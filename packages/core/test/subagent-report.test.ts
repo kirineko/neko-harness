@@ -16,12 +16,14 @@ import { type Delegation, DelegationsDoc, installSubagentCoordinator, retractRep
 
 const view = (entries: unknown[]) =>
 	({ docs: { "pi.agent": { cwd: "/work/demo" } }, entries }) as unknown as ConversationView;
+
 const userEntry = (id: number, text: string, data: unknown) => ({
 	id,
 	kind: NekoInput.kind,
 	model: [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }],
 	data,
 });
+
 const report: SubagentReport = {
 	kind: "final",
 	agentId: "agent-7",

@@ -7,6 +7,7 @@ import { PLAN_INSTRUCTIONS } from "../src/plan-doc.ts";
 const names = (list: readonly { name: string }[] | undefined) => list?.map((item) => item.name);
 const tool = (name: string, deferred?: true) => ({ name, ...(deferred ? { deferred } : {}) }) as ToolRegistration;
 const extension = (name: string) => ({ name }) as Extension;
+
 const fakeAgent = (input: {
 	tools: Array<string | { name: string; deferred?: true }>;
 	callable?: string[];

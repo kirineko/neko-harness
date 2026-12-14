@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { WireSteerResult, WireWithdrawResult } from "../src/client/lib/contract.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -19,6 +20,7 @@ const submits: unknown[][] = [];
 let withdrawResult: WireWithdrawResult = { result: "withdrawn", text: "full original text" };
 let steerResult: WireSteerResult = { result: "steered", id: 99 };
 const steers: unknown[][] = [];
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -42,6 +44,7 @@ const { Composer } = await import("../src/client/components/composer.tsx");
 const { storeActions } = await import("../src/client/lib/store.ts");
 
 type Queued = NonNullable<import("@neko-harness/core").ChatView["queued"]>;
+
 const view = (busy: boolean, queued?: Queued) =>
 	({
 		model: "faux/faux-1",
@@ -75,9 +78,12 @@ const type = async (host: HTMLElement, text: string) => {
 	});
 	return area;
 };
+
 const button = (host: HTMLElement, label: string) =>
 	[...host.querySelectorAll("button")].find((b) => b.textContent === label || b.getAttribute("aria-label") === label)!;
+
 const send = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".btn-primary")!;
+
 const click = (el: Element) =>
 	act(async () => void el.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
 

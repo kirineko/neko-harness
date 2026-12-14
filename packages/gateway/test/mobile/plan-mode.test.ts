@@ -20,10 +20,12 @@ type SessionList = { sessions: Array<{ id: string; awaitingPlan?: boolean }> };
 
 const plan = { title: "Add flag", steps: ["Read the config", "Add the flag"], note: "Keep defaults." };
 const submitRound = () => fauxAssistantMessage([fauxToolCall("submit_plan", plan as never)], { stopReason: "toolUse" });
+
 const ok = (method: string, value: unknown) =>
 	expect(checkSchema(MOBILE_API_V1_METHODS[method]?.result as never, value)).toBe(true);
 
 let harness: MobileHarness | undefined;
+
 afterEach(async () => {
 	await harness?.close();
 	harness = undefined;

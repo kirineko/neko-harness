@@ -5,6 +5,7 @@ import type { NekoNetworkProxyInput, NekoNetworkProxyState } from "../src/client
 import { getState, storeActions } from "../src/client/lib/store.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,6 +15,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -22,13 +24,16 @@ dom.window.matchMedia ??= (() => ({
 
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
+
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } = await import(
 	"@tanstack/react-router"
 );
+
 const { NetworkSettingsPanel } = await import("../src/client/components/network-settings-panel.tsx");
 const { SettingsShell } = await import("../src/client/components/settings-shell.tsx");
 
 const SECRET = "hunter2-pa55word";
+
 const BUILTIN = ["localhost", "*.localhost", "127.0.0.0/8", "::1"].map((entry) => ({
 	entry,
 	origin: "builtin" as const,
@@ -38,6 +43,7 @@ type Overrides = Partial<Omit<NekoNetworkProxyState, "effective" | "test">> & {
 	effective?: Partial<NekoNetworkProxyState["effective"]>;
 	test?: Partial<NekoNetworkProxyState["test"]>;
 };
+
 const state = (overrides: Overrides = {}): NekoNetworkProxyState => ({
 	revision: 1,
 	mode: "system",
@@ -54,6 +60,7 @@ const state = (overrides: Overrides = {}): NekoNetworkProxyState => ({
 	},
 	test: { state: "idle", results: [], ...overrides.test },
 });
+
 const savedCustom = (hasPassword = true): NonNullable<NekoNetworkProxyState["custom"]> => ({
 	url: "http://127.0.0.1:7890",
 	username: "alice",
@@ -62,7 +69,9 @@ const savedCustom = (hasPassword = true): NonNullable<NekoNetworkProxyState["cus
 });
 
 type Props = React.ComponentProps<typeof NetworkSettingsPanel>;
+
 const noop = async () => {};
+
 const baseProps = (props: Partial<Props> = {}): Props => ({
 	state: state(),
 	ready: true,
@@ -71,6 +80,7 @@ const baseProps = (props: Partial<Props> = {}): Props => ({
 	onTest: noop,
 	...props,
 });
+
 async function mount(props: Props) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -82,15 +92,20 @@ async function mount(props: Props) {
 		unmount: () => act(async () => root.unmount()),
 	};
 }
+
 const radio = (host: HTMLElement, mode: string) =>
 	host.querySelector<HTMLInputElement>(`input[name="network-mode"][value="${mode}"]`)!;
+
 const button = (host: HTMLElement, label: string) =>
 	[...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === label)!;
+
 const byLabel = <T extends HTMLElement>(host: HTMLElement, label: string) => {
 	const found = [...host.querySelectorAll("label")].find((item) => item.textContent?.trim() === label);
 	return host.ownerDocument.getElementById(found?.htmlFor ?? "missing") as T;
 };
+
 const click = (el: HTMLElement) => act(async () => el.click());
+
 async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
 	const proto =
 		el instanceof dom.window.HTMLTextAreaElement ? dom.window.HTMLTextAreaElement : dom.window.HTMLInputElement;
@@ -100,6 +115,7 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
 		el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	});
 }
+
 const submit = (host: HTMLElement) =>
 	act(async () => {
 		host.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));

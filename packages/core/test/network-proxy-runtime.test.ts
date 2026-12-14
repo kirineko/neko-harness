@@ -11,11 +11,13 @@ const SECRET = "sekret-runtime-value";
 const model = { provider: "faux", modelId: "faux-1" };
 
 const dirs: string[] = [];
+
 const directory = () => {
 	const dir = realpathSync(mkdtempSync(join(tmpdir(), "neko-network-proxy-")));
 	dirs.push(dir);
 	return dir;
 };
+
 afterEach(() => {
 	for (const dir of dirs.splice(0)) removeDirSync(dir);
 });

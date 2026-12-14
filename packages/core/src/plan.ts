@@ -49,6 +49,7 @@ function settle(state: PlanState, item: PlanItem, status: Exclude<PlanStatus, "a
 export class PlanService {
 	readonly harness: Harness;
 	readonly #context: Context;
+
 	constructor(harness: Harness, context: Context) {
 		this.harness = harness;
 		this.#context = context;
@@ -285,8 +286,10 @@ function submitPlanTool(service: () => PlanService) {
 
 const unsafeBash = (command: string) =>
 	`Plan mode is read-only, so this command was not run (it is not on the read-only allowlist): ${command}\nUse read, find_files or search_text, run a read-only command, or ask the user. If the command is needed, put it in the plan.`;
+
 const blockedTool = (name: string) =>
 	`Plan mode is read-only: ${name} is unavailable. Research with read-only tools, then call submit_plan.`;
+
 export const blockedMcpTool = (name: string) =>
 	`Plan mode is read-only: MCP tool ${name} is not marked read-only and is unavailable. Research with read-only tools, then call submit_plan.`;
 

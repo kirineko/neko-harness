@@ -144,6 +144,7 @@ function renderAll(): void {
 
 const arg = process.argv[2];
 const modes: readonly ThemeMode[] = arg === "dark" || arg === "light" ? [arg] : ["dark", "light"];
+
 for (const mode of modes) {
 	setActiveTheme(mode);
 	console.log(`\n=== ${mode === "dark" ? "sakura-night (dark)" : "sakura-day (light)"} ===`);

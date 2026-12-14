@@ -33,8 +33,10 @@ const statusLabel = (status: Delegation["status"]): string => {
 			return t("subagent.stopped");
 	}
 };
+
 const liveStatus = (status: SubagentSummary["status"]): string =>
 	status === "idle" ? t("subagent.idle") : status === "queued" ? t("subagent.queued") : t("subagent.running");
+
 export const subagentItems = (entries: readonly Delegation[], summaries = summarizeSubagents(entries)) =>
 	summaries.map((d) => ({
 		value: d.agentId,
@@ -42,6 +44,7 @@ export const subagentItems = (entries: readonly Delegation[], summaries = summar
 		description: `${d.historyThrough !== undefined ? t("subagent.snapshot") : ""}${d.taskTitle} · ${t("subagent.rounds", { count: d.roundCount })}`,
 		rightLabel: d.approvalCount ? t("footer.approval", { count: d.approvalCount }) : liveStatus(d.status),
 	}));
+
 export class SubagentDetail implements PickerDetail {
 	get help() {
 		const canStop = this.identity
@@ -55,6 +58,7 @@ export class SubagentDetail implements PickerDetail {
 			...(canStop ? [["S", t("action.stop")] as const] : []),
 		);
 	}
+
 	#view: ChatView | undefined;
 	#entries = new Map<string, ChatItem>();
 	#components = new Map<string, Component>();
@@ -78,11 +82,13 @@ export class SubagentDetail implements PickerDetail {
 	#targetRound: number | undefined;
 	#locating = false;
 	#epoch = 0;
+
 	constructor(client: NekoGatewayConnection, taskId: number | string, panel: PickerPanel, changed: () => void) {
 		this.#service = client.subagent(taskId);
 		this.#changed = changed;
 		this.#panel = panel;
 	}
+
 	open() {
 		if (this.#active) return this;
 		this.#epoch++;
@@ -107,11 +113,13 @@ export class SubagentDetail implements PickerDetail {
 		});
 		return this;
 	}
+
 	locate(taskId: number) {
 		this.#targetRound = taskId;
 		void this.#loadTarget();
 		this.#changed();
 	}
+
 	async #loadTarget() {
 		if (this.#locating || !this.#active || this.#targetRound === undefined) return;
 		const entryId = this.#view?.rounds?.find((r) => r.taskId === this.#targetRound)?.inputEntryId;
@@ -128,6 +136,7 @@ export class SubagentDetail implements PickerDetail {
 			this.#changed();
 		}
 	}
+
 	close() {
 		this.#epoch++;
 		this.#active = false;
@@ -135,6 +144,7 @@ export class SubagentDetail implements PickerDetail {
 		this.#stop = undefined;
 		for (const image of this.#images.values()) image.setVisible(false);
 	}
+
 	async history() {
 		if (this.#loading || this.#before == null) return;
 		this.#loading = true;
@@ -155,11 +165,13 @@ export class SubagentDetail implements PickerDetail {
 			this.#changed();
 		}
 	}
+
 	scroll(delta: number) {
 		this.#offset = Math.max(0, Math.min(this.#maxOffset, this.#offset + delta));
 		this.#follow = delta > 0 && this.#offset === this.#maxOffset;
 		if (delta < 0 && this.#offset === 0) void this.history();
 	}
+
 	handleKey(data: string) {
 		if (matchesKey(data, "up")) {
 			this.scroll(-1);
@@ -202,6 +214,7 @@ export class SubagentDetail implements PickerDetail {
 		} else return false;
 		return true;
 	}
+
 	#component(item: ChatItem): Component {
 		let existing = this.#components.get(item.key);
 		if (!existing) {
@@ -222,6 +235,7 @@ export class SubagentDetail implements PickerDetail {
 		if (item.type === "tool" && existing instanceof ToolExecutionComponent) existing.sync(item);
 		return existing;
 	}
+
 	lines(width: number, height: number): readonly string[] {
 		this.#pageSize = Math.max(1, height - 1);
 		const entry = this.entry;

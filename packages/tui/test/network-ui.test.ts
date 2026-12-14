@@ -20,6 +20,7 @@ const ENTER = "\r";
 const TAB = "\t";
 const ESC = "\x1b";
 const CTRL_R = "\x12";
+
 const type = (panel: PickerPanel, text: string) => {
 	for (const char of text) panel.handleInput(char);
 };

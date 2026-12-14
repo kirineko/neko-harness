@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html lang='zh-CN'><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,21 +15,26 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
 	removeEventListener() {},
 })) as unknown as typeof dom.window.matchMedia;
+
 const dialog = dom.window.HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+
 dialog.showModal ??= function (this: HTMLDialogElement) {
 	this.setAttribute("open", "");
 };
+
 dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
 const calls = { remove: [] as string[], open: [] as string[], create: [] as (string | undefined)[] };
 let removeImpl: (path: string) => Promise<void> = async () => {};
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		createSession: async (path?: string) => {
@@ -104,16 +110,20 @@ async function setup(workspaces: string[], current: string, launchRoot: string) 
 }
 
 const panels = () => [...document.querySelectorAll<HTMLElement>("section.ws-panel")];
+
 const menuButton = (name: string) =>
 	document.querySelector<HTMLButtonElement>(
 		`button[data-workspace-menu][aria-label="${zh("sessions.workspaceActions", { name })}"]`,
 	)!;
+
 const click = (element: HTMLElement) => act(async () => element.click());
+
 /** Opens the actions menu of a workspace and returns its remove item. */
 async function removeItem(name: string) {
 	await click(menuButton(name));
 	return document.querySelector<HTMLButtonElement>("[data-workspace-remove]")!;
 }
+
 const pressEscape = () =>
 	act(async () => {
 		document
@@ -129,6 +139,7 @@ beforeEach(() => {
 	removeImpl = async () => {};
 	act(() => store.reset());
 });
+
 afterEach(async () => {
 	for (const root of mounted.splice(0)) await act(async () => root.unmount());
 	act(() => {

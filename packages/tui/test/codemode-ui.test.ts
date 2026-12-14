@@ -46,6 +46,7 @@ function fakeClient(initial: NekoCodemodeSettingsState, failing = false) {
 		},
 	};
 }
+
 const panelFor = () =>
 	new PickerPanel(
 		() => {},

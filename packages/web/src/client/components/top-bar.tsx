@@ -15,6 +15,7 @@ const PHASE_KEYS: Record<ConnPhase, PlainKey> = {
 	reconnecting: "common.reconnecting",
 	error: "common.connectionFailed",
 };
+
 export function TopBar(props: {
 	conn: ConnPhase;
 	onToggleSessions: () => void;

@@ -18,16 +18,19 @@ import { DARK_PALETTE, type ThemeSlotName } from "../src/theme/palette.ts";
 import { getActiveThemeMode, setActiveTheme, theme } from "../src/theme/slots.ts";
 
 const original = getActiveThemeMode();
+
 afterEach(() => {
 	setActiveTheme(original);
 	resetCapabilitiesCache();
 });
+
 function luminance(hex: string): number {
 	const rgb = [1, 3, 5]
 		.map((start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255)
 		.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
 	return rgb[0]! * 0.2126 + rgb[1]! * 0.7152 + rgb[2]! * 0.0722;
 }
+
 it("keeps readable text on the surfaces where components actually use it", () => {
 	const matrix: Partial<Record<ThemeSlotName, ThemeSlotName[]>> = {
 		panel: ["accent", "muted", "dim", "ok", "warning", "error", "codeFg"],

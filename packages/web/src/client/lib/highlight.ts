@@ -19,21 +19,37 @@ import yaml from "highlight.js/lib/languages/yaml";
 
 // 按需注册语言（highlight.js/lib/core），控制 bundle 体积。
 hljs.registerLanguage("bash", bash);
+
 hljs.registerLanguage("c", c);
+
 hljs.registerLanguage("cpp", cpp);
+
 hljs.registerLanguage("css", css);
+
 hljs.registerLanguage("diff", diff);
+
 hljs.registerLanguage("go", go);
+
 hljs.registerLanguage("ini", ini);
+
 hljs.registerLanguage("java", java);
+
 hljs.registerLanguage("javascript", javascript);
+
 hljs.registerLanguage("json", json);
+
 hljs.registerLanguage("markdown", markdown);
+
 hljs.registerLanguage("python", python);
+
 hljs.registerLanguage("rust", rust);
+
 hljs.registerLanguage("sql", sql);
+
 hljs.registerLanguage("typescript", typescript);
+
 hljs.registerLanguage("xml", xml);
+
 hljs.registerLanguage("yaml", yaml);
 
 // fenced code block 的语言别名归一（hljs 自带大多数别名，"shell" 除外）。

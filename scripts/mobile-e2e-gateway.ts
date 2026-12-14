@@ -38,16 +38,21 @@ function textOf(message: Message | undefined): string {
 }
 
 const address = arg("--address");
+
 if (address === undefined) {
 	console.error("用法：node --conditions=neko-source scripts/mobile-e2e-gateway.ts --address <局域网 IPv4>");
 	process.exit(2);
 }
+
 const port = Number(arg("--port") ?? 8324);
 const dir = arg("--dir") ?? join(tmpdir(), "neko-mobile-e2e");
+
 await mkdir(join(dir, "workspace"), { recursive: true });
+
 const workspace = await realpath(join(dir, "workspace"));
 
 const faux = fauxProvider({ tokensPerSecond: 60 });
+
 const respond = async (context: { messages: Message[] }, options: { signal?: AbortSignal } | undefined) => {
 	const messages = context.messages;
 	const last = messages.at(-1);
@@ -127,6 +132,7 @@ const respond = async (context: { messages: Message[] }, options: { signal?: Abo
 	}
 	return fauxAssistantMessage([fauxText(`pong: ${text}`)]);
 };
+
 faux.setResponses(Array.from({ length: 2000 }, () => respond as never));
 
 const gateway = await startGateway({
@@ -139,13 +145,16 @@ const gateway = await startGateway({
 	providers: [faux.provider],
 	onError: (error) => console.error("[gateway]", error.message),
 });
+
 const desktop = await connectNekoGateway({
 	transport: "unix",
 	socketPath: join(dir, "gateway.sock"),
 	serverId: gateway.serverId,
 });
+
 if (!(desktop.workspaces.snapshot.value?.workspaces ?? []).some((entry) => entry.path === workspace))
 	await desktop.workspaces.add({ path: workspace });
+
 await gateway.mobile.enable({ address, port });
 
 const refresh = async () => {
@@ -153,11 +162,15 @@ const refresh = async () => {
 	await writeFile(join(dir, "pairing.txt"), pairingText, { mode: 0o600 });
 	console.log(`[pairing] 已刷新，${new Date(expiresAt).toLocaleTimeString()} 过期 → ${join(dir, "pairing.txt")}`);
 };
+
 await refresh();
+
 const timer = setInterval(() => void refresh(), 90_000);
+
 console.log(`[ready] ${JSON.stringify({ state: gateway.mobile.state, dir, workspace, serverId: gateway.serverId })}`);
 
 const servePort = arg("--serve-pairing");
+
 const pairingServer =
 	servePort === undefined
 		? undefined
@@ -178,5 +191,7 @@ const shutdown = async () => {
 	await gateway.close();
 	process.exit(0);
 };
+
 process.on("SIGINT", () => void shutdown());
+
 process.on("SIGTERM", () => void shutdown());

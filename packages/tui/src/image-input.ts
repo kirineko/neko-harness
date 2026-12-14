@@ -9,6 +9,7 @@ import type { ImageFile } from "@neko-harness/core/image-transfer";
 import { t } from "./i18n/index.ts";
 
 const exec = promisify(execFile);
+
 export function imagePaths(text: string, platform: string = process.platform): string[] | null {
 	const paths: string[] = [];
 	let word = "",
@@ -36,6 +37,7 @@ export function imagePaths(text: string, platform: string = process.platform): s
 	if (word) paths.push(word);
 	return paths.length && paths.every((p) => /\.(png|jpe?g|webp)$/i.test(p)) ? paths : null;
 }
+
 /** Expands a leading `~/` (and `~\` on Windows) to the home directory. */
 export function expandHome(path: string, platform: string = process.platform): string {
 	if (path.startsWith("~/") || (platform === "win32" && path.startsWith("~\\"))) return join(homedir(), path.slice(2));
@@ -57,9 +59,11 @@ export async function readImageFile(
 	const mimeType = /\.png$/i.test(full) ? "image/png" : /\.webp$/i.test(full) ? "image/webp" : "image/jpeg";
 	return { name: basename(full), mimeType, bytes };
 }
+
 async function command(file: string, args: string[], encoding: "utf8" | "buffer" = "utf8", timeout = 2000) {
 	return (await exec(file, args, { timeout, maxBuffer: 30 * 1024 * 1024, encoding })).stdout;
 }
+
 export async function clipboard(
 	options: { platform?: string; wayland?: boolean; wsl?: boolean; command?: typeof command } = {},
 ): Promise<{ paths?: string[]; image?: ImageFile; text?: string }> {
@@ -134,6 +138,7 @@ async function windowsClipboard(run: typeof command): Promise<{ image?: ImageFil
 }
 
 let wslHost: boolean | undefined;
+
 /** Whether this process runs inside WSL; evaluated once because key handling asks on every keystroke. */
 export function runningInWsl(): boolean {
 	wslHost ??=
@@ -142,6 +147,7 @@ export function runningInWsl(): boolean {
 			/microsoft|wsl/i.test(readFileOrEmpty("/proc/version")));
 	return wslHost;
 }
+
 function readFileOrEmpty(path: string): string {
 	try {
 		return readFileSync(path, "utf8");

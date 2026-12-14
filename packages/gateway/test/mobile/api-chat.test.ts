@@ -16,15 +16,18 @@ type Snapshot = {
 	subagents: Array<{ taskId: number; agentId: string; status: string; approvalCount: number }>;
 	approvalCount: number;
 };
+
 type Attached = { subscriptionId: string; sessionId: string; snapshot: Snapshot };
 type Patch = { subscriptionId: string; upserts: Array<{ type: string; text?: string }>; status?: Snapshot };
 
 const resultOk = (method: string, value: unknown) =>
 	expect(checkSchema(MOBILE_API_V1_METHODS[method]?.result as never, value)).toBe(true);
+
 const hasAssistant = (text: string) => (params: Record<string, unknown>) =>
 	(params as Patch).upserts.some((item) => item.type === "assistant" && item.text === text);
 
 let harness: MobileHarness | undefined;
+
 afterEach(async () => {
 	await harness?.close();
 	harness = undefined;
@@ -452,13 +455,16 @@ describe("mobile adapter transport guards", () => {
 		bufferedAmount = 0;
 		sent: string[] = [];
 		closed: { code: number; reason: string } | undefined;
+
 		send(data: string) {
 			this.sent.push(data);
 		}
+
 		close(code: number, reason: string) {
 			this.closed = { code, reason };
 			this.emit("close");
 		}
+
 		terminate() {
 			this.emit("close");
 		}

@@ -14,6 +14,7 @@ import {
 } from "../src/interactions.ts";
 
 const item = (id: string, text = "t", status = "pending") => ({ id, text, status });
+
 const bad = (fn: () => unknown, pattern?: RegExp) => {
 	let error: unknown;
 	try {

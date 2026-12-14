@@ -19,9 +19,12 @@ const alive = (pid: number) => {
 		return false;
 	}
 };
+
 const quoteShell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
 /** Forward slashes so Git Bash does not treat a quoted Windows path as literal backslashes. */
 const shellPath = (value: string) => quoteShell(value.replaceAll("\\", "/"));
+
 /** A shell command that prints the OS pid of a grandchild, then waits.
  * Git Bash's `$!` is an MSYS pid, so `process.kill` cannot see that process on Windows.
  */
@@ -34,6 +37,7 @@ const hangingTreeCommand = (): string => {
 	].join("");
 	return `${shellPath(process.execPath)} -e ${quoteShell(script)}`;
 };
+
 const until = async (check: () => boolean | Promise<boolean>, ms = 15000) => {
 	const end = Date.now() + ms;
 	while (Date.now() < end) {
@@ -42,11 +46,13 @@ const until = async (check: () => boolean | Promise<boolean>, ms = 15000) => {
 	}
 	throw new Error("timed out");
 };
+
 const call = (...inputs: Parameters<typeof fauxToolCall>[1][]) =>
 	fauxAssistantMessage(
 		inputs.map((input) => fauxToolCall("job", input)),
 		{ stopReason: "toolUse" },
 	);
+
 const answer = (text: string) => fauxAssistantMessage([fauxText(text)]);
 
 async function open(
@@ -68,9 +74,12 @@ async function open(
 
 const entries = async (runtime: NekoRuntime) =>
 	(await runtime.root.conversation.entries({}, 200, undefined, runtime.context)).items;
+
 const jobReportOf = (entry: { data?: unknown }) => (entry.data as { jobReport?: unknown } | undefined)?.jobReport;
+
 const reports = async (runtime: NekoRuntime) =>
 	(await entries(runtime)).filter((entry) => entry.kind === NekoInput.kind && jobReportOf(entry));
+
 const toolTexts = async (runtime: NekoRuntime) =>
 	(await entries(runtime))
 		.filter((entry) => entry.model?.[0]?.role === "toolResult")

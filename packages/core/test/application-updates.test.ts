@@ -22,6 +22,7 @@ const state: UpdateState = {
 	checkedAt: 1,
 	checkState: "ok",
 };
+
 it("distinguishes install, running services, page and unknown versions", () => {
 	expect(RUNNING_VERSION).toBe("development");
 	for (const v of ["1.2.3-beta", "01.2.3", "1.2", "9999999999999999999.0.0", undefined])
@@ -62,6 +63,7 @@ it("distinguishes install, running services, page and unknown versions", () => {
 	);
 	expect(updateAction({ gateway: null, frontend: "development", installed: null })).toBe("none");
 });
+
 it("checks cached registry independently of changed installed files, coalesces and handles failure", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-updates-"));
 	try {
@@ -119,6 +121,7 @@ it("checks cached registry independently of changed installed files, coalesces a
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("rejects malformed, oversized and stalled registry responses and corrupt caches", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-updates-"));
 	try {

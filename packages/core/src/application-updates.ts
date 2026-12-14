@@ -24,6 +24,7 @@ async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 export const INSTALL_MANIFEST = stableVersion(RUNNING_VERSION)
 	? fileURLToPath(new URL("../package.json", import.meta.url))
 	: undefined;
+
 export async function installedVersion(manifest = INSTALL_MANIFEST): Promise<string | null> {
 	if (!manifest) return null;
 	try {
@@ -33,6 +34,7 @@ export async function installedVersion(manifest = INSTALL_MANIFEST): Promise<str
 		return null;
 	}
 }
+
 export type UpdateCheckerOptions = {
 	runningVersion?: string;
 	protocolVersion?: number;
@@ -42,6 +44,7 @@ export type UpdateCheckerOptions = {
 	now?: () => number;
 	timeoutMs?: number;
 };
+
 /** Host only. Local install polling is independent of the daily registry cache. */
 export class UpdateChecker {
 	readonly #options: UpdateCheckerOptions;
@@ -51,6 +54,7 @@ export class UpdateChecker {
 	#closed = false;
 	#retryAt = 0;
 	state: UpdateState;
+
 	constructor(options: UpdateCheckerOptions = {}) {
 		this.#options = options;
 		const runningVersion = options.runningVersion ?? RUNNING_VERSION;
@@ -63,10 +67,12 @@ export class UpdateChecker {
 			checkState: stableVersion(runningVersion) ? "unknown" : "development",
 		};
 	}
+
 	async local(): Promise<UpdateState> {
 		this.state = { ...this.state, installedVersion: await installedVersion(this.#options.manifest) };
 		return this.state;
 	}
+
 	async check(force = false): Promise<UpdateState> {
 		if (this.#closed) return this.state;
 		if (this.#work) return this.#work;
@@ -75,9 +81,11 @@ export class UpdateChecker {
 		});
 		return this.#work;
 	}
+
 	get #cachePath() {
 		return this.#options.cachePath ?? join(homedir(), ".neko", "update-check.json");
 	}
+
 	async #check(force: boolean): Promise<UpdateState> {
 		await this.local();
 		if (!stableVersion(this.state.runningVersion)) return this.state;
@@ -158,6 +166,7 @@ export class UpdateChecker {
 		}
 		return this.state;
 	}
+
 	close() {
 		this.#closed = true;
 		this.#controller.abort();

@@ -20,18 +20,23 @@ class HeldLink implements Link {
 	private receiver?: (bytes: Uint8Array) => void;
 	frames: Uint8Array[] = [];
 	hold = true;
+
 	constructor(link: Link) {
 		this.link = link;
 	}
+
 	send(bytes: Uint8Array) {
 		this.link.send(bytes);
 	}
+
 	onClose(handler: () => void) {
 		this.link.onClose(handler);
 	}
+
 	close() {
 		this.link.close();
 	}
+
 	onMessage(handler: (bytes: Uint8Array) => void) {
 		this.receiver = handler;
 		this.link.onMessage((bytes) => {
@@ -39,6 +44,7 @@ class HeldLink implements Link {
 			else handler(bytes);
 		});
 	}
+
 	flush() {
 		this.hold = false;
 		for (const frame of this.frames.splice(0)) this.receiver!(frame);

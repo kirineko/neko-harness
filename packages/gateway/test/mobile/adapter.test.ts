@@ -125,9 +125,11 @@ async function connectPaired(port: number, device: { deviceId: string; credentia
 }
 
 let dir: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-adapter-"));
 });
+
 afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });

@@ -6,12 +6,14 @@ import { classifyNetworkError } from "./network-proxy-error.ts";
 import { routeFor } from "./network-proxy-plan.ts";
 
 export type QuotaWindow = { durationMs: number | null; remainingPercent: number; resetAt?: number };
+
 export type ModelQuota =
 	| { kind: "subscription"; windows: QuotaWindow[]; plan?: string }
 	| { kind: "usd"; limit: number | null; remaining: number | null; used?: number };
 
 type Authorization = NonNullable<Awaited<ReturnType<ModelAuth["quotaAuthorization"]>>>;
 export type Parser = (body: unknown) => ModelQuota | undefined;
+
 export type QuotaResult =
 	| { status: "ok"; quota: ModelQuota }
 	| { status: "disabled" | "invalid" | "obsolete" }

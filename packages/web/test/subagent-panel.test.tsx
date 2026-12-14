@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -14,7 +15,9 @@ Object.assign(globalThis, {
 	FormData: dom.window.FormData,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 Object.assign(dom.window.HTMLElement.prototype, { scrollTo() {}, scrollIntoView() {} });
+
 Object.assign(dom.window, {
 	matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 });
@@ -40,6 +43,7 @@ const entry: SubagentSummary = {
 	approvalCount: 0,
 	createdAt: 0,
 };
+
 const round = {
 	taskId: 7,
 	status: "completed",
@@ -49,6 +53,7 @@ const round = {
 	endedAt: 47_000,
 	progress: [{ id: 1, text: "Ran the tests" }],
 };
+
 const job = {
 	jobId: "job-2",
 	roundId: 7,
@@ -64,6 +69,7 @@ const job = {
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+
 beforeEach(() => {
 	localStorage.clear();
 	document.body.innerHTML = "";
@@ -92,6 +98,7 @@ beforeEach(() => {
 	storeActions.setSession("parent-session");
 	storeActions.setView(chatView({ busy: false, jobs: [job] as never }));
 });
+
 afterEach(async () => {
 	await act(async () => root.unmount());
 	vi.restoreAllMocks();
@@ -110,6 +117,7 @@ async function mount() {
 		),
 	);
 }
+
 const toggle = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 const byText = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text))!;
 
@@ -218,6 +226,7 @@ it("keeps a newer draft when an earlier send completes", async () => {
 });
 
 const waitingSection = () => host.querySelector("section[aria-label='待送达的补充指令']");
+
 const pushChild = (queued: unknown[]) => {
 	const running = { ...round, status: "running", endedAt: null };
 	const listeners: ((value: unknown) => void)[] = [];
@@ -238,6 +247,7 @@ const pushChild = (queued: unknown[]) => {
 		for (const listener of listeners) listener({ ...chatView({ busy: true }), rounds: [running], queued: next });
 	};
 };
+
 const render = (extra: Partial<SubagentSummary> = {}) =>
 	act(async () =>
 		root.render(

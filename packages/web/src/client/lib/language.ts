@@ -9,7 +9,9 @@ import { useSyncExternalStore } from "react";
 export const LANGUAGE_KEY = "neko.language";
 
 export const LANGUAGES = ["zh", "en"] as const;
+
 export type Language = (typeof LANGUAGES)[number];
+
 export const DEFAULT_LANGUAGE: Language = "zh";
 
 /** `<html lang>` 取值。 */

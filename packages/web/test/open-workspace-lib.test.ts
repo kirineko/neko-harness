@@ -16,9 +16,11 @@ const targets: OpenTargetInfo[] = [
 ];
 
 const realFetch = globalThis.fetch;
+
 afterEach(() => {
 	globalThis.fetch = realFetch;
 });
+
 const stubFetch = (handler: (input: string, init?: RequestInit) => Response | Promise<Response>) => {
 	globalThis.fetch = ((input: string, init?: RequestInit) => Promise.resolve(handler(input, init))) as typeof fetch;
 };

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { classifyNetworkError } from "../src/network-proxy-error.ts";
 
 const coded = (code: string, name = "Error", message = "x"): Error => Object.assign(new Error(message), { name, code });
+
 const wrapped = (cause: unknown): Error => {
 	const error = new TypeError("fetch failed");
 	error.cause = cause;

@@ -12,7 +12,9 @@ import { weekStart } from "./session-groups.ts";
 export const WORKSPACE_FILTER_KEY = "neko.workspaceFilter";
 
 export const WORKSPACE_FILTERS = ["all", "recent", "current"] as const;
+
 export type WorkspaceFilter = (typeof WORKSPACE_FILTERS)[number];
+
 export const DEFAULT_WORKSPACE_FILTER: WorkspaceFilter = "all";
 
 export function parseWorkspaceFilter(raw: unknown): WorkspaceFilter {
@@ -57,6 +59,7 @@ export function applyWorkspaceFilter<T extends WorkspaceLike>(
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
 type StoreOptions = {
 	storage?: StorageLike;
 	target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
@@ -123,6 +126,7 @@ export function createWorkspaceFilterStore(options: StoreOptions = {}) {
 export type WorkspaceFilterStore = ReturnType<typeof createWorkspaceFilterStore>;
 
 let shared: WorkspaceFilterStore | undefined;
+
 export function workspaceFilterStore(): WorkspaceFilterStore {
 	shared ??= createWorkspaceFilterStore();
 	return shared;

@@ -14,6 +14,7 @@ import { theme } from "../theme/index.ts";
 
 let active = 0;
 const queue: (() => void)[] = [];
+
 async function bounded<T>(work: () => Promise<T>): Promise<T> {
 	if (active >= 2) await new Promise<void>((r) => queue.push(r));
 	else active++;
@@ -25,6 +26,7 @@ async function bounded<T>(work: () => Promise<T>): Promise<T> {
 		else active--;
 	}
 }
+
 /** Only visible images retain decoded previews; Pi handles the terminal graphics protocol. */
 export class HistoryImage implements Component {
 	#component: Component | undefined;
@@ -34,11 +36,13 @@ export class HistoryImage implements Component {
 	private image: ChatImage;
 	private load: () => Promise<ImageFile>;
 	private changed: () => void;
+
 	constructor(image: ChatImage, load: () => Promise<ImageFile>, changed: () => void) {
 		this.image = image;
 		this.load = load;
 		this.changed = changed;
 	}
+
 	get #fallback(): Text {
 		const { name, mimeType, width, height } = this.image;
 		return new Text(
@@ -49,22 +53,27 @@ export class HistoryImage implements Component {
 			0,
 		);
 	}
+
 	updateInfo(image: ChatImage) {
 		this.image = image;
 	}
+
 	setVisible(value: boolean) {
 		if (value && !this.#visible) this.#failed = false;
 		this.#visible = value;
 		if (!value) this.#component = undefined;
 	}
+
 	invalidate() {
 		this.#component?.invalidate();
 	}
+
 	measure(width: number): readonly string[] {
 		const lines = [...this.#fallback.render(width)];
 		if (getCapabilities().images) while (lines.length < 8) lines.push("");
 		return lines;
 	}
+
 	render(width: number): readonly string[] {
 		if (this.#visible && !this.#started && !this.#component && !this.#failed && getCapabilities().images) {
 			this.#started = true;
@@ -93,14 +102,17 @@ export class HistoryImage implements Component {
 		return lines;
 	}
 }
+
 export class ImageTranscript extends Container {
 	private scroll: () => ScrollView | undefined;
 	#itemCount = 0;
 	readonly #itemSpacers = new Map<Component, Spacer>();
+
 	constructor(scroll: () => ScrollView | undefined) {
 		super();
 		this.scroll = scroll;
 	}
+
 	/**
 	 * 顶层条目(user/assistant/tool/system/流式块):条目间固定 1 空行,首条除外。
 	 * 图片等依附于条目的内容仍用 addChild,不产生间距。
@@ -114,6 +126,7 @@ export class ImageTranscript extends Container {
 		this.addChild(component);
 		this.#itemCount++;
 	}
+
 	/** 移除条目及其前导空行(流式块让位给正式条目时不遗留孤儿 Spacer)。 */
 	removeItem(component: Component): void {
 		const spacer = this.#itemSpacers.get(component);
@@ -126,15 +139,18 @@ export class ImageTranscript extends Container {
 			this.#itemCount--;
 		}
 	}
+
 	get itemCount(): number {
 		return this.#itemCount;
 	}
+
 	override clear() {
 		for (const child of this.children) if (child instanceof HistoryImage) child.setVisible(false);
 		this.#itemCount = 0;
 		this.#itemSpacers.clear();
 		super.clear();
 	}
+
 	override render(width: number): readonly string[] {
 		const scroll = this.scroll();
 		const top = scroll?.scrollTop ?? 0;

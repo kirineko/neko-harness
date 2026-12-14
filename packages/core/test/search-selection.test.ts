@@ -15,6 +15,7 @@ import { createTavilyProvider } from "../src/web-search/tavily.ts";
 
 const api = undefined as never;
 const dirs: string[] = [];
+
 afterEach(async () => {
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });

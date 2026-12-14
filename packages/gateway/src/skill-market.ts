@@ -44,6 +44,7 @@ export type SkillMarketErrorCode =
 
 export class SkillMarketError extends Error {
 	readonly code: SkillMarketErrorCode;
+
 	constructor(code: SkillMarketErrorCode, message: string) {
 		super(message);
 		this.name = "SkillMarketError";

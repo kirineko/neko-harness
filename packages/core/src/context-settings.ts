@@ -106,6 +106,7 @@ export const emptySavedContextSettings = (): SavedContextSettings => ({
 });
 
 type Field = ContextFieldLimit;
+
 const SCHEMA = CONTEXT_FIELD_LIMITS;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

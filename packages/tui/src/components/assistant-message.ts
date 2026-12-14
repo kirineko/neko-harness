@@ -22,6 +22,7 @@ export class AssistantMessageComponent extends Container {
 	#lastContent: AssistantContent | undefined;
 	#isStreaming = false;
 	#thinkingExpanded = false;
+
 	/** 最近一次 render 的宽度:驱动代码块底色铺满(经 getMarkdownTheme 闭包读取)。 */
 	#renderWidth = 80;
 

@@ -78,6 +78,7 @@ export class GatewayIdentityError extends Error {
 		this.name = "GatewayIdentityError";
 	}
 }
+
 /** Verifies from the gateway's own application info that it is the expected server before anything else is sent to it. */
 export async function assertGatewayIdentity(host: Host, serverId: string, signal?: AbortSignal): Promise<void> {
 	const ctx = signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT;
@@ -88,7 +89,9 @@ export async function assertGatewayIdentity(host: Host, serverId: string, signal
 		application.release();
 	}
 }
+
 export const JOBS_UNSUPPORTED = "This gateway does not support background jobs. Restart the gateway to enable them.";
+
 export type JobsClient = {
 	/** False for a gateway built before background jobs: the view carries no `jobs` field at all. */
 	readonly supported: boolean;
@@ -97,6 +100,7 @@ export type JobsClient = {
 	output(jobId: string, since?: number): Promise<WireJobOutput>;
 	stop(jobId: string): Promise<WireJobSummary>;
 };
+
 /** Capability-probed access to a chat's background jobs; an old gateway degrades instead of failing. */
 export function jobsClient(chat: NekoChat): JobsClient {
 	const supported = () => safeValue(chat.view)?.jobs !== undefined;
@@ -118,8 +122,10 @@ export function jobsClient(chat: NekoChat): JobsClient {
 		},
 	};
 }
+
 export const QUEUE_UNSUPPORTED =
 	"This gateway does not support queued message controls. Restart the gateway to enable them.";
+
 export type QueueClient = {
 	/** False for a gateway built before queue visibility: the view carries no `queued` field at all. */
 	readonly supported: boolean;
@@ -129,6 +135,7 @@ export type QueueClient = {
 	steer(id: number): Promise<WireSteerResult>;
 	withdraw(id: number): Promise<WireWithdrawResult>;
 };
+
 /** Capability-probed access to a chat's queued inputs; an old gateway degrades instead of failing. */
 export function queueClient(chat: NekoChat): QueueClient {
 	const supported = () => safeValue(chat.view)?.queued !== undefined;
@@ -147,14 +154,18 @@ export function queueClient(chat: NekoChat): QueueClient {
 		},
 	};
 }
+
 export const TODOS_UNSUPPORTED = "This gateway does not support todos. Restart the gateway to enable them.";
+
 export type TodosClient = {
 	/** False for a gateway built before todos: the view carries no `todos` field at all. */
 	readonly supported: boolean;
 	/** The current list; empty when unsupported. */
 	list(): WireTodoList;
 };
+
 const NO_TODOS: WireTodoList = { revision: 0, items: [] };
+
 /** Capability-probed read access to a chat's todo list; users never write it. */
 export function todosClient(chat: NekoChat): TodosClient {
 	return {
@@ -164,7 +175,9 @@ export function todosClient(chat: NekoChat): TodosClient {
 		list: () => safeValue(chat.view)?.todos ?? NO_TODOS,
 	};
 }
+
 export const QUESTIONS_UNSUPPORTED = "This gateway does not support questions. Restart the gateway to enable them.";
+
 export type QuestionsClient = {
 	/** False for a gateway built before ask_user: the view carries no `questions` field at all. */
 	readonly supported: boolean;
@@ -176,7 +189,9 @@ export type QuestionsClient = {
 	/** Answer or skip; resolves to the saved record, which is the first valid decision and may not be this one. */
 	respond(input: { id: number; version: string; response: WireQuestionResponse }): Promise<WireQuestionRecord>;
 };
+
 const NO_QUESTIONS: WireQuestionList = { revision: 0, pending: [] };
+
 /** Capability-probed access to a chat's open questions; an old gateway degrades instead of failing. */
 export function questionsClient(chat: NekoChat): QuestionsClient {
 	const list = () => safeValue(chat.view)?.questions ?? NO_QUESTIONS;
@@ -199,7 +214,9 @@ export function questionsClient(chat: NekoChat): QuestionsClient {
 		},
 	};
 }
+
 export const PLAN_UNSUPPORTED = "This gateway does not support plan mode. Restart the gateway to enable it.";
+
 export type PlanClient = {
 	/** False for a gateway built before plan mode: the view carries no `plan` field at all. */
 	readonly supported: boolean;
@@ -211,6 +228,7 @@ export type PlanClient = {
 	/** Enter or leave plan mode; rejected while the session is running. */
 	setMode(mode: "normal" | "plan"): Promise<WirePlanView>;
 };
+
 /** Capability-probed access to a chat's plan mode; an old gateway degrades instead of failing. */
 export function planClient(chat: NekoChat): PlanClient {
 	const supported = () => safeValue(chat.view)?.plan !== undefined;
@@ -233,7 +251,9 @@ export function planClient(chat: NekoChat): PlanClient {
 		},
 	};
 }
+
 export const CONTINUE_UNSUPPORTED = "This gateway cannot continue a run. Restart the gateway to enable it.";
+
 export type ContinueClient = {
 	/** False for a gateway built before "continue": the view carries no `continuable` marker. */
 	readonly supported: boolean;
@@ -242,6 +262,7 @@ export type ContinueClient = {
 	/** Run again on the context as it is; rejects with `CONTINUE_BUSY` / `CONTINUE_UNAVAILABLE` from the gateway. */
 	continueRun(): Promise<void>;
 };
+
 /** Capability-probed access to a chat's run failure and "continue"; an old gateway degrades instead of failing. */
 export function continueClient(chat: NekoChat): ContinueClient {
 	const supported = () => safeValue(chat.view)?.continuable === true;
@@ -256,8 +277,10 @@ export function continueClient(chat: NekoChat): ContinueClient {
 		},
 	};
 }
+
 export const WORKSPACE_UNSUPPORTED =
 	"This gateway does not support the workspace browser. Restart the gateway to enable it.";
+
 export const GIT_UNSUPPORTED =
 	"This gateway does not support workspace Git controls. Restart the gateway to enable them.";
 
@@ -489,6 +512,7 @@ export type NekoGatewayConnection = {
 	detach(): Promise<void>;
 	close(): Promise<void>;
 };
+
 export function createGatewayConnection(
 	link: Link,
 	serverId: string,

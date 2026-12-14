@@ -4,10 +4,13 @@
  */
 
 export const PERMISSION_MODES = ["ask", "auto-edit", "yolo"] as const;
+
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "yolo";
 
 export const APPROVAL_DECISIONS = ["allow_once", "allow_session", "allow_always", "deny"] as const;
+
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
 
 export const APPROVAL_RISKS = [
@@ -16,9 +19,11 @@ export const APPROVAL_RISKS = [
 	"destructive_command",
 	"mcp_destructive",
 ] as const;
+
 export type ApprovalRisk = (typeof APPROVAL_RISKS)[number];
 
 export const PERMISSION_RULE_TOOLS = ["bash", "job", "edit", "write", "mcp"] as const;
+
 export type PermissionRuleTool = (typeof PERMISSION_RULE_TOOLS)[number];
 
 export type PermissionRuleListKind = "allow" | "deny";

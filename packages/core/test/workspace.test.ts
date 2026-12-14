@@ -11,15 +11,19 @@ import { createNekoRuntime, normalizeWorkspace, projectChatView } from "../src/i
 import { SessionMetadataDoc } from "../src/session-metadata.ts";
 
 const dirs: string[] = [];
+
 function directory() {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-workspace-")));
 	dirs.push(d);
 	return d;
 }
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 const model = { provider: "faux", modelId: "faux-1" };
+
 it("normalizes paths without promoting subdirectories; rejects invalid directories", () => {
 	const a = directory();
 	mkdirSync(join(a, "sub"));
@@ -31,6 +35,7 @@ it("normalizes paths without promoting subdirectories; rejects invalid directori
 	expect(() => normalizeWorkspace(join(a, "missing"))).toThrow("Workspace");
 	expect(() => normalizeWorkspace(join(a, "file"))).toThrow("Workspace");
 });
+
 it("persists workspaces and activity, forks empty and populated sessions, and executes tools after reopen", async () => {
 	const a = directory(),
 		b = directory();
@@ -97,6 +102,7 @@ it("persists workspaces and activity, forks empty and populated sessions, and ex
 		await runtime.close();
 	}
 }, 30000);
+
 it("rejects old storage without deleting it, and never rebinds a missing saved directory", async () => {
 	const a = directory(),
 		b = directory();

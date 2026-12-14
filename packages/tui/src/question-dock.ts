@@ -30,9 +30,11 @@ import { style, theme } from "./theme/index.ts";
 
 /** The expanded panel never takes more rows than this; the layout may grant fewer. */
 export const QUESTION_MAX_ROWS = 14;
+
 /** Header, one body row, one list row, note row, status row and hints: below this the panel cannot be operated. */
 export const QUESTION_MIN_ROWS = 6;
 export const skipLabel = (): string => t("question.skip");
+
 /** Key that opens or closes the panel; chosen to be free in the editor, the pickers and the queue/agents keys. */
 export const QUESTION_KEY = "ctrl+o";
 
@@ -70,6 +72,7 @@ type State = { draft: QuestionDraft; cursor: number; zone: Zone; input: Input; l
 type Note = { text: string; tone: "error" | "warn" };
 type Entry = { key: string; id: number; version: string; preview: string };
 type Settled = { record: WireQuestionRecord; mine: boolean };
+
 type Mode =
 	| { kind: "form"; record: WireQuestionRecord; state: State }
 	| { kind: "info"; text: string; tone: "ok" | "warn" | "dim" | "error"; retry?: boolean };
@@ -157,25 +160,31 @@ export class QuestionDock implements Component, Focusable {
 	get open(): boolean {
 		return this.#open;
 	}
+
 	get focused(): boolean {
 		return this.#focused;
 	}
+
 	set focused(value: boolean) {
 		this.#focused = value;
 		this.#syncFocus();
 	}
+
 	/** Whether the gateway reports questions at all (an old gateway does not). */
 	get supported(): boolean {
 		return this.#supported;
 	}
+
 	/** There is something to show: the prompt bar, or the panel with its current question. */
 	get visible(): boolean {
 		return this.#supported && this.#entries().length > 0;
 	}
+
 	/** Questions waiting for an answer in the active session. */
 	get pendingCount(): number {
 		return this.#entries().filter((entry) => entry.key !== this.#tomb?.key).length;
 	}
+
 	get canExpand(): boolean {
 		return this.height >= QUESTION_MIN_ROWS;
 	}
@@ -191,11 +200,13 @@ export class QuestionDock implements Component, Focusable {
 		this.#shown = undefined;
 		this.#tomb = undefined;
 	}
+
 	/** The gateway link is gone: answers cannot be sent, and nothing is resent after a reconnect. */
 	setOnline(online: boolean): void {
 		this.#online = online;
 		this.#opts.changed();
 	}
+
 	dispose(): void {
 		this.closePanel();
 		this.#client = undefined;
@@ -232,6 +243,7 @@ export class QuestionDock implements Component, Focusable {
 		this.#shown = first;
 		return this.openPanel();
 	}
+
 	openPanel(): boolean {
 		if (!this.visible) return false;
 		if (this.#open) return true;
@@ -244,6 +256,7 @@ export class QuestionDock implements Component, Focusable {
 		this.#opts.changed();
 		return true;
 	}
+
 	closePanel(): void {
 		if (!this.#open) return;
 		this.#open = false;
@@ -256,6 +269,7 @@ export class QuestionDock implements Component, Focusable {
 		this.#opts.opened?.(false);
 		this.#opts.changed();
 	}
+
 	toggle(): boolean {
 		if (this.#open) {
 			this.closePanel();
@@ -263,10 +277,12 @@ export class QuestionDock implements Component, Focusable {
 		}
 		return this.openPanel();
 	}
+
 	/** Auto-repeat of the Esc that just closed the panel must not fall through and stop the run. */
 	swallowEscRepeat(data: string): boolean {
 		return isKeyRepeat(data) && matchesKey(data, "escape") && this.#now() - this.#closedAt < 400;
 	}
+
 	#now(): number {
 		return this.#opts.now?.() ?? Date.now();
 	}

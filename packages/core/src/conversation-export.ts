@@ -26,11 +26,13 @@ export type ExportFormat = "markdown" | "html" | "json";
 export type ExportExtension = "md" | "html" | "json";
 
 export const EXPORT_EXTENSIONS: Record<ExportFormat, ExportExtension> = { markdown: "md", html: "html", json: "json" };
+
 const MIME_TYPES: Record<ExportFormat, string> = {
 	markdown: "text/markdown;charset=utf-8",
 	html: "text/html;charset=utf-8",
 	json: "application/json;charset=utf-8",
 };
+
 const MAX_FILE_TITLE_CHARS = 60;
 
 export type ExportResult = {
@@ -104,6 +106,7 @@ function block(content: string, language = ""): string {
 	const marks = "`".repeat(Math.max(3, longest + 1));
 	return `${marks}${language}\n${content}\n${marks}`;
 }
+
 const escapeInline = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 function exportMarkdown(source: ExportSource, options: ExportOptions): string {

@@ -16,6 +16,7 @@ const SECRET = "gateway-pa55-secret";
 const waitFor = (predicate: () => boolean) => wait(predicate, "network proxy synchronization");
 
 const cleanups: Array<() => Promise<void> | void> = [];
+
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });

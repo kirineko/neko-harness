@@ -187,6 +187,7 @@ export async function main(argv: readonly string[]): Promise<void> {
 }
 
 const isMain = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+
 if (isMain) {
 	try {
 		await main(process.argv.slice(2));

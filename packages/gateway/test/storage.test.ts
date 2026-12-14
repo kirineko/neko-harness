@@ -41,6 +41,7 @@ async function setup(storage: "sqlite" | "memory" = "sqlite") {
 		},
 	};
 }
+
 it("keeps optional storage out of handshake and rejects memory storage", async ({ onTestFinished }) => {
 	const store = await setup("memory");
 	onTestFinished(store.close);
@@ -48,6 +49,7 @@ it("keeps optional storage out of handshake and rejects memory storage", async (
 	await expect(client.storage.summary()).rejects.toThrow();
 	expect(await client.models.list()).toBeDefined();
 });
+
 it("binds previews to a connection, time and revision", async ({ onTestFinished }) => {
 	const store = await setup();
 	onTestFinished(store.close);
@@ -69,6 +71,7 @@ it("binds previews to a connection, time and revision", async ({ onTestFinished 
 	await expect(a.storage.purge({ token: next.token })).rejects.toThrow();
 	expect(await store.gateway.runtime.listConversations()).toHaveLength(2);
 });
+
 it("invalidates another client's cached storage list immediately after restore", async ({ onTestFinished }) => {
 	const store = await setup();
 	onTestFinished(store.close);
@@ -85,6 +88,7 @@ it("invalidates another client's cached storage list immediately after restore",
 	expect(fresh.groups[0]?.archived).toBe(0);
 	expect((await b.storage.list({ revision: fresh.revision, archived: true })).total).toBe(0);
 });
+
 it("broadcasts restore, rejects stale handles and reloads the directory after maintenance", async ({
 	onTestFinished,
 }) => {

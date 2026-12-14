@@ -12,16 +12,21 @@ import { listDelegations } from "../src/subagents.ts";
 
 const model = { provider: "faux", modelId: "faux-1" };
 const dirs: string[] = [];
+
 const directory = () => {
 	const d = realpathSync(mkdtempSync(join(tmpdir(), "neko-codemode-changes-")));
 	dirs.push(d);
 	return d;
 };
+
 afterEach(() => {
 	for (const d of dirs.splice(0)) removeDirSync(d);
 });
+
 type Args = Parameters<typeof fauxToolCall>[1];
+
 const call = (name: string, args: Args) => fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+
 const open = (faux: ReturnType<typeof fauxProvider>, cwd: string, mode: "on" | "only" = "on") =>
 	createNekoRuntime({ storage: "memory", providers: [faux.provider], model, cwd, codemodeSettings: { mode } });
 
@@ -32,6 +37,7 @@ const assistant = (id: number, callId: string, name: string) =>
 		kind: "pi.assistant",
 		model: [{ role: "assistant", content: [{ type: "toolCall", id: callId, name, arguments: {} }] }],
 	}) as never;
+
 const toolResult = (id: number, callId: string) =>
 	({
 		id,
@@ -39,6 +45,7 @@ const toolResult = (id: number, callId: string) =>
 		kind: "pi.tool-result",
 		model: [{ role: "toolResult", toolCallId: callId, toolName: "codemode", content: [], isError: false }],
 	}) as never;
+
 const nestedState = (...changes: Partial<NestedChange>[]): NestedChangesState => {
 	const state: NestedChangesState = { total: 0, dropped: false, items: [] };
 	for (const [index, change] of changes.entries())

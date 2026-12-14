@@ -83,6 +83,7 @@ it.skipIf(IS_WINDOWS)(
 		}
 	},
 );
+
 it("shares independent workspace additions over Unix and WS and keeps them after archive", async () => {
 	const target = await makeGateway();
 	const unix = await connectTestClient(target);

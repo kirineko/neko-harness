@@ -9,6 +9,7 @@ export type KeyResolver = () => Promise<string | undefined>;
 /** Only deliberate, sanitized errors may enter a persistent tool result. */
 export class WebToolError extends Error {
 	readonly status: number | undefined;
+
 	constructor(message: string, status?: number) {
 		super(message);
 		this.status = status;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -20,6 +21,7 @@ const { OpenWorkspaceMenu } = await import("../src/client/components/open-worksp
 const { storeActions, getState } = await import("../src/client/lib/store.ts");
 
 type Target = { id: string; label: string; available: boolean; reason?: string };
+
 let targets: Target[];
 let sessionStatus: number;
 let openResult: { status: number; body: unknown };
@@ -53,6 +55,7 @@ beforeEach(() => {
 });
 
 const mounted: { unmount(): void }[] = [];
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of mounted.splice(0)) root.unmount();
@@ -63,6 +66,7 @@ afterEach(async () => {
 });
 
 const flush = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
 async function mount(ready = true) {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -72,10 +76,12 @@ async function mount(ready = true) {
 	await flush();
 	return host;
 }
+
 const click = async (el: Element | null | undefined) => {
 	await act(async () => void (el as HTMLElement).click());
 	await flush();
 };
+
 const main = (host: ParentNode) => host.querySelector<HTMLButtonElement>(".open-main");
 const more = (host: ParentNode) => host.querySelector<HTMLButtonElement>(".open-more");
 const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .chrome-row')];

@@ -14,6 +14,7 @@ export type StoredSession = {
 	/** Direct forks of this session. It cannot be deleted unless they go with it. */
 	forks: number;
 };
+
 export type StorageQuery = {
 	path?: string;
 	search?: string;
@@ -22,6 +23,7 @@ export type StorageQuery = {
 	order?: "bytes" | "activity";
 	offset?: number;
 };
+
 export type StorageGroup = {
 	path: string;
 	removed: boolean;
@@ -30,6 +32,7 @@ export type StorageGroup = {
 	archived: number;
 	bytes: number;
 };
+
 export type StorageSummary = {
 	files: ReturnType<typeof fileSizes>;
 	free: number;
@@ -37,7 +40,9 @@ export type StorageSummary = {
 	time: number;
 	groups: StorageGroup[];
 };
+
 type Snapshot = { summary: StorageSummary; items: StoredSession[] };
+
 export function matching(items: StoredSession[], q: StorageQuery) {
 	const search = q.search?.trim().toLowerCase();
 	return items
@@ -56,10 +61,12 @@ export class SessionStorage {
 	readonly path: string;
 	#current: Snapshot | undefined;
 	#pending: Promise<Snapshot> | undefined;
+
 	constructor(runtime: NekoRuntime, path: string) {
 		this.runtime = runtime;
 		this.path = path;
 	}
+
 	async #read(): Promise<Snapshot> {
 		const [scan, workspaces, sessions] = await Promise.all([
 			scanUsage(this.path),
@@ -115,10 +122,12 @@ export class SessionStorage {
 			},
 		};
 	}
+
 	invalidate() {
 		this.#current = undefined;
 		this.#pending = undefined;
 	}
+
 	refresh() {
 		if (this.#pending) return this.#pending;
 		const pending = this.#read()
@@ -134,6 +143,7 @@ export class SessionStorage {
 		this.#pending = pending;
 		return pending;
 	}
+
 	list(revision: number, q: StorageQuery) {
 		if (!this.#current || this.#current.summary.revision !== revision) throw Error("STORAGE_STALE");
 		const items = matching(this.#current.items, q),
@@ -149,6 +159,7 @@ export type StorageSelection = {
 	archived?: true;
 	includeForks?: boolean;
 };
+
 export function planPurge(items: StoredSession[], selection: StorageSelection) {
 	const byId = new Map(items.map((x) => [x.id, x]));
 	const children = new Map<number, number[]>();

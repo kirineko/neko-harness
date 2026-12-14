@@ -6,16 +6,22 @@ import { manifest } from "./manifest.ts";
 // The ordinary workspace build labels the client as development. Build the published client with the same release marker as the bundles.
 // pnpm exposes its own entry point to scripts; going through it avoids a shell and the `.cmd` shim on Windows.
 const pnpm = process.env.npm_execpath;
+
 const clientBuild = spawnSync(
 	pnpm ? process.execPath : "pnpm",
 	[...(pnpm ? [pnpm] : []), "--filter", "@neko-harness/web", "run", "build"],
 	{ env: { ...process.env, NEKO_RELEASE_BUILD: "1" }, stdio: "inherit" },
 );
+
 if (clientBuild.status !== 0) throw new Error("Release client build failed");
+
 await rm("dist", { recursive: true, force: true });
+
 // The published runtime is Node. `engines.node` is the only source of the minimum version the launcher enforces.
 const minimumNode = /^>=(\d+\.\d+\.\d+)$/.exec(manifest.engines.node)?.[1];
+
 if (!minimumNode) throw new Error(`Unsupported engines.node range: ${manifest.engines.node}`);
+
 // dist/neko.js and dist/gateway.js are dependency-free launchers (Node version check, warning filter) that load
 // dist/cli.js and dist/gateway-main.js: bundled dependencies would otherwise load before any entry code runs.
 for (const [name, entry] of Object.entries({
@@ -49,15 +55,20 @@ for (const [name, entry] of Object.entries({
 		if (output.includes(marker)) throw new Error(`dist/${name}.js is not a Node bundle: found ${marker}`);
 	}
 }
+
 for (const launcher of ["dist/neko.js", "dist/gateway.js"]) {
 	const source = await readFile(launcher, "utf8");
 	if (!source.startsWith("#!/usr/bin/env node\n")) throw new Error(`${launcher} must start with the node shebang`);
 	// A launcher that pulled in a dependency would fail on an old Node before it can report anything.
 	if (/^import\s/m.test(source)) throw new Error(`${launcher} must not have static imports`);
 }
+
 await cp("packages/web/dist/client", "dist/client", { recursive: true });
+
 // Builtin skills ship as runtime files next to the bundled binaries (dist/skills/),
 // resolved by core's BUILTIN_SKILLS_DIR probe from dist/neko.js / dist/gateway.js.
 await cp("packages/core/skills", "dist/skills", { recursive: true });
+
 await chmod("dist/neko.js", 0o755);
+
 console.log(`Built neko-harness ${manifest.version}`);

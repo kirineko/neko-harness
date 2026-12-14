@@ -7,7 +7,9 @@ import { chatView, plan, question } from "./support/interaction-fixtures.ts";
 const dom = new JSDOM("<!doctype html><html><head><title>neko.harness</title></head><body></body></html>", {
 	url: "http://localhost/",
 });
+
 let viewportWidth = 1440;
+
 const matchMedia = (query: string) => {
 	const max = /max-width:\s*(\d+)px/.exec(query);
 	return {
@@ -17,19 +19,26 @@ const matchMedia = (query: string) => {
 		removeEventListener: () => {},
 	};
 };
+
 Object.assign(dom.window, { matchMedia });
+
 Object.assign(dom.window.HTMLElement.prototype, { scrollTo: () => {} });
+
 const notifications: string[] = [];
+
 class FakeNotification {
 	static permission = "default";
+
 	static requestPermission() {
 		notifications.push("requestPermission");
 		return Promise.resolve("denied");
 	}
+
 	constructor() {
 		notifications.push("construct");
 	}
 }
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -46,6 +55,7 @@ const submits: unknown[][] = [];
 const responds: unknown[][] = [];
 const decisions: unknown[] = [];
 let records = new Map<number, QuestionRecord>();
+
 const approval = {
 	id: 5,
 	version: "av1",
@@ -72,6 +82,7 @@ const approval = {
 	decisionRule: null,
 	reason: null,
 };
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -103,6 +114,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 	},
 	reportError: () => {},
 }));
+
 vi.doMock("@tanstack/react-router", () => ({
 	Link: (props: { to: string; className?: string; children?: React.ReactNode; onClick?: () => void }) =>
 		React.createElement("a", { href: props.to, className: props.className, onClick: props.onClick }, props.children),
@@ -115,6 +127,7 @@ const { questionUi } = await import("../src/client/lib/question-ui.ts");
 const { storeActions } = await import("../src/client/lib/store.ts");
 
 let sessions = 0;
+
 const sessionSummary = (id: string, over: Record<string, unknown> = {}) => ({
 	id,
 	workspaceRoot: "/w",
@@ -127,7 +140,9 @@ const sessionSummary = (id: string, over: Record<string, unknown> = {}) => ({
 	status: "running" as const,
 	...over,
 });
+
 type ViewInit = Parameters<typeof chatView>[0];
+
 function connect(init: ViewInit, directory: ReturnType<typeof sessionSummary>[] = []) {
 	const id = `page-session-${++sessions}`;
 	act(() => {
@@ -139,7 +154,9 @@ function connect(init: ViewInit, directory: ReturnType<typeof sessionSummary>[] 
 	});
 	return id;
 }
+
 const mounted: { unmount(): void }[] = [];
+
 async function mount() {
 	const host = document.createElement("div");
 	document.body.append(host);
@@ -149,13 +166,18 @@ async function mount() {
 	await flush();
 	return host;
 }
+
 const flush = async () => {
 	for (let i = 0; i < 3; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 };
+
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
+
 const button = (host: ParentNode, label: string) =>
 	[...host.querySelectorAll("button")].find((b) => b.textContent === label || b.getAttribute("aria-label") === label)!;
+
 const card = (host: ParentNode) => host.querySelector<HTMLElement>("[data-question-card]");
+
 const before = (a: Node, b: Node) =>
 	Boolean(a.compareDocumentPosition(b) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
 
@@ -169,6 +191,7 @@ beforeEach(() => {
 	questionUi.reset();
 	records = new Map();
 });
+
 afterEach(async () => {
 	await act(async () => {
 		for (const root of mounted.splice(0)) root.unmount();

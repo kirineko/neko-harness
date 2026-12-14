@@ -12,6 +12,7 @@ import type { ChatImage, ChatItem } from "../src/projection.ts";
 
 let counter = 0;
 const key = () => `e${++counter}`;
+
 const user = (text: string, extra: Partial<Extract<ChatItem, { type: "user" }>> = {}): ChatItem => ({
 	type: "user",
 	key: key(),
@@ -19,6 +20,7 @@ const user = (text: string, extra: Partial<Extract<ChatItem, { type: "user" }>> 
 	text,
 	...extra,
 });
+
 const assistant = (text: string, thinking = "", note: string | null = null): ChatItem => ({
 	type: "assistant",
 	key: key(),
@@ -29,6 +31,7 @@ const assistant = (text: string, thinking = "", note: string | null = null): Cha
 	errorMessage: null,
 	note,
 });
+
 const tool = (extra: Partial<Extract<ChatItem, { type: "tool" }>> = {}): ChatItem => ({
 	type: "tool",
 	key: key(),
@@ -47,6 +50,7 @@ const tool = (extra: Partial<Extract<ChatItem, { type: "tool" }>> = {}): ChatIte
 	diffRemoved: null,
 	...extra,
 });
+
 const image = (entryId: number, bytes: number, extra: Partial<ChatImage> = {}): ChatImage => ({
 	entryId,
 	contentIndex: 0,
@@ -57,6 +61,7 @@ const image = (entryId: number, bytes: number, extra: Partial<ChatImage> = {}): 
 	bytes,
 	...extra,
 });
+
 const source = (items: ChatItem[]) => ({
 	sessionId: "1",
 	title: "Demo session",

@@ -3,6 +3,7 @@ import * as React from "react";
 import { beforeEach, expect, it } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -12,6 +13,7 @@ Object.assign(globalThis, {
 	scrollTo: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 dom.window.matchMedia ??= (() => ({
 	matches: false,
 	addEventListener() {},
@@ -20,9 +22,11 @@ dom.window.matchMedia ??= (() => ({
 
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
+
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } = await import(
 	"@tanstack/react-router"
 );
+
 const { AppearancePanel } = await import("../src/client/components/appearance-panel.tsx");
 const { SettingsShell } = await import("../src/client/components/settings-shell.tsx");
 const { createAppearanceStore, APPEARANCE_KEY, DEFAULT_APPEARANCE } = await import("../src/client/lib/appearance.ts");
@@ -41,8 +45,10 @@ async function mount(element: React.ReactElement) {
 
 const radio = (host: HTMLElement, name: string, value: string) =>
 	host.querySelector<HTMLInputElement>(`input[type="radio"][name="${name}"][value="${value}"]`)!;
+
 const resetButton = (host: HTMLElement) =>
 	[...host.querySelectorAll("button")].find((item) => item.textContent === "恢复默认")!;
+
 const click = (el: HTMLElement) => act(async () => el.click());
 
 beforeEach(() => {

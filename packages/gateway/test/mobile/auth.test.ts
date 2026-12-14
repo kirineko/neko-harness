@@ -238,9 +238,11 @@ async function pairDevice(gateway: NekoGateway, port: number): Promise<{ deviceI
 }
 
 let dir: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-auth-"));
 });
+
 afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });

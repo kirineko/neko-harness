@@ -125,6 +125,7 @@ async function connectMobileHello(
 }
 
 let rpcId = 0;
+
 async function rpc<T>(client: MobileWsClient, method: string, params: unknown): Promise<T> {
 	const id = ++rpcId;
 	client.send({ jsonrpc: "2.0", id, method, params });
@@ -153,6 +154,7 @@ async function nextNotification(client: MobileWsClient, method: string): Promise
 let dir: string;
 let workspaceA: string;
 let workspaceB: string;
+
 beforeEach(async () => {
 	dir = await mkdtemp(join(tmpdir(), "neko-mobile-api-"));
 	await mkdir(join(dir, "ws-alpha"), { recursive: true });
@@ -162,6 +164,7 @@ beforeEach(async () => {
 	workspaceA = join(dir, "ws-alpha");
 	workspaceB = join(dir, "ws-beta");
 });
+
 afterEach(async () => {
 	await rm(dir, { recursive: true, force: true });
 });

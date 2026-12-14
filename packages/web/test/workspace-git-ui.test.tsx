@@ -25,7 +25,9 @@ Object.assign(dom.window, {
 		removeEventListener: () => {},
 	}),
 });
+
 Object.assign(dom.window.HTMLElement.prototype, { scrollTo: () => {} });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,

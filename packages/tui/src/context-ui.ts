@@ -14,6 +14,7 @@ import { theme } from "./theme/index.ts";
 export const contextEmpty = (): string => t("context.empty");
 
 type Kind = "bool" | "percent" | "tokens" | "count" | "chars";
+
 type Row = {
 	readonly key: string;
 	readonly group: "compaction" | "pruning";
@@ -174,6 +175,7 @@ class PresetDetail implements PickerDetail {
 	get help(): string {
 		return shortcutHints(["↑↓", t("action.select")], ["Enter", t("action.save")], ["Esc", t("action.back")]);
 	}
+
 	#index = 0;
 	#error = "";
 	#saving = false;

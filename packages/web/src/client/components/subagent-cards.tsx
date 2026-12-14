@@ -8,6 +8,7 @@ type IconName = ComponentProps<typeof Icon>["name"];
 type Tone = { icon: IconName; spin?: boolean; className: string };
 
 const QUIET = "border-ink-200 bg-ink-50 text-ink-600";
+
 const ROUND_TONE: Record<Delegation["status"] | "idle", Tone> = {
 	idle: { icon: "check", className: QUIET },
 	queued: { icon: "clock", className: QUIET },
@@ -16,6 +17,7 @@ const ROUND_TONE: Record<Delegation["status"] | "idle", Tone> = {
 	failed: { icon: "close", className: "border-sakura-400 bg-sakura-100 text-sakura-900 font-semibold" },
 	cancelled: { icon: "minus", className: QUIET },
 };
+
 const NOTE_TONE: Record<"progress" | "blocked", Tone> = {
 	progress: { icon: "spinner", className: "border-tianyi-300 bg-tianyi-100 text-tianyi-900" },
 	blocked: { icon: "alert", className: "border-sakura-400 bg-sakura-100 text-sakura-900 font-semibold" },

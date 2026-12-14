@@ -15,12 +15,14 @@ import { DelegationsDoc, listDelegations, listSubagents, SubagentsDoc } from "..
 
 const call = (args: Record<string, string | number>) =>
 	fauxAssistantMessage([fauxToolCall("subagent", args)], { stopReason: "toolUse" });
+
 const options = (faux: ReturnType<typeof fauxProvider>) => ({
 	storage: "memory" as const,
 	credentials: new InMemoryCredentialStore(),
 	providers: [faux.provider],
 	model: { provider: "faux", modelId: "faux-1" },
 });
+
 async function waitFor<T>(read: () => Promise<T>, test: (v: T) => boolean): Promise<T> {
 	for (let i = 0; i < 1000; i++) {
 		const v = await read();

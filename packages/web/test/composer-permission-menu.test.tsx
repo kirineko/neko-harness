@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { chatView } from "./support/interaction-fixtures.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -21,6 +22,7 @@ Object.assign(globalThis, {
 
 const submits: unknown[][] = [];
 const modes: unknown[][] = [];
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		submit: async (...args: unknown[]) => void submits.push(args),
@@ -47,6 +49,7 @@ const { Composer } = await import("../src/client/components/composer.tsx");
 const { storeActions } = await import("../src/client/lib/store.ts");
 
 let sessions = 0;
+
 async function mount(withPermissions = true) {
 	storeActions.setPhase("ready");
 	storeActions.setSession(`perm-menu-${++sessions}`);
@@ -59,6 +62,7 @@ async function mount(withPermissions = true) {
 	await act(async () => root.render(React.createElement(Composer, { busy: false, status: null })));
 	return { host, root };
 }
+
 const type = async (host: HTMLElement, text: string) => {
 	const area = host.querySelector("textarea")!;
 	await act(async () => {
@@ -68,8 +72,10 @@ const type = async (host: HTMLElement, text: string) => {
 	});
 	return area;
 };
+
 const key = (area: HTMLTextAreaElement, k: string) =>
 	act(async () => void area.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: k, bubbles: true })));
+
 const options = () => [...document.body.querySelectorAll('[role="option"]')].map((o) => o.textContent ?? "");
 
 beforeEach(() => {

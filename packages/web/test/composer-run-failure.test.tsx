@@ -3,6 +3,7 @@ import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -16,6 +17,7 @@ Object.assign(globalThis, {
 
 const continues: string[] = [];
 let continueError: Error | undefined;
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		continueRun: async (sessionId: string) => {
@@ -42,6 +44,7 @@ const { languageStore } = await import("../src/client/lib/language.ts");
 const setLanguage = (language: "zh" | "en") => languageStore().set(language);
 
 type ChatView = import("@neko-harness/core").ChatView;
+
 const view = (busy: boolean, extra: Partial<ChatView> = {}) =>
 	({
 		model: "faux/faux-1",
@@ -65,7 +68,9 @@ async function mount(busy: boolean, extra?: Partial<ChatView>) {
 	await act(async () => root.render(React.createElement(Composer, { busy, status: null })));
 	return { host, root };
 }
+
 const bar = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-run-failure]");
+
 const continueButton = (host: HTMLElement) =>
 	[...host.querySelectorAll("button")].find((b) => b.textContent === "继续" || b.textContent === "Continue");
 

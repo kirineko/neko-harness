@@ -23,6 +23,7 @@ it("recognizes quoted drag paths without interpreting ordinary prose or shell co
 	expect(compactInstructions("/compactly")).toBeNull();
 	expect(compactInstructions("hello /compact")).toBeNull();
 });
+
 it("reads owned bytes without changing source files and reports unavailable paths", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-tui-image-"));
 	try {
@@ -34,6 +35,7 @@ it("reads owned bytes without changing source files and reports unavailable path
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("clipboard adapters fall back to text and decode platform image payloads", async () => {
 	const { clipboard } = await import("../src/image-input.ts");
 	const text = await clipboard({
@@ -81,6 +83,7 @@ it("clipboard adapters fall back to text and decode platform image payloads", as
 		}),
 	).rejects.toThrow("backend missing");
 });
+
 it("renders PNG/JPEG/WebP through Pi Kitty protocol only when visible and falls back without graphics", async () => {
 	const { HistoryImage } = await import("../src/components/history-image.ts");
 	const { setCapabilities, getCapabilities } = await import("@earendil-works/pi-tui");

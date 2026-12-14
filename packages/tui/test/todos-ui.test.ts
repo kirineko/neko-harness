@@ -15,6 +15,7 @@ setActiveTheme("light");
 const plain = (lines: readonly string[]) => lines.map(stripTerminalSequences).join("\n");
 const list = (items: WireTodoList["items"], revision = 1): WireTodoList => ({ revision, items });
 const item = (id: string, text: string, status: WireTodoList["items"][number]["status"]) => ({ id, text, status });
+
 const many = (n: number) =>
 	list(Array.from({ length: n }, (_, i) => item(`t${i + 1}`, `Task number ${i + 1}`, "pending")));
 

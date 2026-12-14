@@ -16,6 +16,7 @@ it("replaces only the active reference and preserves quoted directory cursors", 
 	expect(directory.text).toBe('@"my files/"');
 	expect(directory.cursor).toBe(directory.text.length - 1);
 });
+
 it("scopes discovery, honors ignores and never returns outside symlinks", async () => {
 	const root = await mkdtemp(join(tmpdir(), "neko-files-"));
 	const files = new WorkspaceFiles();

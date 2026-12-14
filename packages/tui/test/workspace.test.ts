@@ -57,6 +57,7 @@ it("filters by exact workspace and orders recent sessions deterministically", ()
 		).map((s) => s.id),
 	).toEqual(["3", "1"]);
 });
+
 it("creates in the caller workspace only when no session matches", async () => {
 	let cwd: string | undefined;
 	const gateway = {

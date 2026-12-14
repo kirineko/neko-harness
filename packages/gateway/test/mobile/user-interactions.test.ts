@@ -20,6 +20,7 @@ type Attached = {
 		items: Array<{ type: string; text?: string; tool?: { name: string; interaction?: { status?: string } } }>;
 	};
 };
+
 type Question = {
 	id: number;
 	version: string;
@@ -27,19 +28,23 @@ type Question = {
 	answer: { optionIds: string[]; text: string | null } | null;
 	options: Array<{ id: string }>;
 };
+
 type QuestionList = { revision: number; pending: Array<{ id: number; version: string; preview: string }> };
 type Patch = { upserts: Array<{ type: string; text?: string }>; status?: { busy: boolean } };
 
 const ok = (method: string, value: unknown) =>
 	expect(checkSchema(MOBILE_API_V1_METHODS[method]?.result as never, value)).toBe(true);
+
 const askRound = (args: Record<string, unknown>) =>
 	fauxAssistantMessage([fauxToolCall("ask_user", args as never)], { stopReason: "toolUse" });
+
 const choices = [
 	{ id: "pg", label: "PostgreSQL" },
 	{ id: "my", label: "MySQL" },
 ];
 
 let harness: MobileHarness | undefined;
+
 afterEach(async () => {
 	await harness?.close();
 	harness = undefined;

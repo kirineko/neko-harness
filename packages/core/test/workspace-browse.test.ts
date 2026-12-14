@@ -6,6 +6,7 @@ import { rm, trySymlink } from "../../../test/temp-dir.ts";
 import { BROWSE_LIMITS, FILE_CACHE_LIMITS, isProtectedPath, WorkspaceFiles } from "../src/workspace-files.ts";
 
 const signal = () => new AbortController().signal;
+
 const workspace = async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "neko-browse-")));
 	const outside = await realpath(await mkdtemp(join(tmpdir(), "neko-browse-outside-")));

@@ -9,6 +9,7 @@ const files = new WorkspaceFiles();
 const signal = new AbortController().signal;
 const rss = process.memoryUsage().rss;
 const heap = process.memoryUsage().heapUsed;
+
 const timed = async (root: string, query: string) => {
 	const start = performance.now();
 	const value = await files.search(root, query, signal);
@@ -19,6 +20,7 @@ const timed = async (root: string, query: string) => {
 		incomplete: value.incomplete,
 	};
 };
+
 try {
 	const repository = await timed(await realpath(process.cwd()), "workspace-files");
 	const hot = await Promise.all(Array.from({ length: 10 }, () => timed(process.cwd(), "workspace-files")));

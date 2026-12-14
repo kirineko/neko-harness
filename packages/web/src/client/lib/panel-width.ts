@@ -27,6 +27,7 @@ export const parseSidebarWidth = (raw: string | null | undefined): number =>
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Listener = () => void;
+
 type StoreOptions = {
 	storage?: StorageLike;
 	target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;

@@ -23,6 +23,7 @@ import { getActiveThemeMode, getMarkdownTheme, style, theme } from "./theme/inde
 
 /** The expanded panel never takes more rows than this; the layout may grant fewer. */
 export const PLAN_MAX_ROWS = 16;
+
 /** Spacer, header, one body row, three action rows, status row and hints: below this the panel cannot be operated. */
 export const PLAN_MIN_ROWS = 8;
 
@@ -46,9 +47,11 @@ const statusLabel = (status: WirePlanRecord["status"]): string => {
 			return "";
 	}
 };
+
 const APPROVE_ROW = 0;
 const REVISE_ROW = 1;
 const EXIT_ROW = 2;
+
 const actionLabels = (): readonly string[] => [
 	t("plan.action.approve"),
 	t("plan.action.revise"),
@@ -114,6 +117,7 @@ export class PlanDock implements Component, Focusable {
 	#shown: WirePlanRecord | undefined;
 	#closedAt = 0;
 	#rows = new Map<number, number>();
+
 	/** Rendered body lines per plan version and width; Markdown parsing is not free and the panel redraws often. */
 	#bodyCache = new Map<string, string[]>();
 	#bodyPage = 1;
@@ -122,8 +126,10 @@ export class PlanDock implements Component, Focusable {
 	#busy = new Set<string>();
 	#checked = new Map<string, WirePlanRecord | null>();
 	#checking = new Set<string>();
+
 	/** Plan versions that already had their one chance to open by themselves. */
 	#considered = new Set<string>();
+
 	/** Records a decision returned, which are authoritative until the view catches up. */
 	#saved = new Map<string, WirePlanRecord>();
 
@@ -134,24 +140,30 @@ export class PlanDock implements Component, Focusable {
 	get open(): boolean {
 		return this.#open;
 	}
+
 	get focused(): boolean {
 		return this.#focused;
 	}
+
 	set focused(value: boolean) {
 		this.#focused = value;
 		this.#syncFocus();
 	}
+
 	/** Whether the gateway reports plan mode at all (an old gateway does not). */
 	get supported(): boolean {
 		return this.#view !== undefined;
 	}
+
 	get mode(): "normal" | "plan" | undefined {
 		return this.#view?.mode;
 	}
+
 	/** A submitted plan is waiting for the user's decision. */
 	get awaiting(): boolean {
 		return this.#view?.current?.status === "awaiting_approval";
 	}
+
 	get canExpand(): boolean {
 		return this.height >= PLAN_MIN_ROWS;
 	}
@@ -170,11 +182,13 @@ export class PlanDock implements Component, Focusable {
 		this.#saved.clear();
 		this.#considered.clear();
 	}
+
 	/** The gateway link is gone: decisions cannot be sent, and nothing is resent after a reconnect. */
 	setOnline(online: boolean): void {
 		this.#online = online;
 		this.#opts.changed();
 	}
+
 	dispose(): void {
 		this.closePanel();
 		this.#client = undefined;
@@ -206,6 +220,7 @@ export class PlanDock implements Component, Focusable {
 		if (!allowed || this.#open || !this.canExpand) return false;
 		return this.openPanel();
 	}
+
 	openPanel(): boolean {
 		const current = this.#view?.current;
 		if (!current || current.status !== "awaiting_approval") return false;
@@ -218,6 +233,7 @@ export class PlanDock implements Component, Focusable {
 		this.#opts.changed();
 		return true;
 	}
+
 	closePanel(): void {
 		if (!this.#open) return;
 		this.#open = false;
@@ -226,10 +242,12 @@ export class PlanDock implements Component, Focusable {
 		this.#opts.opened?.(false);
 		this.#opts.changed();
 	}
+
 	/** Auto-repeat of the Esc that just closed the panel must not fall through and stop the run. */
 	swallowEscRepeat(data: string): boolean {
 		return isKeyRepeat(data) && matchesKey(data, "escape") && this.#now() - this.#closedAt < 400;
 	}
+
 	#now(): number {
 		return this.#opts.now?.() ?? Date.now();
 	}

@@ -18,6 +18,7 @@ export class BoundedEditor extends Editor {
 	#lastEscape = 0;
 	#completionEpoch = 0;
 	#completionProvider?: AutocompleteProvider;
+
 	override setAutocompleteProvider(provider: AutocompleteProvider): void {
 		this.#completionEpoch++;
 		const wrapped: AutocompleteProvider = {
@@ -46,9 +47,11 @@ export class BoundedEditor extends Editor {
 		this.#completionProvider = wrapped;
 		super.setAutocompleteProvider(wrapped);
 	}
+
 	resetEscapeSequence(): void {
 		this.#lastEscape = 0;
 	}
+
 	override setText(text: string): void {
 		this.#completionEpoch++;
 		this.resetEscapeSequence();
@@ -74,7 +77,9 @@ export class BoundedEditor extends Editor {
 		// biome-ignore lint/complexity/useLiteralKeys: pi-tui 将 history/historyIndex 声明为 private，只能用括号访问
 		this["history"] = [...entries];
 	}
+
 	#pendingHistory?: readonly string[];
+
 	#flushHistory(): void {
 		// biome-ignore lint/complexity/useLiteralKeys: pi-tui 将 history/historyIndex 声明为 private，只能用括号访问
 		if (this.#pendingHistory !== undefined && this["historyIndex"] === -1) this.setHistory(this.#pendingHistory);
@@ -137,9 +142,11 @@ export class BoundedEditor extends Editor {
 	}
 
 	#rowMap: number[] = [];
+
 	override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		return super.handleMouse({ ...event, y: this.#rowMap[event.y] ?? event.y });
 	}
+
 	override render(width: number): string[] {
 		const lines = super.render(width);
 		this.#rowMap = lines.map((_, i) => i);

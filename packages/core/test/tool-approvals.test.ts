@@ -27,6 +27,7 @@ async function pending(runtime: NekoRuntime): Promise<ToolApproval> {
 	}
 	throw new Error("No pending approval");
 }
+
 for (const decision of ["allowed", "denied", "cancelled"] as const) {
 	it(`explore command ${decision} is gated and its decision persists`, async () => {
 		const dir = await mkdtemp(join(tmpdir(), "neko-approval-"));
@@ -96,6 +97,7 @@ for (const decision of ["allowed", "denied", "cancelled"] as const) {
 		}
 	}, 20000);
 }
+
 it("restores a pending approval after SQLite reopen", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-approval-restart-"));
 	const faux = fauxProvider();

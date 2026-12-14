@@ -3,6 +3,7 @@ import type { UsageState } from "@earendil-works/pi-durable";
 import { totalUsage, type UsageTotals } from "./projection.ts";
 
 export const emptySubagentUsage = (): UsageState => ({ models: {}, tools: {} });
+
 /** Difference by native buckets, including optional reasoning/retention counters. */
 export function subtractSubagentUsage(end: UsageState, start: UsageState): UsageState {
 	const result = emptySubagentUsage();
@@ -31,6 +32,7 @@ export function subtractSubagentUsage(end: UsageState, start: UsageState): Usage
 	}
 	return result;
 }
+
 export function subagentUsageTotals(state: UsageState): UsageTotals {
 	const totals = totalUsage(state);
 	return {

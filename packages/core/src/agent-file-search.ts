@@ -15,7 +15,9 @@ export const SEARCH_LIMITS = {
 	globExpansions: 1024,
 	globstarSegments: 32,
 };
+
 const path = opt(str({ description: "Directory (default: cwd) or a single file, relative to the cwd or absolute." }));
+
 const globArg = opt(
 	str({
 		minLength: 1,
@@ -24,6 +26,7 @@ const globArg = opt(
 			"Include glob on paths relative to path. Without '/' it matches basenames at any depth; with '/' it is anchored to path.",
 	}),
 );
+
 const limit = opt(int({ minimum: 1, maximum: 500, description: "Maximum results (default 100)." }));
 const text = (value: string) => ({ type: "text" as const, text: value });
 
@@ -46,6 +49,7 @@ async function search<T>(
 		clearTimeout(timeout);
 	}
 }
+
 /** A directory is enumerated (gitignore-aware); a regular file is a one-entry listing, so path may name either. */
 async function listing(env: ExecutionEnv, path: string, ctx: Context) {
 	if (!env.listFiles) throw new Error("File discovery unavailable. Retry.");
@@ -84,6 +88,7 @@ async function absolutePathOf(
 ) {
 	return files.single ? files.base : getOrThrow(await env.joinPath([files.base, file.path], ctx));
 }
+
 export function createGlobMatcher(pattern: string, platform: NodeJS.Platform = process.platform) {
 	if (pattern.length === 0 || pattern.length > SEARCH_LIMITS.globChars)
 		throw new Error(`Glob pattern must contain 1 to ${SEARCH_LIMITS.globChars} characters.`);
@@ -263,4 +268,5 @@ export const SearchText = defineTool({
 			return output(results, complete, skipped);
 		}),
 });
+
 export const AgentFileSearch = defineExtension({ name: "neko-file-search", tools: [FindFiles, SearchText] });

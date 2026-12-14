@@ -13,6 +13,7 @@ const options = (faux: ReturnType<typeof fauxProvider>, modelId: string) => ({
 	providers: [faux.provider],
 	model: { provider: "faux", modelId },
 });
+
 const answersOf = async (session: { follow(): Promise<{ value: never; dispose(): void }> }) => {
 	const follower = await session.follow();
 	try {

@@ -9,6 +9,7 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "http://localhost/",
 	pretendToBeVisual: true,
 });
+
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.window.document,
@@ -24,10 +25,13 @@ Object.assign(globalThis, {
 	HTMLDialogElement: dom.window.HTMLDialogElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
+
 const dialog = dom.window.HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+
 dialog.showModal ??= function (this: HTMLDialogElement) {
 	this.setAttribute("open", "");
 };
+
 dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
@@ -40,6 +44,7 @@ const configured: unknown[][] = [];
 const savedCredentials: unknown[][] = [];
 const enabledCalls: unknown[][] = [];
 const defaultCalls: { set: unknown[]; clear: number } = { set: [], clear: 0 };
+
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		requestQuota,
@@ -55,6 +60,7 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		setSearchProvider: async () => {},
 	},
 }));
+
 vi.doMock("@tanstack/react-router", () => ({
 	Link: ({
 		activeOptions: _activeOptions,
@@ -94,12 +100,14 @@ const model = (provider: string, modelId: string, name: string, available: boole
 		max: "max",
 	},
 });
+
 const status = (source: "saved" | "none" | "keyless", enabled?: boolean) => ({
 	savedConfigured: source === "saved",
 	environmentConfigured: false,
 	source,
 	...(enabled === undefined ? {} : { enabled }),
 });
+
 const credentials = (): NekoCredentialState => ({
 	revision: 1,
 	statuses: {
@@ -109,6 +117,7 @@ const credentials = (): NekoCredentialState => ({
 		tavily: status("keyless"),
 	},
 });
+
 const view = (provider: string, modelId: string) =>
 	({
 		model: `${provider}/${modelId}`,
@@ -128,8 +137,10 @@ async function mount(element: React.ReactElement) {
 	await act(async () => root.render(element));
 	return { host, unmount: () => act(async () => root.unmount()) };
 }
+
 const click = (element: Element | null) => act(async () => (element as HTMLElement).click());
 const combobox = () => document.body.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+
 async function chooseProvider(name: string) {
 	await click(combobox());
 	const option = [...document.body.querySelectorAll('[role="option"]')].find((item) =>
@@ -162,6 +173,7 @@ beforeEach(() => {
 });
 
 const oauth = { ...status("saved", true), source: "oauth", mode: "oauth", oauthConfigured: true } as const;
+
 function subscription(remainingPercent: number): QuotaEntry {
 	return {
 		updatedAt: Date.now(),
@@ -325,6 +337,7 @@ it("hides the entire summary before it would crowd other controls", async () => 
 			constructor(check: () => void) {
 				resize = check;
 			}
+
 			observe() {}
 			disconnect() {}
 		},
@@ -775,11 +788,13 @@ it("keeps the active method when viewing credentials and clears temporary device
 const nameOf = (row: Element) => row.querySelector("[title]")?.getAttribute("title");
 const providerRows = (root: ParentNode) => [...root.querySelectorAll<HTMLButtonElement>("ul li button")];
 const providerRow = (root: ParentNode, name: string) => providerRows(root).find((row) => nameOf(row) === name)!;
+
 const typeInto = (input: HTMLInputElement, value: string) =>
 	act(async () => {
 		Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
 		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
 	});
+
 const press = (element: Element, key: string) =>
 	act(
 		async () =>

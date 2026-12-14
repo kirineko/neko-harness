@@ -18,6 +18,7 @@ import { theme } from "./theme/index.ts";
 // TuiAltScreen enables focus reports and consumes them before application input listeners.
 export class FocusTerminal extends ProcessTerminal {
 	foreground = true;
+
 	override start(onInput: (data: string) => void, onResize: () => void) {
 		super.start((data) => {
 			if (data === "\x1b[O") this.foreground = false;

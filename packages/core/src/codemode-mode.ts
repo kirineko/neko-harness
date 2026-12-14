@@ -8,6 +8,7 @@ export const CODEMODE_NAME = "codemode";
 
 /** `off`: no codemode tool. `on`: alongside the normal tools. `only`: the model sees codemode (plus main-only tools). */
 export const CODEMODE_MODES = ["off", "on", "only"] as const;
+
 export type CodemodeMode = (typeof CODEMODE_MODES)[number];
 
 export const DEFAULT_CODEMODE_MODE: CodemodeMode = "off";

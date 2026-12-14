@@ -10,18 +10,23 @@ import { installShutdown } from "./shutdown.ts";
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 const argv = process.argv.slice(2);
+
 if (argv.includes("-h") || argv.includes("--help")) {
 	console.log(GATEWAY_USAGE);
 	process.exit(0);
 }
+
 const shutdown = installShutdown({
 	log: (message) => console.log(message),
 	exit: (code) => process.exit(code),
 });
+
 const options = parseGatewayArgs(argv);
+
 // Only the process entry changes the process-wide dispatcher (embedded and test gateways must not). The runtime swaps
 // in the saved proxy settings as soon as it has read them; until then requests follow the environment and the system.
 installNetworkDispatcher(await followSystemPlan());
+
 const gateway = await startGateway({
 	...options,
 	onFatalMaintenance: () => {
@@ -29,9 +34,13 @@ const gateway = await startGateway({
 	},
 	onError: (error) => console.error("gateway error:", error.message),
 });
+
 console.log(`neko gateway 已启动（serverId: ${gateway.serverId}）`);
+
 if (gateway.socketPath !== undefined) console.log(`  Unix socket: ${gateway.socketPath}`);
+
 if (gateway.wsUrl !== undefined) console.log(`  WebSocket:   ${gateway.wsUrl}`);
+
 console.log("按 Ctrl+C 停止。");
 
 shutdown.setCleanup(() => gateway.close());

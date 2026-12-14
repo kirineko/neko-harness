@@ -17,6 +17,7 @@ const footer = () => {
 	});
 	return f;
 };
+
 it("reproduces legacy footer collapse when transcript grows", () => {
 	const f = footer();
 	const transcript = new ScrollView(new Text("history\n".repeat(1000), 0, 0), { primary: true });
@@ -33,6 +34,7 @@ it("reproduces legacy footer collapse when transcript grows", () => {
 	expect(dockBox.rect.height).toBeLessThan(5);
 	expect(frame.lines.map(stripTerminalSequences).join("\n")).not.toContain("Ready");
 });
+
 it("keeps bottom rows, selection and help visible at supported sizes", async () => {
 	for (const [width, height] of [
 		[120, 40],
@@ -75,6 +77,7 @@ it("keeps bottom rows, selection and help visible at supported sizes", async () 
 		expect(frame.lines.every((line) => visibleWidth(line) <= width)).toBe(true);
 	}
 });
+
 it("small window fallback preserves the editor draft", () => {
 	const panel = new PickerPanel(
 		() => {},
@@ -145,6 +148,7 @@ it("bounds real multiline editing and slash completion without losing cursor or 
 	expect(frame.lines.join("\n")).toContain("Ready");
 	expect(frame.lines.join("\n")).toContain("Choose a model");
 });
+
 it("preserves image fallback, editor and compaction stop hints at all supported sizes", () => {
 	for (const [width, height] of [
 		[120, 40],

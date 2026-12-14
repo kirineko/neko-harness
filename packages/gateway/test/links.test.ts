@@ -8,10 +8,12 @@ class FakeSocket extends EventEmitter {
 	destroyed = false;
 	writableLength = 0;
 	sent: Buffer[] = [];
+
 	write(bytes: Buffer) {
 		this.sent.push(bytes);
 		return true;
 	}
+
 	destroy() {
 		if (this.destroyed) return;
 		this.destroyed = true;
@@ -85,27 +87,34 @@ class FakeWs implements BoundedSocket {
 	binaryType = "blob";
 	sent: Uint8Array[] = [];
 	events = new EventEmitter();
+
 	addEventListener(type: string, handler: ((event: { readonly data: unknown }) => void) | (() => void)) {
 		this.events.on(type, handler);
 	}
+
 	removeEventListener(type: string, handler: ((event: { readonly data: unknown }) => void) | (() => void)) {
 		this.events.off(type, handler);
 	}
+
 	send(data: Uint8Array<ArrayBuffer>) {
 		this.sent.push(new Uint8Array(data));
 	}
+
 	close() {
 		this.readyState = 3;
 		this.events.emit("close");
 	}
+
 	open() {
 		this.readyState = 1;
 		this.events.emit("open");
 	}
+
 	binaryMessage(bytes: Uint8Array) {
 		const copy = new Uint8Array(bytes);
 		this.events.emit("message", { data: copy.buffer });
 	}
+
 	textMessage(text: string) {
 		this.events.emit("message", { data: text });
 	}

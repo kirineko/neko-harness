@@ -12,6 +12,7 @@ const columns: Record<string, string> = {
 	document_revisions: "document_id,seq,kind,version,content",
 	tasks: "id,conversation_id,kind,status,abort_requested,background,record",
 };
+
 export function checkStorageSchema(db: DatabaseSync) {
 	const tables = db.prepare("SELECT name,type FROM sqlite_schema WHERE type IN ('table','view','trigger')").all();
 	const names = db.prepare("SELECT name FROM pragma_table_xinfo(?) ORDER BY cid");

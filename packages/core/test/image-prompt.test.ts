@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { addDefaultImagePrompt, DEFAULT_IMAGE_PROMPT, savedDefaultImagePrompt } from "../src/image-prompt.ts";
 
 const image = { type: "image" as const, data: "", mimeType: "image/png" };
+
 it("adds one prompt only to image inputs without meaningful user text, without mutating input", () => {
 	for (const content of [
 		[image],

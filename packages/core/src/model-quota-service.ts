@@ -12,6 +12,7 @@ export type QuotaEntry = {
 	reason?: QuotaFailure;
 	busy?: boolean;
 };
+
 export type QuotaState = { revision: number; items: Record<string, QuotaEntry> };
 export type ModelQuotaService = ReturnType<typeof createModelQuota>;
 

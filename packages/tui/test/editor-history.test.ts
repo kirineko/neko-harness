@@ -6,6 +6,7 @@ import { getEditorTheme } from "../src/theme/index.ts";
 
 const UP = "\x1b[A";
 const DOWN = "\x1b[B";
+
 function editor(history: string[] = []) {
 	const e = new BoundedEditor(new TuiAltScreen({ columns: 80, rows: 24 } as Terminal), getEditorTheme());
 	e.render(80);

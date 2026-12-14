@@ -22,12 +22,16 @@ import {
 import { Icon } from "./primitives";
 
 const CARD_CLASS = "rounded-2xl border border-sakura-200 bg-surface p-5 shadow-soft";
+
 const INPUT_CLASS =
 	"focus-neko w-full min-w-0 rounded-xl border border-sakura-200 bg-base px-3.5 py-2.5 text-sm text-ink-900 placeholder:text-ink-400 disabled:opacity-60 aria-invalid:border-(--diff-del)";
+
 const PRIMARY_BTN =
 	"btn-primary btn-lift focus-neko inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50";
+
 const SECONDARY_BTN =
 	"focus-neko inline-flex items-center justify-center gap-1.5 rounded-full border border-sakura-200 bg-surface px-4 py-2 text-sm font-medium text-ink-700 hover:bg-sakura-50 disabled:opacity-50";
+
 const LINK_BTN =
 	"focus-neko rounded text-xs font-medium text-sakura-700 underline hover:text-sakura-900 disabled:opacity-50";
 
@@ -36,26 +40,31 @@ const MODE_TEXT: Record<NetworkProxyMode, { label: PlainKey; description: PlainK
 	direct: { label: "network.mode.direct.label", description: "network.mode.direct.description" },
 	custom: { label: "network.mode.custom.label", description: "network.mode.custom.description" },
 };
+
 const MODE_SOURCE_TEXT: Record<NekoNetworkProxyState["modeSource"], PlainKey> = {
 	default: "network.modeSource.default",
 	saved: "network.modeSource.saved",
 };
+
 const ROUTE_TEXT: Record<"proxy" | "direct", PlainKey> = {
 	proxy: "network.route.proxy",
 	direct: "network.route.direct",
 };
+
 const SOURCE_TEXT: Record<ProxySource, PlainKey> = {
 	environment: "network.source.environment",
 	system: "network.source.system",
 	saved: "network.source.saved",
 	none: "network.source.none",
 };
+
 const BYPASS_ORIGIN_TEXT: Record<BypassOrigin, PlainKey> = {
 	builtin: "network.bypassOrigin.builtin",
 	environment: "network.bypassOrigin.environment",
 	system: "network.bypassOrigin.system",
 	saved: "network.bypassOrigin.saved",
 };
+
 const ERROR_CODE_TEXT: Record<ProxyErrorCode, PlainKey> = {
 	"connection-refused": "network.errorCode.connection-refused",
 	timeout: "network.errorCode.timeout",
@@ -65,6 +74,7 @@ const ERROR_CODE_TEXT: Record<ProxyErrorCode, PlainKey> = {
 	"proxy-unreachable": "network.errorCode.proxy-unreachable",
 	unknown: "network.errorCode.unknown",
 };
+
 const URL_PROBLEM_TEXT: Record<ProxyUrlProblem, PlainKey> = {
 	empty: "network.error.url.empty",
 	invalid: "network.error.url.invalid",

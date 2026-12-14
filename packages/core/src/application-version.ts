@@ -2,9 +2,11 @@
 declare const NEKO_BUILD_VERSION: string;
 export const RUNNING_VERSION = typeof NEKO_BUILD_VERSION === "undefined" ? "development" : NEKO_BUILD_VERSION;
 export const APPLICATION_PROTOCOL = 21;
+
 export function upgradeCommand(platform: string): string {
 	return platform === "win32" ? "npm install -g neko-harness@latest" : "neko update";
 }
+
 export type UpdateState = {
 	runningVersion: string;
 	installedVersion: string | null;
@@ -13,6 +15,7 @@ export type UpdateState = {
 	checkedAt: number | null;
 	checkState: "unknown" | "checking" | "ok" | "failed" | "development";
 };
+
 export function stableVersion(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
@@ -20,6 +23,7 @@ export function stableVersion(value: unknown): value is string {
 		value.split(".").every((n) => Number.isSafeInteger(Number(n)))
 	);
 }
+
 export function newer(left: string | null | undefined, right: string | null | undefined): boolean {
 	if (!stableVersion(left) || !stableVersion(right)) return false;
 	const a = left.split(".").map(Number),
@@ -29,10 +33,12 @@ export function newer(left: string | null | undefined, right: string | null | un
 	}
 	return false;
 }
+
 export type UpdateAction = "none" | "install" | "restart-service" | "restart-tui" | "refresh-page" | "incompatible";
 
 export type DesktopUpdateCheckState = "idle" | "checking" | "available" | "up-to-date" | "error";
 export type DesktopUpdatePhase = "idle" | "downloading" | "extracting" | "installing" | "error";
+
 export const DESKTOP_UPDATE_ERROR_CODES = [
 	"no-update",
 	"manifest-unavailable",
@@ -43,6 +49,7 @@ export const DESKTOP_UPDATE_ERROR_CODES = [
 	"signature-invalid",
 	"install-failed",
 ] as const;
+
 export type DesktopUpdateErrorCode = (typeof DESKTOP_UPDATE_ERROR_CODES)[number];
 
 export type DesktopUpdateState = {
@@ -59,6 +66,7 @@ export type DesktopUpdateState = {
 	readonly error: string | null;
 	readonly errorCode: DesktopUpdateErrorCode | null;
 };
+
 export type DesktopHostUpdateAction = "none" | "desktop-install" | "restart-service" | "incompatible";
 
 /**
@@ -88,6 +96,7 @@ export function desktopUpdateAction(input: {
 	}
 	return "none";
 }
+
 export function updateAction(input: {
 	gateway: UpdateState | null;
 	frontend: string;
@@ -116,6 +125,7 @@ export function updateAction(input: {
 	if (gateway?.checkState === "ok" && newer(gateway.latestVersion, installed)) return "install";
 	return "none";
 }
+
 export class ApplicationProtocolError extends Error {
 	constructor() {
 		super("Application protocol incompatible. Update neko, then restart its TUI/Web or serve.");

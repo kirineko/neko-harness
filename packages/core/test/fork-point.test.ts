@@ -4,6 +4,7 @@ import { FORK_POINT_INVALID, type ForkEntry, resolveForkPoint } from "../src/for
 import type { InputData } from "../src/input.ts";
 
 let next = 10;
+
 // Ids are global, so a conversation's own ids are not contiguous.
 const id = () => {
 	next += 3;
@@ -16,6 +17,7 @@ const input = (text: string, extra: Partial<InputData> = {}): ForkEntry => ({
 	model: [{ role: "user", content: text, timestamp: 0 }],
 	data: { at: 0, prompt: text, images: [], ...extra },
 });
+
 const assistant = (stopReason: string, calls: string[] = []): ForkEntry => ({
 	id: id(),
 	kind: "pi.assistant",
@@ -30,11 +32,13 @@ const assistant = (stopReason: string, calls: string[] = []): ForkEntry => ({
 		} as unknown as Message,
 	],
 });
+
 const result = (callId: string): ForkEntry => ({
 	id: id(),
 	kind: "pi.tool-result",
 	model: [{ role: "toolResult", toolCallId: callId, toolName: "bash", content: [], isError: false, timestamp: 0 }],
 });
+
 /** Newest first through `anchor`, the order of the scan the runtime performs. */
 const through = (entries: ForkEntry[], anchor: ForkEntry) => entries.slice(0, entries.indexOf(anchor) + 1).reverse();
 

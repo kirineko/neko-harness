@@ -12,11 +12,13 @@ import { FILE_CACHE_LIMITS, WorkspaceFiles } from "../src/workspace-files.ts";
 const roots: string[] = [];
 const instances: WorkspaceFiles[] = [];
 const restores: (() => void)[] = [];
+
 afterEach(async () => {
 	for (const files of instances.splice(0)) await files.close();
 	for (const restore of restores.splice(0)) restore();
 	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+
 async function setup(limits = FILE_CACHE_LIMITS) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "neko-cache-")));
 	roots.push(root);
@@ -52,6 +54,7 @@ async function setup(limits = FILE_CACHE_LIMITS) {
 	restores.push(() => watch.mockRestore());
 	return { files, root, info, watches, closed: () => closed };
 }
+
 const empty: FileListing = { entries: [], truncated: false };
 
 it("prioritizes directories before applying the candidate limit", async () => {
@@ -70,6 +73,7 @@ it("prioritizes directories before applying the candidate limit", async () => {
 	expect(result.entries).toHaveLength(100);
 	expect(result).toMatchObject({ limited: true, incomplete: false });
 });
+
 it("coalesces scans, isolates canceled waiters, rejects late scans after invalidation", async () => {
 	const { files, root, watches } = await setup();
 	let complete: (
@@ -104,6 +108,7 @@ it("coalesces scans, isolates canceled waiters, rejects late scans after invalid
 	await files.search(root, "", new AbortController().signal);
 	expect(list).toHaveBeenCalledTimes(3);
 });
+
 it("bounds concurrent and queued scans and releases watchers on LRU, idle, removal and close", async () => {
 	const { files, root, closed } = await setup({ ...FILE_CACHE_LIMITS, keys: 3, idleMs: 40 });
 	let running = 0,
@@ -148,6 +153,7 @@ it("bounds concurrent and queued scans and releases watchers on LRU, idle, remov
 	await files.close();
 	expect(closed()).toBe(3);
 });
+
 it("replaces a timed-out connection and waits for its pending close when the workspace closes", async () => {
 	const { files, root, info } = await setup({ ...FILE_CACHE_LIMITS, startupMs: 20 });
 	info.mockImplementationOnce(() => new Promise(() => {}));

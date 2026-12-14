@@ -9,12 +9,16 @@ type IconName = ComponentProps<typeof Icon>["name"];
 
 const BUTTON =
 	"focus-neko inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors disabled:cursor-default disabled:opacity-50";
+
 /** Neutral action. */
 export const BTN = `${BUTTON} border-sakura-200 bg-surface text-ink-700 enabled:hover:bg-sakura-50`;
+
 /** Destructive action: outlined in the diff-deletion colour so it never competes with the primary gradient. */
 export const BTN_DANGER = `${BUTTON} border-[color-mix(in_oklab,var(--diff-del)_50%,var(--mix-base))] bg-(--diff-del-bg) text-(--diff-del) enabled:hover:bg-[color-mix(in_oklab,var(--diff-del)_16%,transparent)]`;
+
 export const FIELD =
 	"focus-neko h-10 min-w-0 rounded-xl border border-sakura-200 bg-surface px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400";
+
 export const CARD = "rounded-2xl border border-sakura-200 bg-surface shadow-soft";
 
 const PILL_TONES = {

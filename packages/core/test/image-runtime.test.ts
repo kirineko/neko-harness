@@ -73,6 +73,7 @@ it("persists image-only input, preserves content order, forks and reopens withou
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 15000);
+
 it("native read uses each workspace and persists image details, including for text-only models", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "neko-read-image-"));
 	const other = await mkdtemp(join(tmpdir(), "neko-read-image-other-"));
@@ -146,6 +147,7 @@ it("native read uses each workspace and persists image details, including for te
 		await rm(other, { recursive: true, force: true });
 	}
 }, 15000);
+
 it("keeps distinct filenames for identical image bytes and queued messages", async () => {
 	const faux = fauxProvider({ models: [{ id: "vision", input: ["text", "image"] }] });
 	const runtime = await createNekoRuntime({
@@ -191,6 +193,7 @@ it("keeps distinct filenames for identical image bytes and queued messages", asy
 		await runtime.close();
 	}
 });
+
 it("reports denied and changing files as image tool errors", async () => {
 	const { vi } = await import("vitest");
 	const { NodeExecutionEnv } = await import("@earendil-works/pi-durable/env/node");
@@ -255,6 +258,7 @@ it("reports denied and changing files as image tool errors", async () => {
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
 it("names image-only first turns using an off-mode text placeholder, never image bytes", async () => {
 	const { fauxProvider: rawFaux } = await import("@earendil-works/pi-ai");
 	const faux = rawFaux({ models: [{ id: "vision", input: ["text", "image"], reasoning: true }] });

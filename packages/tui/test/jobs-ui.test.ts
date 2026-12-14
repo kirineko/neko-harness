@@ -79,6 +79,7 @@ const read = (
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 let cleanup: (() => void)[] = [];
+
 afterEach(() => {
 	for (const fn of cleanup) fn();
 	cleanup = [];

@@ -9,6 +9,7 @@ const key = (name: string, extra: Partial<HistoryKeyEvent> = {}): HistoryKeyEven
 	metaKey: false,
 	...extra,
 });
+
 const at = (start: number, end = start) => ({ start, end });
 const entries = ["c", "b", "a"];
 
