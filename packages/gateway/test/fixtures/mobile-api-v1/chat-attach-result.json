@@ -118,7 +118,8 @@
 								"contentIndex": 1
 							}
 						]
-					}
+					},
+					{ "key": "e1030", "type": "system", "text": "[context compacted]" }
 				],
 				"historyBefore": "u-1026",
 				"streaming": {

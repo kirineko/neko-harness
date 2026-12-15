@@ -7,7 +7,7 @@ import {
 	TODOS_UNSUPPORTED,
 } from "@neko-harness/gateway/client-session";
 import { afterEach, expect, it } from "vitest";
-import { localizeCoreText, localizeError, localizeStatus } from "../src/i18n/core-text.ts";
+import { localizeCoreText, localizeError, localizeStatus, systemText } from "../src/i18n/core-text.ts";
 import { hasMessage, setLanguage, t } from "../src/i18n/index.ts";
 import { runFailureReason } from "../src/run-failure-ui.ts";
 import "./support/lang-en.ts";
@@ -50,6 +50,15 @@ it("maps every status line of the core fixture and keeps parameters verbatim", (
 	expect(localizeStatus(retrying.text)).toBe(t("core.status.retrying", { attempt: retrying.params?.attempt ?? "" }));
 	expect(localizeStatus(retrying.text)).toContain("2");
 	expect(localizeStatus("Running mcp__fs.read-file...")).toContain("mcp__fs.read-file");
+});
+
+it("shows only the localized compaction notice with or without a structured summary", () => {
+	const item = { type: "system", key: "e1", id: 1, text: byId(fixture.systemRows, "compacted").text } as const;
+	for (const language of ["en", "zh"] as const) {
+		setLanguage(language);
+		expect(systemText(item)).toBe(t("core.system.compacted"));
+		expect(systemText({ ...item, compactionSummary: "hidden" })).toBe(t("core.system.compacted"));
+	}
 });
 
 it("maps system rows, tool notes and gateway notices in both languages", () => {

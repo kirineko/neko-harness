@@ -16,6 +16,7 @@ import { shortcutHints } from "./components/shortcut-hints.ts";
 import { ThemedText } from "./components/themed-text.ts";
 import { ToolExecutionComponent } from "./components/tool-execution.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
+import { systemText } from "./i18n/core-text.ts";
 import { t } from "./i18n/index.ts";
 import { theme } from "./theme/index.ts";
 
@@ -225,7 +226,7 @@ export class SubagentDetail implements PickerDetail {
 						? new ToolExecutionComponent(item)
 						: item.type === "user"
 							? new UserMessageComponent(item.text, item.skill, item.defaultImagePrompt)
-							: new ThemedText(item.text, theme.dim, 1, 0);
+							: new ThemedText(systemText(item), theme.dim, 1, 0);
 			this.#components.set(item.key, existing);
 			if (existing instanceof ToolExecutionComponent) existing.setExpanded(this.#expanded);
 			if (existing instanceof AssistantMessageComponent) existing.setThinkingExpanded(this.#expanded);

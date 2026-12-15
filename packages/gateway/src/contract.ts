@@ -854,6 +854,7 @@ export const ChatViewSchema = obj(
 						jobId: opt(text),
 						planDecision: opt(obj({ version: text, kind: oneOf(["approve", "revise"]) })),
 						subagentReport: opt(arr(SubagentReportSchema)),
+						compactionSummary: opt(text),
 					},
 					{ open: true },
 				),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neko_mobile/features/subagents/subagent_page.dart';
 import 'package:neko_mobile/l10n/l10n.dart';
+import 'package:neko_mobile/ui/widgets/transcript_view.dart';
 
 import '../helpers/chat_harness.dart';
 import '../helpers/fake_api.dart';
@@ -126,6 +127,51 @@ void main() {
       expect(h.chat.input.text, 'draft text');
       expect(find.text('Hi there', findRichText: true), findsOneWidget);
       await settle(tester);
+    });
+
+    testWidgets('压缩快照与增量各显示一条本地化系统提示，不显示气泡或展开入口', (tester) async {
+      Map<String, dynamic> notice(String key) => <String, dynamic>{
+        'key': key,
+        'type': 'system',
+        'text': '[context compacted]',
+        // 即使收到 v1 契约之外的字段也不展示。
+        'compactionSummary': 'Private summary',
+      };
+
+      h.snapshot = snapshotOf([notice('e1')]);
+      await pumpChat(tester);
+      expect(find.text('[Context compacted]'), findsOneWidget);
+
+      h.api.notify('chat.patch', <String, dynamic>{
+        'subscriptionId': 'chat-1',
+        'seq': 1,
+        'upserts': [notice('e2')],
+      });
+      await settle(tester);
+      expect(find.text('[Context compacted]'), findsNWidgets(2));
+      await h.app.setLocale(kLocaleZh);
+      await settle(tester);
+      expect(find.text('[上下文已压缩]'), findsNWidgets(2));
+      expect(find.text('[Context compacted]'), findsNothing);
+
+      final rows = find.byType(ChatItemView);
+      expect(rows, findsNWidgets(2));
+      expect(
+        find.descendant(of: rows, matching: find.byType(Text)),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(of: rows, matching: find.byType(SelectableText)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: rows, matching: find.byType(InkWell)),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Private summary', findRichText: true),
+        findsNothing,
+      );
     });
 
     testWidgets('运行状态与 core 下发的系统行、补充说明、错误码按语言映射', (tester) async {

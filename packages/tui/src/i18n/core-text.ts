@@ -1,3 +1,4 @@
+import type { ChatItem } from "@neko-harness/core";
 import {
 	CONTINUE_UNSUPPORTED,
 	JOBS_UNSUPPORTED,
@@ -6,7 +7,13 @@ import {
 	QUEUE_UNSUPPORTED,
 	TODOS_UNSUPPORTED,
 } from "@neko-harness/gateway/client-session";
+import { plainText } from "../plain-text.ts";
 import { type PlainKey, t } from "./index.ts";
+
+/** A plan decision carries the user's feedback, possibly from another client: shown as plain text. */
+export function systemText(item: Extract<ChatItem, { type: "system" }>): string {
+	return item.planDecision ? plainText(item.text) : localizeCoreText(item.text);
+}
 
 /**
  * Maps the English strings core and the gateway client send to the current interface language at display time.

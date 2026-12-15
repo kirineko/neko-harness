@@ -1523,6 +1523,30 @@ body.is-resizing-panel * {
 	order: -1;
 }
 
+/* 内部滚动区：内容被裁切时在对应边缘渐隐出阴影，提示还能继续滚动（local 背景随内容移动，scroll 背景固定在边缘） */
+.scroll-shadow {
+	background:
+		linear-gradient(var(--color-surface) 30%, transparent) top / 100% 2rem no-repeat local,
+		linear-gradient(transparent, var(--color-surface) 70%) bottom / 100% 2rem no-repeat local,
+		radial-gradient(farthest-side at 50% 0, color-mix(in oklab, var(--color-ink-900) 14%, transparent), transparent) top /
+			100% 0.75rem no-repeat scroll,
+		radial-gradient(farthest-side at 50% 100%, color-mix(in oklab, var(--color-ink-900) 14%, transparent), transparent)
+			bottom / 100% 0.75rem no-repeat scroll;
+	background-color: var(--color-surface);
+}
+
+/* 压缩摘要自带多级标题：收紧字阶，让它读起来像备忘而不是一条回答 */
+.compaction-summary .md h1,
+.compaction-summary .md h2 {
+	font-size: 1.0714em;
+}
+
+.compaction-summary .md h3,
+.compaction-summary .md h4 {
+	font-size: 1em;
+	color: var(--color-ink-800);
+}
+
 /* skip-link：默认视觉隐藏，聚焦时落到顶栏下方 */
 .skip-link {
 	position: absolute;

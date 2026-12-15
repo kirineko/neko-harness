@@ -7,6 +7,7 @@
 			"subscriptionId": "chat-1a2b3c4d-1",
 			"seq": 41,
 			"upserts": [
+				{ "key": "e1031", "type": "system", "text": "[context compacted]" },
 				{
 					"key": "t-call_10",
 					"type": "tool",

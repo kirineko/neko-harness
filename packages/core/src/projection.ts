@@ -166,6 +166,8 @@ export type ChatItem = { order?: number } & (
 			id: number;
 			text: string;
 			jobId?: string;
+			/** Unwrapped Markdown for a committed compaction; text remains the short system notice. */
+			compactionSummary?: string;
 			/** Set on the record of a plan decision (approved / changes requested). */
 			planDecision?: { version: string; kind: "approve" | "revise" };
 			/** Set on a delivery from subagents; `text` stays the plain-text form for clients without a card. */
@@ -244,6 +246,18 @@ export function userText(content: UserMessage["content"]): string {
 		.filter((block) => block.type === "text")
 		.map((block) => block.text)
 		.join("");
+}
+
+// Match only pi-durable's complete envelope. The summary itself can contain <summary> tags.
+const SUMMARY_PREFIX =
+	"The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+
+const SUMMARY_SUFFIX = "\n</summary>";
+
+function compactionSummary(text: string): string | undefined {
+	if (!text.startsWith(SUMMARY_PREFIX) || !text.endsWith(SUMMARY_SUFFIX)) return undefined;
+	const body = text.slice(SUMMARY_PREFIX.length, -SUMMARY_SUFFIX.length);
+	return body.trim() ? body : undefined;
 }
 
 /** 单行截断（截断点加 "…"）。 */
@@ -687,6 +701,18 @@ export function projectChatView(
 	const items: ChatItem[] = [];
 	for (const entry of view.entries) {
 		const message = entry.model?.[0];
+		// Pi carries a compaction in a user-role message for the model, not as user input.
+		if (entry.kind === "pi.compaction") {
+			const summary = message?.role === "user" ? compactionSummary(userText(message.content)) : undefined;
+			items.push({
+				type: "system",
+				key: `e${entry.id}`,
+				id: entry.id,
+				text: "[context compacted]",
+				...(summary === undefined ? {} : { compactionSummary: summary }),
+			});
+			continue;
+		}
 		const jobReport = entry.kind === NekoInput.kind ? (entry.data as InputData | undefined)?.jobReport : undefined;
 		const planDecision =
 			entry.kind === NekoInput.kind ? (entry.data as InputData | undefined)?.planDecision : undefined;
@@ -788,9 +814,7 @@ export function projectChatView(
 			continue;
 		}
 		if (entry.kind === "pi.tool-result") continue; // 已合入对应工具卡片
-		if (entry.kind === "pi.compaction") {
-			items.push({ type: "system", key: `e${entry.id}`, id: entry.id, text: "[context compacted]" });
-		} else if (entry.kind === "pi.reset") {
+		if (entry.kind === "pi.reset") {
 			items.push({ type: "system", key: `e${entry.id}`, id: entry.id, text: "[new context]" });
 		}
 	}

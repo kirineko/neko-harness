@@ -252,6 +252,7 @@ export function ChatPage() {
 						</div>
 					) : (
 						<MessageList
+							sessionId={currentSessionId}
 							view={view}
 							busy={busy}
 							onSubagent={selectAgent}

@@ -3,6 +3,7 @@ import { type FauxResponseFactory, fauxAssistantMessage, fauxText } from "@earen
 import { expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { onCommits } from "../src/commits.ts";
+import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 
 it("uses native compaction, distinguishes no-op and applied, preserves recency", async () => {
@@ -24,11 +25,24 @@ it("uses native compaction, distinguishes no-op and applied, preserves recency",
 	try {
 		await runtime.root.compact();
 		await result("nothing");
+		const state = await runtime.follow();
+		expect(projectChatView(state.value, "faux/compact").items).toEqual([]);
+		state.dispose();
 		await runtime.waitAnswer(await runtime.submit(`first ${"a".repeat(90000)}`));
 		await runtime.waitAnswer(await runtime.submit(`second ${"b".repeat(90000)}`));
 		const before = (await runtime.listConversations())[0]!;
 		await Promise.all([runtime.root.compact("Keep the task"), runtime.root.compact("Keep the task")]);
 		await result("applied");
+		const history = await runtime.follow();
+		const items = projectChatView(history.value, "faux/compact").items;
+		history.dispose();
+		expect(items.filter((item) => item.type === "user").map((item) => item.text.slice(0, 6))).toEqual([
+			"first ",
+			"second",
+		]);
+		expect(items.filter((item) => item.type === "system")).toMatchObject([
+			{ text: "[context compacted]", compactionSummary: "Summary or answer" },
+		]);
 		expect((await runtime.listConversations())[0]!.lastMessageAt).toBe(before.lastMessageAt);
 		expect((await runtime.root.conversation.context(runtime.context)).head?.kind).toBe("pi.compaction");
 	} finally {
@@ -37,9 +51,9 @@ it("uses native compaction, distinguishes no-op and applied, preserves recency",
 }, 15000);
 
 it("keeps the system baseline ahead of the conversation after compaction without touching recency", async () => {
-	const requests: string[][] = [];
+	let lastMessages: Parameters<FauxResponseFactory>[0]["messages"] = [];
 	const record: FauxResponseFactory = (context) => {
-		requests.push(context.messages.map((message) => message.role));
+		lastMessages = context.messages;
 		return fauxAssistantMessage([fauxText("ok")]);
 	};
 	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });
@@ -58,7 +72,13 @@ it("keeps the system baseline ahead of the conversation after compaction without
 		expect((await runtime.root.compactionRecord())?.phase).toBe("applied");
 		expect((await runtime.listConversations())[0]!.lastMessageAt).toBe(before.lastMessageAt);
 		await runtime.waitAnswer(await runtime.submit("third"));
-		const after = requests.at(-1)!;
+		const after = lastMessages.map((message) => message.role);
+		expect(lastMessages).toContainEqual(
+			expect.objectContaining({
+				role: "user",
+				content: [{ type: "text", text: expect.stringContaining("<summary>\nok\n</summary>") }],
+			}),
+		);
 		expect(after.filter((role) => role === "system")).toHaveLength(1);
 		expect(after[0]).toBe("system");
 		expect(after.slice(1).includes("system")).toBe(false);
@@ -319,8 +339,9 @@ it("keeps the native compaction failure visible after reopening and a later no-o
 		await runtime.close();
 		runtime = await createNekoRuntime(options);
 		const state = await runtime.follow();
-		const { projectChatView } = await import("../src/projection.ts");
-		expect(projectChatView(state.value, "test").compaction?.failure?.error).toContain("invalid summary");
+		const failed = projectChatView(state.value, "test");
+		expect(failed.compaction?.failure?.error).toContain("invalid summary");
+		expect(failed.items.some((item) => item.type === "system" && item.text === "[context compacted]")).toBe(false);
 		state.dispose();
 		await runtime.conversation.reset("empty", runtime.context);
 		await runtime.compact();
@@ -351,7 +372,6 @@ it("preserves the native bash nonzero result and diagnostic", async () => {
 	try {
 		await runtime.waitAnswer(await runtime.submit("execute"));
 		const state = await runtime.follow();
-		const { projectChatView } = await import("../src/projection.ts");
 		const tool = projectChatView(state.value, "test").items.find((item) => item.type === "tool")!;
 		expect(tool.type === "tool" && tool.isError).toBe(true);
 		expect(tool.type === "tool" && tool.result).toContain("native failure");

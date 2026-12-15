@@ -110,6 +110,25 @@ const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8
 const patchSchema = MOBILE_API_V1_NOTIFICATIONS["chat.patch"] as never;
 
 describe("mobile chat projection", () => {
+	it("sends only the system notice for compactions in snapshots and patches", () => {
+		const item: Item = {
+			type: "system",
+			key: "e42",
+			id: 42,
+			text: "[context compacted]",
+			compactionSummary: "# Private summary\n".repeat(1000),
+		};
+		const expected = { key: item.key, type: "system", text: "[context compacted]" };
+		const source = new FakeSource(baseView([]));
+		const { projection: chat, notices } = projection(source);
+		chat.snapshot();
+		source.set(baseView([item]));
+		chat.flush();
+		expect(notices).toEqual([{ kind: "patch", params: { seq: 1, upserts: [expected] } }]);
+		expect(chat.snapshot().items).toEqual([expected]);
+		chat.dispose();
+	});
+
 	it("bounds the first snapshot and pages a 2000-item history without gaps or duplicates", async () => {
 		const items: Item[] = [];
 		for (let id = 1; id <= 1000; id++) items.push(user(id * 2), assistant(id * 2 + 1, "回答".repeat(400)));

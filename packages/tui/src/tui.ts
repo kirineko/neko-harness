@@ -51,7 +51,7 @@ import { fileCompletion } from "./file-completion.ts";
 import { modelDisplayName } from "./format.ts";
 import { connectToGateway, type NekoTuiGateway, resolveDataDir } from "./gateway.ts";
 import { HelpDetail } from "./help-ui.ts";
-import { localizeCoreText, localizeError, localizeStatus } from "./i18n/core-text.ts";
+import { localizeError, localizeStatus, systemText } from "./i18n/core-text.ts";
 import { type Language, onLanguageChange, setLanguage, t } from "./i18n/index.ts";
 import { clipboard, clipboardShortcutKey, imagePaths, isClipboardShortcut, readImageFile } from "./image-input.ts";
 import { createInputRouter } from "./input-router.ts";
@@ -63,7 +63,6 @@ import { createAppLayout, usableSize } from "./layout.ts";
 import { openMcpPanel, runMcpSubcommand } from "./mcp-ui.ts";
 import { openNetworkPanel } from "./network-ui.ts";
 import { openPermissionPanel, runPermissionSubcommand } from "./permission-ui.ts";
-import { plainText } from "./plain-text.ts";
 import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
 import { canAutoOpen, QuestionDock } from "./question-dock.ts";
@@ -1853,11 +1852,6 @@ class NekoTuiApp {
 		}
 		this.#ui.requestRender(true);
 	}
-}
-
-/** A plan decision carries the user's feedback, possibly from another client: shown as plain text. */
-function systemText(item: Extract<ChatItem, { type: "system" }>): string {
-	return item.planDecision ? plainText(item.text) : localizeCoreText(item.text);
 }
 
 function assistantContent(item: Extract<ChatItem, { type: "assistant" }>): {

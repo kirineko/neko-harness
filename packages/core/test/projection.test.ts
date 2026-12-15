@@ -1,5 +1,7 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { expect, it } from "vitest";
+import { forkAnchorOf } from "../src/fork-anchor.ts";
+import { promptHistory } from "../src/input-history.ts";
 import { type ChatItem, projectChatView, summarizeToolCall } from "../src/projection.ts";
 
 type ToolChatItem = Extract<ChatItem, { type: "tool" }>;
@@ -44,6 +46,40 @@ const BASE_DOCS = { "pi.agent": { cwd: "/work/demo" } };
 function makeView(entries: unknown[], docs: Record<string, unknown> = BASE_DOCS): ConversationView {
 	return { docs, entries } as unknown as ConversationView;
 }
+
+function summaryMessage(body: string) {
+	const text = `The conversation history before this point was compacted into the following summary:\n\n<summary>\n${body}\n</summary>`;
+	return [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }];
+}
+
+it("unwraps only the outer compaction envelope and keeps Markdown whitespace", () => {
+	const body = "    code\n\n<summary>inner</summary>\n";
+	const entry = { id: 1, kind: "pi.compaction", model: summaryMessage(body) };
+	expect(projectChatView(makeView([entry]), "m").items).toEqual([
+		{ type: "system", id: 1, key: "e1", text: "[context compacted]", compactionSummary: body },
+	]);
+});
+
+it("keeps just the compaction notice for missing, blank or unknown envelopes", () => {
+	for (const model of [undefined, summaryMessage(" \n"), [{ role: "user", content: "<summary>unknown</summary>" }]]) {
+		const entry = { id: 1, kind: "pi.compaction", model };
+		expect(projectChatView(makeView([entry]), "m").items).toStrictEqual([
+			{ type: "system", id: 1, key: "e1", text: "[context compacted]" },
+		]);
+	}
+});
+
+it("keeps pasted summary text in history and forkable, but not native summaries", () => {
+	const model = summaryMessage("pasted");
+	const view = makeView([
+		{ id: 1, kind: "app.neko.input", model },
+		{ id: 2, kind: "pi.compaction", model },
+	]);
+	const { items } = projectChatView(view, "m");
+	expect(promptHistory(items)).toEqual([model[0]!.content[0]!.text]);
+	expect(promptHistory(items.slice(1))).toEqual([]);
+	expect(items.map(forkAnchorOf)).toEqual([{ kind: "before", entryId: 1 }, undefined]);
+});
 
 function toolItems(entries: unknown[], docs?: Record<string, unknown>): ToolChatItem[] {
 	return projectChatView(makeView(entries, docs), "test/model").items.filter(

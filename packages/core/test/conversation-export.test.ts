@@ -1,3 +1,4 @@
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { expect, it } from "vitest";
 import {
 	copyText,
@@ -8,7 +9,7 @@ import {
 	lastAnswerText,
 	MAX_EMBEDDED_IMAGE_BYTES,
 } from "../src/conversation-export.ts";
-import type { ChatImage, ChatItem } from "../src/projection.ts";
+import { type ChatImage, type ChatItem, projectChatView } from "../src/projection.ts";
 
 let counter = 0;
 const key = () => `e${++counter}`;
@@ -108,6 +109,43 @@ it("refuses to export an empty transcript", async () => {
 	await expect(exportConversation("markdown", source([]), { includeThinking: false })).rejects.toThrow(
 		"Nothing to export",
 	);
+});
+
+it("exports projected compactions in order, without model wrappers or invented user turns", async () => {
+	const first = "## First\n\n- item\n\n    code\n";
+	const second = "  Second\n\n</details><script>alert(1)</script>\n";
+	const prefix = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
+	const entries = [first, "", second].map((body, id) => ({
+		id: id + 1,
+		kind: "pi.compaction",
+		model: [{ role: "user", content: [{ type: "text", text: `${prefix}${body}\n</summary>` }], timestamp: 0 }],
+	}));
+	const view = { entries, docs: { "pi.agent": { cwd: "/work/demo" } } } as unknown as ConversationView;
+	const transcript = source(projectChatView(view, "m").items);
+	const options = { includeThinking: false };
+	const md = (await exportConversation("markdown", transcript, options)).content;
+	const html = (await exportConversation("html", transcript, options)).content;
+	const json = (await exportConversation("json", transcript, options)).content;
+	for (const content of [md, html, json]) {
+		expect(content).not.toContain("The conversation history before this point");
+		expect(content.match(/\[context compacted\]/g)).toHaveLength(3);
+		expect(content.indexOf("First")).toBeLessThan(content.indexOf("Second"));
+	}
+	expect(md).not.toContain("## User");
+	expect(md).toContain(first);
+	expect(md).toContain(second);
+	expect(html).not.toContain('class="msg user"');
+	expect(html.match(/<details class="compaction"><summary>/g)).toHaveLength(2);
+	expect(html).toContain('<div class="system">[context compacted]</div>');
+	expect(html).toContain("<h2>First</h2>");
+	expect(html).not.toContain("<script>");
+	expect(html).toContain("&lt;/details&gt;&lt;script&gt;");
+	const notice = { type: "system", text: "[context compacted]" };
+	expect(JSON.parse(json).items).toEqual([
+		{ ...notice, compactionSummary: first },
+		notice,
+		{ ...notice, compactionSummary: second },
+	]);
 });
 
 it("exports Markdown without thinking by default and with it on request", async () => {

@@ -1208,6 +1208,8 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"task.status.cancelled": "Stopped",
 	"message.whale": "neko whale",
 	"message.defaultImagePrompt": "Default image prompt",
+	"message.compacted": "Context compacted",
+	"message.copySummary": "Copy summary",
 	"message.copyAnswer": "Copy answer",
 	"message.fork.label": "{action} ({note})",
 	"message.fork.user": "Fork from this message",

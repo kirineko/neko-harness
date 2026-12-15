@@ -17,6 +17,7 @@ import { ImageGallery } from "./image-gallery";
 import { JobReportCard } from "./job-report-card";
 import { Markdown } from "./markdown";
 import { PlanRow } from "./plan-row";
+import { Icon } from "./primitives";
 import { SkillInvocationCard } from "./skill-card";
 import { SubagentCallCard, SubagentReportCard } from "./subagent-cards";
 import { ThinkingBlock } from "./thinking";
@@ -245,6 +246,46 @@ function AssistantRow({ item, fork }: { item: Extract<ChatItem, { type: "assista
 	);
 }
 
+function CompactionCard({ summary }: { summary: string }) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	return (
+		<div className="chat-row anim-other min-w-0 overflow-hidden rounded-card border border-ink-200 bg-surface shadow-soft">
+			<div className="flex items-center bg-ink-100/60 pr-2 hover:bg-ink-100">
+				<button
+					type="button"
+					className="focus-neko flex min-h-9 flex-1 items-center gap-2 px-3 text-left text-xs font-medium text-ink-600"
+					aria-expanded={open}
+					onClick={() => setOpen(!open)}
+				>
+					<span aria-hidden className="text-ink-500">
+						<Icon
+							name="chevron"
+							size={14}
+							className={`transition-transform motion-reduce:transition-none ${open ? "" : "-rotate-90"}`}
+						/>
+					</span>
+					<span aria-hidden className="text-ink-500">
+						<Icon name="layers" size={14} />
+					</span>
+					{t("message.compacted")}
+				</button>
+				{open && (
+					// The copy row only shows on hover by default; an open summary keeps its action visible.
+					<span className="[&_.copy-row]:opacity-100!">
+						<CopyButton text={summary} label={t("message.copySummary")} align="end" />
+					</span>
+				)}
+			</div>
+			{open && (
+				<div className="compaction-summary scroll-shadow max-h-[60dvh] overflow-auto border-t border-ink-200 px-3 py-2 text-sm">
+					<Markdown text={summary} />
+				</div>
+			)}
+		</div>
+	);
+}
+
 function SystemRow({ text, decision }: { text: string; decision?: boolean }) {
 	const t = useT();
 	return (
@@ -347,6 +388,7 @@ function StreamingRow({ streaming, busy }: { streaming: StreamingView; busy: boo
 /** 消息列表：已提交条目 + 流式块；贴底跟随滚动，离开底部时出现"回到底部"。 */
 export function MessageList({
 	view,
+	sessionId,
 	busy,
 	onSubagent,
 	emptyLabel,
@@ -355,6 +397,7 @@ export function MessageList({
 	fork,
 }: {
 	view: ChatView | null;
+	sessionId?: string | null;
 	busy: boolean;
 	onSubagent?: (taskId: number) => void;
 	focusEntry?: { id: number; nonce: number };
@@ -510,6 +553,8 @@ export function MessageList({
 								);
 							}
 							case "system":
+								if (item.compactionSummary?.trim())
+									return <CompactionCard key={`${sessionId}:${item.key}`} summary={item.compactionSummary} />;
 								if (item.subagentReport?.length)
 									return <SubagentReportCard key={item.key} reports={item.subagentReport} onOpen={onSubagent} />;
 								return item.jobId !== undefined ? (

@@ -17,7 +17,15 @@ void main() {
         ChatItemType.assistant,
         ChatItemType.tool,
         ChatItemType.user,
+        ChatItemType.system,
       ]);
+      expect(transcript.items.last.text, '[context compacted]');
+      expect(transcript.items.last.refs, isEmpty);
+      expect(asJsonList(asJson(result['snapshot'])['items']).last, {
+        'key': 'e1030',
+        'type': 'system',
+        'text': '[context compacted]',
+      });
       expect(transcript.items[1].refFor('text')?.bytes, 9216);
       expect(transcript.items[2].tool?.status, ToolStatus.done);
       expect(transcript.items[3].images.single.entryId, 1029);
@@ -43,6 +51,17 @@ void main() {
       );
       expect(transcript.streaming?.text, '正在汇总测试结果：131 个测试全部通过。');
       expect(transcript.items.last.key, 't-call_10');
+      expect(asJsonList(patch['upserts']).first, {
+        'key': 'e1031',
+        'type': 'system',
+        'text': '[context compacted]',
+      });
+      final notices = transcript.items.where(
+        (i) => i.type == ChatItemType.system,
+      );
+      expect(notices.map((i) => i.key), ['e1030', 'e1031']);
+      expect(notices.last.text, '[context compacted]');
+      expect(notices.last.refs, isEmpty);
     });
 
     test('审批与子 agent fixtures 可解析', () {

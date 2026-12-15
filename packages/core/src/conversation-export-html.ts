@@ -46,7 +46,7 @@ h1{font-size:1.5rem;margin:0 0 4px}
 .md table{border-collapse:collapse}.md th,.md td{border:1px solid var(--border);padding:4px 8px}
 .md blockquote{margin:0;padding-left:12px;border-left:3px solid var(--border);color:var(--muted)}
 details{margin:8px 0}summary{cursor:pointer;color:var(--muted)}
-details.tool{border:1px solid var(--border);border-radius:8px;padding:6px 12px;margin:12px 0}
+details.compaction,details.tool{border:1px solid var(--border);border-radius:8px;padding:6px 12px;margin:12px 0}
 details.tool.error>summary .status{color:#cf222e}
 .label{font-size:.75rem;color:var(--muted);margin-top:8px}
 .note{color:var(--muted);font-style:italic;margin-top:6px}
@@ -147,7 +147,13 @@ export async function exportHtml(
 	const body: string[] = [];
 	for (const item of source.items) {
 		if (item.type === "system") {
-			body.push(`<div class="system">${escapeHtml(oneLine(item.text))}</div>`);
+			const notice = escapeHtml(oneLine(item.text));
+			if (item.compactionSummary === undefined) {
+				body.push(`<div class="system">${notice}</div>`);
+			} else {
+				const content = markdown.parse(item.compactionSummary, { async: false });
+				body.push(`<details class="compaction"><summary>${notice}</summary><div class="md">${content}</div></details>`);
+			}
 		} else if (item.type === "user") {
 			const text = userText(item);
 			body.push(

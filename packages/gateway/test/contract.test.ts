@@ -171,7 +171,7 @@ it("accepts nullable diff fields on tool items and streaming calls", () => {
 	expect(compile(ChatViewSchema).check(missingDiff)).toBe(false);
 });
 
-it("accepts a subagent delivery on a system item and rejects a malformed one", () => {
+it("validates optional system item payloads for subagent deliveries and compactions", () => {
 	const view = {
 		model: "deepseek/deepseek-chat",
 		agent: { model: null, thinkingLevel: "off" },
@@ -194,6 +194,14 @@ it("accepts a subagent delivery on a system item and rejects a malformed one", (
 	};
 	const system = { type: "system", key: "e2", id: 2, text: "Subagent agent-7 round 12 completed: done" };
 	const check = compile(ChatViewSchema).check;
+	const compacted = { type: "system", key: "e3", id: 3, text: "[context compacted]" };
+	expect(check({ ...view, items: [compacted, { ...compacted, key: "e4", id: 4, compactionSummary: "## Goal" }] })).toBe(
+		true,
+	);
+	for (const compactionSummary of [123, {}, null]) {
+		expect(check({ ...view, items: [{ ...compacted, compactionSummary }] })).toBe(false);
+	}
+
 	expect(check({ ...view, items: [{ ...system, subagentReport: [report, { ...report, kind: "blocked" }] }] })).toBe(
 		true,
 	);

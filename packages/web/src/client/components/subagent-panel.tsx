@@ -441,6 +441,7 @@ function Detail({
 			)}
 			<ImageReaderContext.Provider value={imageReader}>
 				<MessageList
+					sessionId={active ? entry.agentId : null}
 					view={merged}
 					focusEntry={targetEntry !== undefined && target ? { id: targetEntry, nonce: target.nonce } : undefined}
 					onLoadEarlier={active && before != null ? history : undefined}

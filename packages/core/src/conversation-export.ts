@@ -128,6 +128,7 @@ function exportMarkdown(source: ExportSource, options: ExportOptions): string {
 		if (item.type === "system") {
 			role = null;
 			out.push("---", "", `*${escapeInline(oneLine(item.text))}*`, "");
+			if (item.compactionSummary !== undefined) out.push(item.compactionSummary, "");
 		} else if (item.type === "user") {
 			heading("user");
 			const text = userText(item);
@@ -217,7 +218,7 @@ function exportJson(source: ExportSource, options: ExportOptions): string {
 					})),
 				};
 			default:
-				return { type: "system", text: item.text };
+				return { type: "system", text: item.text, compactionSummary: item.compactionSummary };
 		}
 	});
 	return `${JSON.stringify(

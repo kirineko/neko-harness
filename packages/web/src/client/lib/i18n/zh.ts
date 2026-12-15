@@ -1154,6 +1154,8 @@ export const zh = {
 	"task.status.cancelled": "已停止",
 	"message.whale": "neko 小鲸鱼",
 	"message.defaultImagePrompt": "默认图片提示",
+	"message.compacted": "上下文已压缩",
+	"message.copySummary": "复制摘要",
 	"message.copyAnswer": "复制回答",
 	"message.fork.label": "{action}（{note}）",
 	"message.fork.user": "从这条用户消息分叉",
