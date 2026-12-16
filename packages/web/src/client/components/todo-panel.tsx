@@ -60,22 +60,22 @@ export function TodoPanel(props: { id: string; onClose: () => void }) {
 			className="flex max-h-[min(45dvh,20rem)] min-h-[3rem] shrink-[10] flex-col border-b border-sakura-200 bg-base"
 			onKeyDown={onKeyDown}
 		>
-			<div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-xs">
-				<strong className="text-ink-800">{t("todo.heading", { done: todo.completed, total: todo.total })}</strong>
-				{todo.offline && (
-					<output className="rounded-full border border-sakura-300 bg-sakura-50 px-2 py-0.5 text-sakura-800">
-						{t("todo.offlineNote")}
-					</output>
-				)}
-				<button
-					type="button"
-					className="focus-neko ml-auto rounded-lg px-2 py-1 text-ink-600 hover:bg-sakura-50"
-					onClick={props.onClose}
-				>
-					{t("common.close")}
-				</button>
-			</div>
 			<div className="chat-column flex min-h-0 flex-1 flex-col">
+				<div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 text-xs">
+					<strong className="text-ink-800">{t("todo.heading", { done: todo.completed, total: todo.total })}</strong>
+					{todo.offline && (
+						<output className="rounded-full border border-sakura-300 bg-sakura-50 px-2 py-0.5 text-sakura-800">
+							{t("todo.offlineNote")}
+						</output>
+					)}
+					<button
+						type="button"
+						className="focus-neko ml-auto rounded-lg px-2 py-1 text-ink-600 hover:bg-sakura-50"
+						onClick={props.onClose}
+					>
+						{t("common.close")}
+					</button>
+				</div>
 				<section
 					className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2"
 					data-todo-scroll
@@ -87,11 +87,11 @@ export function TodoPanel(props: { id: string; onClose: () => void }) {
 						{todo.items.map((item) => (
 							<li key={item.id} className="flex min-w-0 items-start gap-2 text-sm" data-status={item.status}>
 								<span
-									className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${MARKS[item.status]}`}
+									className={`mt-px inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs leading-none font-medium ${MARKS[item.status]}`}
 								>
 									<Icon
 										name={item.status === "completed" ? "check" : item.status === "in_progress" ? "spinner" : "clock"}
-										size={12}
+										size={11}
 									/>
 									{todoStatusLabel(item.status)}
 								</span>

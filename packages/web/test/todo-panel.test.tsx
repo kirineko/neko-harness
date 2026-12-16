@@ -101,6 +101,20 @@ it("shows progress in the entry and the three states in saved order with full co
 	// The full saved text is there (nothing clipped), as plain text.
 	expect(rows[3]!.textContent).toContain(long);
 	expect(host.querySelector("[data-todo-scroll] script, [data-todo-scroll] a, [data-todo-scroll] strong")).toBeNull();
+	// Panel header and list share the centered chat column so wide screens do not leave an empty strip above the list.
+	const column = host.querySelector<HTMLElement>("[data-todo-panel] > .chat-column")!;
+	expect(column).not.toBeNull();
+	expect(column.contains(host.querySelector("[data-todo-panel] strong"))).toBe(true);
+	expect(column.contains(host.querySelector("[data-todo-scroll]"))).toBe(true);
+	// Status pills stay compact and vertically aligned with the first line of single- and multi-line items.
+	for (const row of rows) {
+		expect(row.className).toContain("items-start");
+		const pill = row.querySelector("span:first-child")!;
+		expect(pill.className).toContain("text-xs");
+		expect(pill.className).toContain("leading-none");
+		expect(pill.className).toContain("mt-px");
+		expect(pill.className).not.toContain("mt-0.5");
+	}
 	await act(async () => root.unmount());
 });
 

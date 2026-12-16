@@ -776,3 +776,91 @@ it("clears an own-tab notice immediately when a new question arrives or a chat m
 		vi.useRealTimers();
 	}
 });
+
+it("auto-opens a new question when an empty composer holds focus without stealing focus, including after answering a previous question", async () => {
+	connect([]);
+	const host = await mountAll();
+	const composer = composerArea(host);
+	await act(async () => composer.focus());
+	expect(document.activeElement).toBe(composer);
+	expect(composer.value).toBe("");
+
+	// Typical flow: user pressed Enter to send, draft cleared, focus remained in the empty composer.
+	const first = question({ id: 61, version: "v1", question: "First after send?" });
+	records.set(first.id, first);
+	await act(async () => storeActions.setView(pendingView([first])));
+	await flush();
+	expect(card(host)!.dataset.open).toBe("true");
+	expect(card(host)!.querySelector("[data-question-options]")).not.toBeNull();
+	expect(document.activeElement).toBe(composer);
+
+	// Answering Question 1 while focus is inside the card returns focus to the empty composer; Question 2 still auto-opens.
+	await click(option(card(host)!, "Postgres"));
+	const submitBtn = button(card(host)!, "提交回答");
+	await act(async () => submitBtn.focus());
+	expect(card(host)!.contains(document.activeElement)).toBe(true);
+	await click(submitBtn);
+	await flush();
+	expect(card(host)).toBeNull();
+	expect(document.activeElement).toBe(composer);
+
+	const second = question({ id: 62, version: "v1", question: "Follow-up question?" });
+	records.set(second.id, second);
+	await act(async () => storeActions.setView(pendingView([second])));
+	await flush();
+	expect(card(host)!.dataset.open).toBe("true");
+	expect(card(host)!.querySelector("[data-question-options]")).not.toBeNull();
+	expect(document.activeElement).toBe(composer);
+});
+
+it("keeps a new question folded during IME composition or when an attachment is queued, then auto-opens once idle", async () => {
+	connect([]);
+	const host = await mountAll();
+	const composer = composerArea(host);
+	await act(async () => composer.focus());
+
+	// Active IME composition on an empty textarea counts as actively editing.
+	await act(async () => {
+		composer.dispatchEvent(new dom.window.Event("compositionstart", { bubbles: true }));
+	});
+	const duringIme = question({ id: 71, version: "v1", question: "During IME?" });
+	records.set(duringIme.id, duringIme);
+	await act(async () => storeActions.setView(pendingView([duringIme])));
+	await flush();
+	expect(card(host)!.dataset.open).toBe("false");
+	expect(document.activeElement).toBe(composer);
+
+	await act(async () => {
+		composer.dispatchEvent(new dom.window.Event("compositionend", { bubbles: true }));
+	});
+	const afterIme = question({ id: 72, version: "v1", question: "After IME?" });
+	records.set(afterIme.id, afterIme);
+	await act(async () => storeActions.setView(pendingView([afterIme])));
+	await flush();
+	expect(card(host)!.dataset.open).toBe("true");
+	expect(document.activeElement).toBe(composer);
+
+	// An attached file with an empty text draft also keeps incoming questions folded.
+	const originalCreateObjectURL = URL.createObjectURL;
+	const originalRevokeObjectURL = URL.revokeObjectURL;
+	URL.createObjectURL = () => "blob:mock-image";
+	URL.revokeObjectURL = () => {};
+	try {
+		connect([]);
+		const attachHost = await mountAll();
+		const fileInput = attachHost.querySelector<HTMLInputElement>('input[type="file"]')!;
+		const image = new dom.window.File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+		Object.defineProperty(fileInput, "files", { value: [image], configurable: true });
+		await act(async () => {
+			fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		const withAttachment = question({ id: 73, version: "v1", question: "With attachment?" });
+		records.set(withAttachment.id, withAttachment);
+		await act(async () => storeActions.setView(pendingView([withAttachment])));
+		await flush();
+		expect(card(attachHost)!.dataset.open).toBe("false");
+	} finally {
+		URL.createObjectURL = originalCreateObjectURL;
+		URL.revokeObjectURL = originalRevokeObjectURL;
+	}
+});

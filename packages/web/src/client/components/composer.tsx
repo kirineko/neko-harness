@@ -63,6 +63,7 @@ type Draft = { text: string; files: Attachment[]; requestId: string };
 const drafts = new Map<string, Draft>();
 const draftListeners = new Set<() => void>();
 const submitting = new Set<string>();
+const composingSessions = new Set<string>();
 const skillCache = new Map<string, readonly NekoSkillInfo[]>();
 const COMMAND_PAGE_STEP = 6;
 
@@ -81,12 +82,11 @@ export function seedComposerDraft(sessionId: string, text: string): void {
 	for (const listener of draftListeners) listener();
 }
 
-/** Whether the user is composing here (a non-empty draft or the input has focus); a question card then stays folded. */
+/** Whether the user is actively editing here (non-empty draft, attachments, or IME composition); a question card then stays folded. */
 export function composerEngaged(sessionId: string): boolean {
+	if (composingSessions.has(sessionId)) return true;
 	const draft = drafts.get(sessionId);
-	if (draft && (draft.text.trim() !== "" || draft.files.length > 0)) return true;
-	const active = document.activeElement;
-	return active?.tagName === "TEXTAREA" && active.hasAttribute("data-composer-input");
+	return Boolean(draft && (draft.text.trim() !== "" || draft.files.length > 0));
 }
 
 function saveDraftBeforeUpgrade(options: { readonly persistent: boolean; readonly requireWebInfo: boolean }): boolean {
@@ -323,6 +323,12 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		el.focus();
 		el.setSelectionRange(el.value.length, el.value.length);
 	}, [props.disabled, props.sessionId]);
+	useEffect(
+		() => () => {
+			composingSessions.delete(props.sessionId);
+		},
+		[props.sessionId],
+	);
 	const locked = useRef(false);
 	const history = useMemo(() => promptHistory(view?.items ?? []), [view?.items]);
 	const browse = useRef<HistoryBrowse | null>(null);
@@ -1198,13 +1204,16 @@ function SessionComposer(props: Props & { sessionId: string }) {
 							}
 						}}
 						onBlur={() => {
+							composingSessions.delete(props.sessionId);
 							mentions.close();
 							if (menuMode === "slash") openMenu("closed");
 						}}
 						onCompositionStart={() => {
+							composingSessions.add(props.sessionId);
 							mentions.close();
 						}}
 						onCompositionEnd={(e) => {
+							composingSessions.delete(props.sessionId);
 							mentions.refresh();
 							syncSlashMenu(e.currentTarget, true);
 						}}
