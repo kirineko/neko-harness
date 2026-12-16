@@ -586,8 +586,9 @@ it("supports start cwd, waitSeconds: 0, and lists running jobs when maxRunning i
 			expect(texts).toContain("sub");
 			expect(texts).toContain("does not exist");
 			expect(texts).toContain("Too many running jobs (limit 4):");
-			expect(texts).toContain("bg-1");
-			expect(texts).toContain("bg-4");
+			// Parallel starts race, so any one of the five can be the rejected call; the error lists the four that won.
+			const limitError = (await toolTexts(runtime)).find((text) => text.includes("Too many running jobs"));
+			expect(limitError?.match(/bg-\d/g)).toHaveLength(4);
 		} finally {
 			await runtime.close();
 		}
