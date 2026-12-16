@@ -211,6 +211,10 @@ it("keeps a background job running while a question waits and reports it only af
 		20_000,
 	);
 	// The report that arrived while the question waited was placed after the answer, as a system notice.
+	await eventually(
+		() => chat.view.value?.items.some((item) => item.type === "system") === true,
+		"job report delivered",
+	);
 	const order = chat.view.value!.items.map((item) => (item.type === "tool" ? item.name : item.type));
 	expect(order.indexOf("system")).toBeGreaterThan(order.lastIndexOf("ask_user"));
 	expect(userTexts(chat)).toEqual(["start a job and ask"]);
