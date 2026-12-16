@@ -867,3 +867,44 @@ it("enforces isolated subagent workspace boundary against the child's own cwd ra
 		await rm(isolatedDir, { recursive: true, force: true });
 	}
 });
+it("resolves optional job start cwd into approval preview, digest, and outside_workspace risk", async () => {
+	const { mkdir } = await import("node:fs/promises");
+	const dir = await mkdtemp(join(tmpdir(), "neko-job-cwd-app-"));
+	const sub = join(dir, "sub");
+	const outside = await mkdtemp(join(tmpdir(), "neko-job-cwd-out-"));
+	await mkdir(sub);
+	const faux = fauxProvider();
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		cwd: dir,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		permissionSettings: { defaultMode: "auto-edit" },
+	});
+	try {
+		const insideDesc = await runtime.approvals.buildDescriptor(
+			"job",
+			{ action: "start", command: "npm run dev", cwd: "sub" },
+			dir,
+			dir,
+		);
+		expect(insideDesc).not.toBeNull();
+		expect(insideDesc!.cwd).toContain("sub");
+		expect(insideDesc!.risks).toEqual([]);
+
+		const outsideDesc = await runtime.approvals.buildDescriptor(
+			"job",
+			{ action: "start", command: "npm run dev", cwd: outside },
+			dir,
+			dir,
+		);
+		expect(outsideDesc).not.toBeNull();
+		expect(outsideDesc!.risks).toContain("outside_workspace");
+		expect(outsideDesc!.suggestedRule).toBeNull();
+		expect(outsideDesc!.canonicalDigest).not.toBe(insideDesc!.canonicalDigest);
+	} finally {
+		await runtime.close();
+		await rm(dir, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
+	}
+});

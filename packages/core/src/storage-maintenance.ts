@@ -1,6 +1,8 @@
-import { statSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { InboxDoc, LiveDoc, ProviderDoc, UsageDoc } from "@earendil-works/pi-durable";
+import { jobLogsDirForStorage } from "./job-logs.ts";
 import { SessionMetadataDoc } from "./session-metadata.ts";
 import { checkStorageSchema } from "./storage-schema.ts";
 
@@ -84,6 +86,7 @@ function resetRoot(db: DatabaseSync) {
 export function purgeClosedStore(path: string, ids: number[], revision: number) {
 	statSync(path);
 	const db = new DatabaseSync(path);
+	let doomedIds: number[] = [];
 	try {
 		db.exec("BEGIN IMMEDIATE");
 		checkStorageSchema(db);
@@ -97,6 +100,7 @@ export function purgeClosedStore(path: string, ids: number[], revision: number) 
 			throw Error("STORAGE_STALE");
 		db.exec(`WITH RECURSIVE children(id) AS (SELECT id FROM doomed UNION SELECT c.id FROM conversations c JOIN children ON c.owner_conversation_id=children.id)
  INSERT OR IGNORE INTO doomed SELECT id FROM children`);
+		doomedIds = (db.prepare("SELECT id FROM doomed").all() as { id: number }[]).map((row) => Number(row.id));
 		if (
 			db
 				.prepare(
@@ -169,5 +173,14 @@ export function purgeClosedStore(path: string, ids: number[], revision: number) 
 		db.exec("COMMIT");
 	} finally {
 		db.close();
+	}
+	// Remove per-conversation job log directories only after the SQLite transaction commits.
+	const jobLogsDir = jobLogsDirForStorage(path);
+	for (const id of doomedIds) {
+		try {
+			rmSync(join(jobLogsDir, String(id)), { recursive: true, force: true });
+		} catch {
+			// Ignore best-effort log cleanup errors after the purge has committed.
+		}
 	}
 }

@@ -1,5 +1,6 @@
 import type { ChatView, SubagentSummary } from "@neko-harness/core";
 import { downloadImage } from "@neko-harness/core/image-transfer";
+import { JobTail } from "@neko-harness/core/job-summary";
 import { mergeTranscriptItems } from "@neko-harness/core/transcript-items";
 import type { WireJobSummary } from "@neko-harness/gateway/contract";
 import {
@@ -15,7 +16,13 @@ import {
 } from "react";
 import { appActions } from "../lib/bootstrap";
 import { useT } from "../lib/i18n/index.ts";
-import { jobStatusText, sanitizeJobOutput } from "../lib/job-output";
+import {
+	JOB_FALLBACK_POLL_MS,
+	JOB_LONG_POLL_MS,
+	jobStatusText,
+	nextPollBackoffMs,
+	sanitizeJobOutput,
+} from "../lib/job-output";
 import { usePanelWidth } from "../lib/panel-width.ts";
 import { useNekoState } from "../lib/store";
 import { type Collapsed, type CollapsibleArea, readCollapsed, writeCollapsed } from "../lib/subagent-layout.ts";
@@ -25,8 +32,6 @@ import { Icon } from "./primitives";
 import { ResizeHandle } from "./resize-handle";
 import { RoleBadge, RoundStatusPill, WorktreeBadge } from "./subagent-cards";
 import { SubagentWorktreeSection } from "./subagent-worktree-section";
-
-const OUTPUT_POLL_MS = 1500;
 
 const MINI_BUTTON =
 	"focus-neko rounded-lg border border-tianyi-200 bg-surface px-2 py-1 text-xs font-medium text-ink-700 hover:bg-tianyi-50 disabled:opacity-50";
@@ -39,7 +44,7 @@ const JOB_TONE: Record<WireJobSummary["status"], string> = {
 	lost: "bg-sakura-100 text-sakura-900",
 };
 
-/** One background job of the round. Its output is read on demand and kept per job, so jobs never show each other's text. */
+/** One background job of the round. Its output is read incrementally by offset and kept per job. */
 function JobRow({
 	sessionId,
 	job,
@@ -57,31 +62,102 @@ function JobRow({
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
-	const [text, setText] = useState<string>();
+	const tail = useRef(new JobTail());
+	const tailKey = useRef(`${sessionId}:${job.jobId}`);
+	const [, setVersion] = useState(0);
+	const [readError, setReadError] = useState("");
+	const retryRef = useRef<(() => void) | null>(null);
 	const running = job.status === "running";
 	const runningRef = useRef(running);
 	runningRef.current = running;
-	const report = useRef(onError);
-	report.current = onError;
+
+	if (tailKey.current !== `${sessionId}:${job.jobId}`) {
+		tailKey.current = `${sessionId}:${job.jobId}`;
+		tail.current = new JobTail();
+	}
+
+	const drainTerminalRef = useRef<(() => void) | null>(null);
+
 	useEffect(() => {
 		if (!open) return;
 		let stale = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const read = async () => {
-			try {
-				const data = await appActions.jobOutput(sessionId, job.jobId);
-				if (!stale) setText(sanitizeJobOutput(data.text));
-			} catch (e) {
-				if (!stale) report.current(String(e));
-			}
-			if (!stale && runningRef.current) timer = setTimeout(() => void read(), OUTPUT_POLL_MS);
+		let inFlight = false;
+		let errorAttempt = 0;
+		let lastReadRunning = runningRef.current;
+
+		const schedule = (ms: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(() => void read(), ms);
 		};
+
+		const read = async () => {
+			if (stale || inFlight) return;
+			inFlight = true;
+			const offset = tail.current.offset;
+			const useLongPoll = runningRef.current && offset !== undefined;
+			const startedAt = Date.now();
+			try {
+				const data = await appActions.jobOutput(
+					sessionId,
+					job.jobId,
+					offset,
+					useLongPoll ? { waitMs: JOB_LONG_POLL_MS } : undefined,
+				);
+				if (stale) return;
+				errorAttempt = 0;
+				tail.current.apply(data, sanitizeJobOutput);
+				setReadError("");
+				setVersion((v) => v + 1);
+				lastReadRunning = data.job.status === "running";
+				if (lastReadRunning) {
+					if (!runningRef.current) {
+						schedule(0);
+					} else {
+						const elapsed = Date.now() - startedAt;
+						const delay = useLongPoll && data.text === "" && elapsed < 250 ? JOB_FALLBACK_POLL_MS : 50;
+						schedule(delay);
+					}
+				}
+			} catch (e) {
+				if (stale) return;
+				setReadError(e instanceof Error ? e.message : String(e));
+				if (runningRef.current || lastReadRunning || tail.current.offset === undefined) {
+					schedule(nextPollBackoffMs(errorAttempt++));
+				}
+			} finally {
+				inFlight = false;
+			}
+		};
+
+		retryRef.current = () => {
+			clearTimeout(timer);
+			timer = undefined;
+			errorAttempt = 0;
+			void read();
+		};
+
+		drainTerminalRef.current = () => {
+			if (stale || inFlight || !lastReadRunning) return;
+			clearTimeout(timer);
+			timer = undefined;
+			void read();
+		};
+
 		void read();
 		return () => {
 			stale = true;
+			retryRef.current = null;
+			drainTerminalRef.current = null;
 			clearTimeout(timer);
 		};
 	}, [open, sessionId, job.jobId]);
+
+	useEffect(() => {
+		if (!running) drainTerminalRef.current?.();
+	}, [running]);
+
+	const text = tail.current.text;
 	return (
 		<li className="rounded-xl border border-tianyi-100 bg-surface p-2.5">
 			<div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -117,9 +193,29 @@ function JobRow({
 				{job.command}
 			</code>
 			{open && (
-				<pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-ink-50 p-2 font-mono text-xs text-ink-800">
-					{text === undefined ? t("job.reading") : text === "" ? t("job.noOutput") : text}
-				</pre>
+				<div className="mt-2 space-y-1.5">
+					{readError && (
+						<div
+							role="alert"
+							className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sakura-100 px-2 py-1 text-xs text-sakura-900"
+						>
+							<span className="min-w-0 flex-1 break-words">{readError}</span>
+							<button
+								type="button"
+								className="focus-neko shrink-0 rounded border border-sakura-300 bg-surface px-1.5 py-0.5 font-medium"
+								onClick={() => retryRef.current?.()}
+							>
+								{t("job.retry")}
+							</button>
+						</div>
+					)}
+					{tail.current.dropped > 0 && (
+						<p className="text-xs text-sakura-800">{t("job.dropped", { count: tail.current.dropped })}</p>
+					)}
+					<pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-ink-50 p-2 font-mono text-xs text-ink-800">
+						{tail.current.offset === undefined ? t("job.reading") : text === "" ? t("job.noOutput") : text}
+					</pre>
+				</div>
 			)}
 		</li>
 	);

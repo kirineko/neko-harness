@@ -94,6 +94,12 @@ export function splitJobReport(text: string): JobReportParts {
 	return { head, command, output: output === "" ? undefined : output };
 }
 
+/** Split a single or coalesced multi-job report text into individual report blocks. */
+export function splitJobReports(text: string): JobReportParts[] {
+	const blocks = text.split(/\n\n(?=\[Background job )/);
+	return blocks.map((block) => splitJobReport(block));
+}
+
 export type JobTailRead = {
 	readonly text: string;
 	/** Pass back as `since` to continue reading. */

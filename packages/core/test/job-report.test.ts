@@ -101,7 +101,55 @@ const rules = async (tools: string[]) => {
 it("adds the job guideline only when the job tool is enabled, using its real parameter names", async () => {
 	const withJob = await rules(["read", "job"]);
 	expect(withJob).toContain('action:"start"');
-	for (const name of ["command", "jobId", "since", "stop", "list", "output"]) expect(withJob).toContain(name);
+	for (const name of [
+		"command",
+		"jobId",
+		"since",
+		"stop",
+		"list",
+		"output",
+		"cwd",
+		"waitSeconds",
+		"waitFor",
+		"waitExit",
+		"pattern",
+		"tailLines",
+		"handoff",
+	])
+		expect(withJob).toContain(name);
 	expect(withJob).toContain("no stdin");
 	expect(await rules(["read"])).not.toContain("job");
+});
+it("projects coalesced multi-job reports with jobIds and splits report blocks", async () => {
+	const { splitJobReports } = await import("../src/job-summary.ts");
+	const batchText = [
+		'[Background job job-1 "a" exited, exit code 0]\nCommand: echo a\nLast output (use the job tool\'s output action with jobId "job-1" for more):\na',
+		'[Background job job-2 "b" failed, exit code 1]\nCommand: exit 1\nIt produced no output.',
+	].join("\n\n");
+	const blocks = splitJobReports(batchText);
+	expect(blocks).toHaveLength(2);
+	expect(blocks[0]).toMatchObject({ command: "echo a", output: "a" });
+	expect(blocks[1]).toMatchObject({ command: "exit 1", output: undefined });
+
+	const { items } = projectChatView(
+		view([
+			userEntry(1, "go"),
+			userEntry(2, batchText, {
+				at: 0,
+				prompt: batchText,
+				images: [],
+				jobReport: {
+					jobId: "job-1",
+					status: "exited",
+					exitCode: 0,
+					items: [
+						{ jobId: "job-1", status: "exited", exitCode: 0 },
+						{ jobId: "job-2", status: "failed", exitCode: 1 },
+					],
+				},
+			}),
+		]),
+		"test/model",
+	);
+	expect(items[1]).toMatchObject({ type: "system", jobId: "job-1", jobIds: ["job-1", "job-2"] });
 });

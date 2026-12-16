@@ -288,3 +288,43 @@ it("does not list waiting instructions in a fork's frozen history", async () => 
 	await render({ historyThrough: 5 });
 	expect(waitingSection()).toBeNull();
 });
+
+it("reads subagent job output incrementally with since offset and long-poll waitMs", async () => {
+	vi.useFakeTimers();
+	try {
+		const runningJob = { ...job, status: "running", endedAt: null, exitCode: null };
+		storeActions.setView(chatView({ busy: false, jobs: [runningJob] as never }));
+		pushChild([]);
+		const calls: Array<{ since: number | undefined; waitMs: number | undefined }> = [];
+		const responses = [
+			{ job: runningJob, text: "first\n", offset: 6, truncated: false, dropped: 0 },
+			{
+				job: { ...runningJob, status: "exited", exitCode: 0, endedAt: 5000 },
+				text: "second\n",
+				offset: 13,
+				truncated: false,
+				dropped: 0,
+			},
+		];
+		vi.spyOn(appActions, "jobOutput").mockImplementation(async (_sessionId, _jobId, since, options) => {
+			calls.push({ since, waitMs: options?.waitMs });
+			return responses.shift() as never;
+		});
+
+		await render();
+		await act(async () => byText("输出").click());
+		expect(calls).toEqual([{ since: undefined, waitMs: undefined }]);
+		expect(host.textContent).toContain("first");
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(60);
+		});
+		expect(calls).toEqual([
+			{ since: undefined, waitMs: undefined },
+			{ since: 6, waitMs: 20_000 },
+		]);
+		expect(host.textContent).toContain("first\nsecond");
+	} finally {
+		vi.useRealTimers();
+	}
+});

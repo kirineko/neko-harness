@@ -1,12 +1,15 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { expect, it } from "vitest";
+import type { ConversationId } from "@earendil-works/pi-durable";
+import { expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { NekoInput } from "../src/input.ts";
+import { type JobIo, JobManager } from "../src/job-engine.ts";
+import { jobLogsDirForStorage } from "../src/job-logs.ts";
 import { JOB_LIMITS } from "../src/jobs.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import { listDelegations } from "../src/subagents.ts";
@@ -330,7 +333,7 @@ it(
 		withDir(async (dir) => {
 			const counter = join(dir, "runs");
 			const first = await open(dir, [
-				call({ action: "start", command: `echo run >> ${shellPath(counter)}; sleep 300` }),
+				call({ action: "start", command: `echo run >> ${shellPath(counter)}; printf recovered; sleep 300` }),
 				answer("started"),
 			]);
 			await first.waitAnswer(await first.submit("go"));
@@ -342,13 +345,17 @@ it(
 				await until(async () => (await second.root.jobs())[0]?.status === "lost");
 				await until(async () => (await reports(second)).length === 1);
 				expect(jobReportOf((await reports(second))[0]!)).toMatchObject({ jobId: "job-1", status: "lost" });
+				const recovered = await second.root.jobOutput("job-1");
+				expect(recovered.output).toMatchObject({ text: "recovered", offset: 9 });
 				expect((await readFile(counter, "utf8")).trim().split("\n")).toHaveLength(1);
 			} finally {
 				await second.close();
 			}
-			const third = await open(dir, []);
+			const third = await open(dir, [call({ action: "output", jobId: "job-1", pattern: "recovered" }), answer("done")]);
 			try {
-				await new Promise((resolve) => setTimeout(resolve, 400));
+				await third.waitAnswer(await third.submit("inspect"));
+				expect((await toolTexts(third))[0]).toContain("Output (next offset 9):");
+				expect((await third.root.jobOutput("job-1", 9)).output.text).toBe("");
 				expect(await reports(third)).toHaveLength(1);
 				expect((await third.root.jobs())[0]!.status).toBe("lost");
 			} finally {
@@ -552,4 +559,240 @@ it("rejects a write over a file that was created after the writer saw it missing
 		} finally {
 			await runtime.close();
 		}
+	}));
+
+it("supports start cwd, waitSeconds: 0, and lists running jobs when maxRunning is reached", () =>
+	withDir(async (dir) => {
+		const { mkdir } = await import("node:fs/promises");
+		const sub = join(dir, "sub");
+		await mkdir(sub);
+		const runtime = await open(dir, [
+			call(
+				{ action: "start", command: "pwd", cwd: "sub", title: "in-sub" },
+				{ action: "start", command: "sleep 30", cwd: "missing-dir" },
+			),
+			call(
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "bg-1" },
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "bg-2" },
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "bg-3" },
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "bg-4" },
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "bg-5" },
+			),
+			answer("done"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("go"));
+			const texts = (await toolTexts(runtime)).join("\n");
+			expect(texts).toContain("sub");
+			expect(texts).toContain("does not exist");
+			expect(texts).toContain("Too many running jobs (limit 4):");
+			expect(texts).toContain("bg-1");
+			expect(texts).toContain("bg-4");
+		} finally {
+			await runtime.close();
+		}
+	}));
+
+it(
+	"supports output waitFor, waitExit, pattern filtering over disk logs past 64 KiB, restartJob, and long-poll readOutput",
+	() =>
+		withDir(async (dir) => {
+			const bigScript = [
+				'console.log("EARLY_ERROR_MARKER: root cause");',
+				'for (let i = 0; i < 1200; i++) console.log("noise-" + i + "-" + "x".repeat(70));',
+				'setTimeout(() => console.log("READY_PORT=5173"), 250);',
+				'setTimeout(() => console.log("FINAL_LINE"), 500);',
+			].join("");
+			const cmd = `${shellPath(process.execPath)} -e ${quoteShell(bigScript)}`;
+			const runtime = await open(dir, [
+				call({ action: "start", command: cmd, waitSeconds: 0, title: "builder" }),
+				call({ action: "output", jobId: "job-1", waitSeconds: 15, waitFor: "READY_PORT=\\d+" }),
+				call({ action: "output", jobId: "job-1", waitSeconds: 15, waitExit: true }),
+				call({ action: "output", jobId: "job-1", pattern: "EARLY_ERROR_MARKER|FINAL_LINE", tailLines: 5 }),
+				answer("all checked"),
+			]);
+			try {
+				expect(await runtime.waitAnswer(await runtime.submit("go"))).toEqual({ status: "done", text: "all checked" });
+				const results = (await toolTexts(runtime)).reverse();
+				expect(results[1]).toContain("READY_PORT=5173");
+				expect(results[2]).toContain("exited");
+				expect(results[3]).toContain("EARLY_ERROR_MARKER: root cause");
+				expect(results[3]).toContain("FINAL_LINE");
+				expect(results[3]).not.toContain("noise-500");
+
+				// Explicit restart creates a new jobId with same command & cwd
+				const restarted = await runtime.root.restartJob("job-1");
+				expect(restarted.jobId).toBe("job-2");
+				expect(restarted.status).toBe("running");
+				expect(restarted.command).toBe(cmd);
+				// Long-poll readOutput wakes when output arrives / job exits
+				const polled = await runtime.root.jobOutput("job-2", 0, { waitMs: 5000 });
+				expect(polled.output.text.length).toBeGreaterThan(0);
+				await until(async () => (await runtime.root.jobs()).find((j) => j.jobId === "job-2")?.status === "exited");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it("transfers coder handoff jobs to parent on normal completion while stopping non-handoff jobs", () =>
+	withDir(async (dir) => {
+		const runtime = await open(dir, [
+			fauxAssistantMessage([fauxToolCall("subagent", { type: "coder", task: "start dev server", title: "dev" })], {
+				stopReason: "toolUse",
+			}),
+			call(
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "dev-server", handoff: true },
+				{ action: "start", command: "sleep 30", waitSeconds: 0, title: "temp-watcher" },
+			),
+			answer("dev server running as job-1"),
+			answer("integrated"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("delegate"));
+			const jobs = await runtime.root.jobs();
+			const handedOff = jobs.find((j) => j.title === "dev-server")!;
+			const temp = jobs.find((j) => j.title === "temp-watcher")!;
+			expect(handedOff.status).toBe("running");
+			expect(handedOff.roundId).toBeUndefined();
+			expect(temp.status).toBe("stopped");
+			await runtime.root.stopJob(handedOff.jobId);
+		} finally {
+			await runtime.close();
+		}
+	}));
+
+it(
+	"coalesces multiple main-session job completion reports arriving within the coalesce window",
+	() =>
+		withDir(async (dir) => {
+			const faux = fauxProvider();
+			faux.setResponses([
+				call(
+					{ action: "start", command: "sleep 0.6; echo one", waitSeconds: 0, title: "j1" },
+					{ action: "start", command: "sleep 0.65; echo two", waitSeconds: 0, title: "j2" },
+				),
+				answer("started both"),
+				answer("handled batch"),
+			]);
+			const runtime = await createNekoRuntime({
+				storagePath: join(dir, "db.sqlite"),
+				cwd: dir,
+				credentials: new InMemoryCredentialStore(),
+				providers: [faux.provider],
+				model: { provider: "faux", modelId: "faux-1" },
+				timings: { jobStartWindowMs: 100, jobReportCoalesceMs: 400 },
+			});
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				await until(async () => (await runtime.root.jobs()).every((j) => j.status === "exited"), 15_000);
+				await until(async () => (await reports(runtime)).length >= 1, 15_000);
+				await new Promise((resolve) => setTimeout(resolve, 600));
+				const list = await reports(runtime);
+				expect(list).toHaveLength(1);
+				const meta = jobReportOf(list[0]!) as { jobId: string; items?: Array<{ jobId: string }> };
+				expect(meta.items?.map((i) => i.jobId)).toEqual(["job-1", "job-2"]);
+				expect(JSON.stringify(list[0])).toContain("one");
+				expect(JSON.stringify(list[0])).toContain("two");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it("falls back to persisted job tail after restart if a stale partial disk log survives on disk", () =>
+	withDir(async (dir) => {
+		const storagePath = join(dir, "db.sqlite");
+		const faux1 = fauxProvider();
+		faux1.setResponses([
+			call({ action: "start", command: "printf 'initial\\nlatest error\\n'", waitSeconds: 5 }),
+			answer("done"),
+		]);
+		const first = await createNekoRuntime({
+			storagePath,
+			cwd: dir,
+			credentials: new InMemoryCredentialStore(),
+			providers: [faux1.provider],
+			model: { provider: "faux", modelId: "faux-1" },
+		});
+		const conversationId = first.root.id;
+		try {
+			await first.waitAnswer(await first.submit("run"));
+			expect((await first.root.jobs())[0]?.status).toBe("exited");
+		} finally {
+			await first.close();
+		}
+
+		// Simulate a stale partial log file that survived an earlier write failure before restart.
+		const logPath = join(jobLogsDirForStorage(storagePath), String(conversationId), "job-1.log");
+		await writeFile(logPath, "initial\n", "utf8");
+
+		const faux2 = fauxProvider();
+		faux2.setResponses([
+			call({ action: "output", jobId: "job-1", pattern: "latest error" }),
+			call({ action: "output", jobId: "job-1", tailLines: 5 }),
+			answer("checked"),
+		]);
+		const second = await createNekoRuntime({
+			storagePath,
+			cwd: dir,
+			credentials: new InMemoryCredentialStore(),
+			providers: [faux2.provider],
+			model: { provider: "faux", modelId: "faux-1" },
+		});
+		try {
+			await second.waitAnswer(await second.submit("inspect"));
+			const texts = (await toolTexts(second)).reverse();
+			expect(texts[texts.length - 2]).toContain("latest error");
+			expect(texts[texts.length - 1]).toContain("latest error");
+		} finally {
+			await second.close();
+		}
+	}));
+
+it("pins filtered disk output to the byte offset captured before concurrent appends", () =>
+	withDir(async (logDir) => {
+		const manager = new JobManager({ logDir });
+		const store = manager.logStore!;
+		const id = 1 as ConversationId;
+		const jobId = "job-1";
+		const io: JobIo = {
+			commit: async () => {
+				throw new Error("unexpected commit");
+			},
+			state: async () => ({
+				next: 2,
+				items: [
+					{
+						jobId,
+						title: "test",
+						command: "test",
+						cwd: logDir,
+						startedAt: 0,
+						endedAt: null,
+						exitCode: null,
+						status: "running",
+						runnerId: 1,
+					},
+				],
+			}),
+		};
+		const entry = manager.registry.ensure(id, jobId);
+		const append = (text: string) => {
+			entry.buffer.append(text);
+			store.append(id, jobId, text);
+		};
+		const initial = `early\n${"x".repeat(70000)}\n`;
+		append(initial);
+		const read = store.readText.bind(store);
+		vi.spyOn(store, "readText").mockImplementationOnce((...args) => {
+			append("later\n");
+			return read(...args);
+		});
+		const result = await manager.output(io, id, jobId, undefined, { pattern: /early|later/ });
+		expect(result).toContain(`Output (next offset ${initial.length}):\nearly`);
+		expect(result).not.toContain("later");
+		expect((await manager.readOutput(io, id, jobId, initial.length)).output.text).toBe("later\n");
 	}));

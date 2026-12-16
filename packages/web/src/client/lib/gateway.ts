@@ -795,8 +795,8 @@ export class GatewayConnection {
 		return workspaceClient(this.#chat!, this.#client!.host);
 	}
 
-	async jobOutput(sessionId: string, jobId: string, since?: number) {
-		return this.#jobs(sessionId).output(jobId, since);
+	async jobOutput(sessionId: string, jobId: string, since?: number, options?: { waitMs?: number }) {
+		return this.#jobs(sessionId).output(jobId, since, options);
 	}
 
 	roles() {
@@ -813,6 +813,10 @@ export class GatewayConnection {
 
 	async jobStop(sessionId: string, jobId: string) {
 		return this.#jobs(sessionId).stop(jobId);
+	}
+
+	async jobRestart(sessionId: string, jobId: string) {
+		return this.#jobs(sessionId).restart(jobId);
 	}
 
 	async image(entryId: number, contentIndex: number, sessionId?: string): Promise<ImageFile> {

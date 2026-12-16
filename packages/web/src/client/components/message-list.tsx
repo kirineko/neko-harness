@@ -566,7 +566,8 @@ export function MessageList({
 										key={item.key}
 										text={item.text}
 										jobId={item.jobId}
-										job={view?.jobs?.find((job) => job.jobId === item.jobId)}
+										jobIds={item.jobIds}
+										jobs={view?.jobs}
 									/>
 								) : (
 									<SystemRow key={item.key} text={item.text} decision={item.planDecision !== undefined} />

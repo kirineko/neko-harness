@@ -55,7 +55,7 @@ import { localizeError, localizeStatus, systemText } from "./i18n/core-text.ts";
 import { type Language, onLanguageChange, setLanguage, t } from "./i18n/index.ts";
 import { clipboard, clipboardShortcutKey, imagePaths, isClipboardShortcut, readImageFile } from "./image-input.ts";
 import { createInputRouter } from "./input-router.ts";
-import { confirmStop, JobDetail, jobItems, jobsEmpty } from "./jobs-ui.ts";
+import { confirmRestart, confirmStop, JobDetail, jobItems, jobsEmpty } from "./jobs-ui.ts";
 import { commands } from "./labels.ts";
 import { saveLanguage } from "./language-settings.ts";
 import { openLanguagePanel } from "./language-ui.ts";
@@ -1301,20 +1301,36 @@ class NekoTuiApp {
 		this.#jobsPanel = true;
 		this.#panel.pointerSelection = true;
 		this.#panel.emptyText = jobsEmpty();
+		const openDetail = (jobId: string): JobDetail => new JobDetail(jobs, jobId, this.#panel, changed).open();
 		this.#panel.listKey = (data, value) => {
 			if (matchesKey(data, "left")) {
 				this.#panel.close();
 				return true;
 			}
-			if (data.toLowerCase() !== "s" || this.#panel.search.getValue() !== "" || value === undefined) return false;
-			if (jobs.list().find((job) => job.jobId === value)?.status !== "running") return false;
-			confirmStop(this.#panel, jobs, value, (message) => this.addNotice(message, "error"), changed);
-			return true;
+			if (this.#panel.search.getValue() !== "" || value === undefined) return false;
+			const target = jobs.list().find((job) => job.jobId === value);
+			if (!target) return false;
+			if (data.toLowerCase() === "s" && target.status === "running") {
+				confirmStop(this.#panel, jobs, value, (message) => this.addNotice(message, "error"), changed);
+				return true;
+			}
+			if (data.toLowerCase() === "r" && target.status !== "running") {
+				confirmRestart(
+					this.#panel,
+					jobs,
+					value,
+					(restarted) => this.#panel.showDetail(openDetail(restarted.jobId)),
+					(message) => this.addNotice(message, "error"),
+					changed,
+				);
+				return true;
+			}
+			return false;
 		};
 		void this.#panel.show(
 			t("jobs.title"),
 			async () => jobItems(jobs.list()),
-			async (value) => new JobDetail(jobs, value, this.#panel, changed).open(),
+			async (value) => openDetail(value),
 		);
 		this.#ui.setFocus(this.#panel);
 	}

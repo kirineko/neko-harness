@@ -1,6 +1,8 @@
-import { statfsSync, statSync } from "node:fs";
+import { readdirSync, rmSync, statfsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
+import { jobLogsDirForStorage } from "./job-logs.ts";
 import { globalKinds } from "./storage-maintenance.ts";
 import { checkStorageSchema } from "./storage-schema.ts";
 
@@ -72,6 +74,7 @@ function available(path: string) {
 export function vacuumClosedStore(path: string, space = available) {
 	const before = fileSizes(path);
 	const db = new DatabaseSync(path);
+	let existingIds = new Set<string>();
 	try {
 		checkStorageSchema(db);
 
@@ -88,8 +91,25 @@ export function vacuumClosedStore(path: string, space = available) {
 		db.exec("COMMIT");
 		if (db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy) throw Error("STORAGE_BUSY");
 		db.exec("VACUUM");
+		existingIds = new Set(
+			(db.prepare("SELECT id FROM conversations").all() as { id: number }[]).map((row) => String(row.id)),
+		);
 	} finally {
 		db.close();
+	}
+	// Best-effort sweep of orphan per-conversation job log directories left behind by crashes or older purges.
+	try {
+		const jobLogsDir = jobLogsDirForStorage(path);
+		for (const entry of readdirSync(jobLogsDir, { withFileTypes: true })) {
+			if (!/^\d+$/.test(entry.name) || existingIds.has(entry.name)) continue;
+			try {
+				rmSync(join(jobLogsDir, entry.name), { recursive: true, force: true });
+			} catch {
+				// Ignore transient filesystem errors during best-effort cleanup.
+			}
+		}
+	} catch {
+		// job-logs directory does not exist or cannot be scanned.
 	}
 	return { before, after: fileSizes(path) };
 }

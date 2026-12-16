@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,6 +7,7 @@ import { InboxDoc, LiveDoc, ProviderDoc, UsageDoc } from "@earendil-works/pi-dur
 import { expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
+import { jobLogsDirForStorage } from "../src/job-logs.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 import { SessionMetadataDoc } from "../src/session-metadata.ts";
 import { planPurge, SessionStorage } from "../src/session-storage.ts";
@@ -399,4 +400,89 @@ it("uses the saved model and configured thinking level for the replacement root"
 	} finally {
 		await reopened.close();
 	}
+});
+
+it("preserves job logs on archive/restore and removes them on purge (including root reset and child conversations)", async ({
+	onTestFinished,
+}) => {
+	const dir = mkdtempSync(join(tmpdir(), "storage-"));
+	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	const { options, root, branch, leaf } = await sample(dir);
+	const db = new DatabaseSync(options.storagePath, { readOnly: true });
+	const child = Number(
+		(db.prepare("SELECT id FROM conversations WHERE owner_conversation_id = ?").get(root) as { id: number }).id,
+	);
+	db.close();
+	const logDir = jobLogsDirForStorage(options.storagePath);
+	const siblingLogDir = jobLogsDirForStorage(join(dir, "other.sqlite"));
+	const seedLog = (id: number, base = logDir) => {
+		const folder = join(base, String(id));
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "job-1.log"), `logs for ${id}\n`);
+		return folder;
+	};
+	const rootLog = seedLog(root);
+	const branchLog = seedLog(branch);
+	const leafLog = seedLog(leaf);
+	const childLog = seedLog(child);
+	const siblingRootLog = seedLog(root, siblingLogDir);
+
+	// Archiving and restoring keeps persisted disk logs intact.
+	const runtime = await createNekoRuntime(options);
+	try {
+		await runtime.archiveConversation(leaf);
+		expect(existsSync(leafLog)).toBe(true);
+		await runtime.restoreConversation(leaf);
+		expect(existsSync(leafLog)).toBe(true);
+	} finally {
+		await runtime.close();
+	}
+
+	// A rejected stale purge must not delete job logs.
+	const { revision } = await scanUsage(options.storagePath);
+	expect(() => purgeClosedStore(options.storagePath, [leaf], revision - 1)).toThrow("STORAGE_STALE");
+	expect(existsSync(leafLog)).toBe(true);
+
+	// Purging leaf removes only leaf's job logs.
+	purgeClosedStore(options.storagePath, [leaf], revision);
+	expect(existsSync(leafLog)).toBe(false);
+	expect(existsSync(branchLog)).toBe(true);
+	expect(existsSync(rootLog)).toBe(true);
+	expect(existsSync(childLog)).toBe(true);
+
+	// Purging root + branch also removes root's reset logs and root's cascaded child conversation logs.
+	const nextRevision = (await scanUsage(options.storagePath)).revision;
+	purgeClosedStore(options.storagePath, [root, branch], nextRevision);
+	expect(existsSync(rootLog)).toBe(false);
+	expect(existsSync(branchLog)).toBe(false);
+	expect(existsSync(childLog)).toBe(false);
+	expect(existsSync(siblingRootLog)).toBe(true);
+});
+
+it("sweeps orphan job log directories during vacuumClosedStore while keeping active conversations", async ({
+	onTestFinished,
+}) => {
+	const dir = mkdtempSync(join(tmpdir(), "storage-"));
+	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	const { options, root, leaf } = await sample(dir);
+	const logDir = jobLogsDirForStorage(options.storagePath);
+	const siblingOrphan = join(jobLogsDirForStorage(join(dir, "other.sqlite")), "99999");
+	const keepLog = join(logDir, String(root));
+	const orphanLog = join(logDir, "99999");
+	const unrelated = join(logDir, "notes");
+	mkdirSync(keepLog, { recursive: true });
+	mkdirSync(orphanLog, { recursive: true });
+	mkdirSync(unrelated, { recursive: true });
+	mkdirSync(siblingOrphan, { recursive: true });
+	writeFileSync(join(keepLog, "job-1.log"), "keep\n");
+	writeFileSync(join(orphanLog, "job-1.log"), "orphan\n");
+	writeFileSync(join(siblingOrphan, "job-1.log"), "other db\n");
+
+	purgeClosedStore(options.storagePath, [leaf], (await scanUsage(options.storagePath)).revision);
+	vacuumClosedStore(options.storagePath);
+
+	expect(existsSync(keepLog)).toBe(true);
+	expect(existsSync(orphanLog)).toBe(false);
+	expect(existsSync(unrelated)).toBe(true);
+	expect(existsSync(siblingOrphan)).toBe(true);
 });

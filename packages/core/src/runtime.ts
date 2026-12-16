@@ -117,6 +117,7 @@ import {
 	validatePlanDecision,
 } from "./interactions.ts";
 import { JobManager, takeOverJob } from "./job-engine.ts";
+import { jobLogsDirForStorage } from "./job-logs.ts";
 import { type JobOutputRead, type JobSummary, JobsDoc, summarizeJobRecord } from "./jobs.ts";
 import { McpManager, type McpTransportFactory } from "./mcp-manager.ts";
 import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts";
@@ -348,6 +349,8 @@ export type NekoRuntimeOptions = {
 export type NekoRuntimeTimings = {
 	/** How long `job start` waits for an early exit; default `JOB_LIMITS.startWindowMs`. */
 	readonly jobStartWindowMs?: number;
+	/** Coalescing window for combining rapid main-session job completion reports; default `JOB_LIMITS.reportCoalesceMs`. */
+	readonly jobReportCoalesceMs?: number;
 	/** Per-attempt timeout of the session title request; default 20s. */
 	readonly namingRequestTimeoutMs?: number;
 	/** Wait before the second title attempt; default 2s. */
@@ -407,14 +410,20 @@ export type NekoSession = {
 	compactionRecord(): Promise<CompactionRecord | null>;
 	/** Background jobs of this session: running ones and the latest terminal ones, without output. */
 	jobs(): Promise<JobSummary[]>;
-	/** Bounded output of one job, resuming after `since`; rejects for an unknown job. */
-	jobOutput(jobId: string, since?: number): Promise<{ job: JobSummary; output: JobOutputRead }>;
+	/** Bounded output of one job, resuming after `since` with optional long-poll wait; rejects for an unknown job. */
+	jobOutput(
+		jobId: string,
+		since?: number,
+		options?: { waitMs?: number; signal?: AbortSignal },
+	): Promise<{ job: JobSummary; output: JobOutputRead }>;
 	/** Deliver a follow-up once to the specified active round. */
 	sendRound(roundId: number, message: string, key: string): Promise<void>;
 	/** Transfer a running job from its round to this session. */
 	takeOverJob(roundId: number, jobId: string): Promise<void>;
 	/** Stop one job of this session. An ended job is returned as it is, an unknown one rejects. */
 	stopJob(jobId: string): Promise<JobSummary>;
+	/** Explicitly restart an existing terminal or lost job under a new jobId in this session. */
+	restartJob(jobId: string): Promise<JobSummary>;
 	/** The model-maintained todo list; empty before the first `todo` call. */
 	todos(): Promise<TodoList>;
 	/** Questions waiting for the user (bounded summaries) with the index revision. */
@@ -1062,14 +1071,15 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 					);
 			},
 			() => openedHarness!,
-			async (id, round) =>
-				jobs.stopRound(
+			async (id, round, outcome) =>
+				jobs.finishRound(
 					{
 						commit: (change) => openedHarness!.commit(change, context),
 						state: () => openedHarness!.snapshot(JobsDoc, id, context),
 					},
 					id,
 					round,
+					outcome ?? "aborted",
 				),
 			roles,
 			(model, level, explicit) => {
@@ -1092,6 +1102,10 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	);
 	const jobs = new JobManager({
 		...(options.timings?.jobStartWindowMs === undefined ? {} : { startWindowMs: options.timings.jobStartWindowMs }),
+		...(options.timings?.jobReportCoalesceMs === undefined
+			? {}
+			: { reportCoalesceMs: options.timings.jobReportCoalesceMs }),
+		logDir: memMcpDir ? join(memMcpDir, "job-logs") : jobLogsDirForStorage(storagePath),
 		assertAuthorized: (args, api, ctx) => approvals.assertAuthorized("job", args, api, ctx),
 	});
 	registry.install(jobs.extension);
@@ -1749,14 +1763,21 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		jobs() {
 			return jobs.list(jobIo(target.id), target.id);
 		},
-		jobOutput(jobId, since) {
-			return jobs.readOutput(jobIo(target.id), target.id, jobId, since);
+		jobOutput(jobId, since, outputOptions) {
+			const wait =
+				outputOptions?.waitMs && outputOptions.waitMs > 0
+					? { ms: outputOptions.waitMs, ...(outputOptions.signal ? { signal: outputOptions.signal } : {}) }
+					: undefined;
+			return jobs.readOutput(jobIo(target.id), target.id, jobId, since, wait);
 		},
 		sendRound: (round, message, key) => sendRound(harness, target.id, round, message, key, context),
 		takeOverJob: (round, jobId) => takeOverJob(jobIo(target.id), target.id, jobId, round),
 		async stopJob(jobId) {
 			const job = await jobs.stop(jobIo(target.id), target.id, jobId, "user", context);
 			return summarizeJobRecord(job);
+		},
+		restartJob(jobId) {
+			return jobs.restart(jobIo(target.id), target.id, jobId);
 		},
 		async todos() {
 			const saved = await harness.snapshot(TodosDoc, target.id, context);

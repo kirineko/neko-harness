@@ -1,5 +1,15 @@
+import { resolve } from "node:path";
 import { expect, it } from "vitest";
-import { byteLength, JOB_LIMITS, OutputBuffer, tailOf } from "../src/jobs.ts";
+import {
+	byteLength,
+	compileJobPattern,
+	filterJobLines,
+	JOB_LIMITS,
+	OutputBuffer,
+	resolveJobCwd,
+	tailOf,
+	testJobPattern,
+} from "../src/jobs.ts";
 
 it("keeps appended output within the byte and line caps and reports truncation", () => {
 	const buffer = new OutputBuffer();
@@ -53,4 +63,33 @@ it("reads a persisted final tail with the original offsets", () => {
 	expect(buffer.read()).toEqual({ text: "tail\n", offset: 1000, truncated: true, dropped: 995 });
 	expect(buffer.read(996)).toEqual({ text: "ail\n", offset: 1000, truncated: false, dropped: 0 });
 	expect(buffer.read(10)).toEqual({ text: "tail\n", offset: 1000, truncated: true, dropped: 985 });
+});
+
+it("resolves optional job cwd relative to base cwd and rejects blank values", () => {
+	expect(resolveJobCwd(undefined, "/repo")).toBe("/repo");
+	expect(resolveJobCwd("packages/web", "/repo")).toBe(resolve("/repo", "packages/web"));
+	expect(resolveJobCwd("/tmp/work", "/repo")).toBe(resolve("/tmp/work"));
+	expect(() => resolveJobCwd("", "/repo")).toThrow(/cwd/);
+	expect(() => resolveJobCwd("   ", "/repo")).toThrow(/cwd/);
+	expect(() => resolveJobCwd(123, "/repo")).toThrow(/cwd/);
+});
+
+it("compiles regex patterns and filters lines with pattern and tailLines", () => {
+	const pat = compileJobPattern("ERR|WARN", "pattern");
+	const sample = "INFO start\nWARN low mem\nINFO ok\nERR crash 1\nERR crash 2\n";
+	expect(filterJobLines(sample, { pattern: pat })).toBe("WARN low mem\nERR crash 1\nERR crash 2\n");
+	expect(filterJobLines(sample, { pattern: pat, tailLines: 2 })).toBe("ERR crash 1\nERR crash 2\n");
+	expect(filterJobLines(sample, { tailLines: 1 })).toBe("ERR crash 2\n");
+	expect(filterJobLines(sample, { pattern: compileJobPattern("NOPE", "pattern") })).toBe("");
+	expect(() => compileJobPattern("[unclosed", "pattern")).toThrow(/regular expression/);
+	expect(() => compileJobPattern("", "waitFor")).toThrow(/nonempty/);
+});
+
+it("aborts catastrophic regex backtracking within the execution timeout", () => {
+	const evil = compileJobPattern("(a+)+$", "pattern");
+	const input = `${"a".repeat(32)}!`;
+	const started = Date.now();
+	expect(() => testJobPattern(evil, input, 50)).toThrow(/timed out/i);
+	expect(() => filterJobLines(input, { pattern: evil, timeoutMs: 50 })).toThrow(/timed out/i);
+	expect(Date.now() - started).toBeLessThan(1000);
 });

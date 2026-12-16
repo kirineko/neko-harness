@@ -34,6 +34,7 @@ import {
 	upsertAllowedApp,
 } from "./computer-use/settings.ts";
 import { COMPUTER_USE_LIMITS, cuaRegisteredToolName, extractLaunchAppRawId } from "./computer-use/types.ts";
+import { resolveJobCwd } from "./jobs.ts";
 import type { McpManager } from "./mcp-manager.ts";
 import {
 	type ApprovalDecision,
@@ -1282,6 +1283,17 @@ export class ToolApprovals {
 			const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : null;
 			const analysis = analyzeShellCommand(command);
 			const risks: ApprovalRisk[] = analysis.destructive ? ["destructive_command"] : [];
+			let effectiveCwd = cwd;
+			if (args.cwd !== undefined) {
+				try {
+					const resolved = resolveJobCwd(args.cwd, cwd);
+					const pathInfo = await canonicalizeTargetPath(resolved, cwd, workspaceCwd);
+					effectiveCwd = pathInfo.canonicalTarget;
+					if (!pathInfo.insideWorkspace) risks.push("outside_workspace");
+				} catch {
+					// Invalid cwd values are rejected by the job tool before spawning.
+				}
+			}
 			const suggestedRule = risks.length > 0 ? null : suggestShellRule("job", command);
 			const clippedCmd = clipApprovalText(command, PERMISSION_LIMITS.maxCommandChars).text;
 			const targetSummary = clipApprovalText(
@@ -1292,14 +1304,14 @@ export class ToolApprovals {
 				kind: "job",
 				toolName: "job",
 				command,
-				cwd,
+				cwd: effectiveCwd,
 				timeout,
 				title,
 				risks,
 				suggestedRule,
 				targetSummary,
-				preview: { kind: "job", command: clippedCmd, cwd, title, timeout },
-				canonicalDigest: digestValues(["job", "start", command, cwd, timeout]),
+				preview: { kind: "job", command: clippedCmd, cwd: effectiveCwd, title, timeout },
+				canonicalDigest: digestValues(["job", "start", command, effectiveCwd, timeout]),
 			};
 		}
 		if (toolName === "edit") {
@@ -1625,7 +1637,7 @@ export function createApprovalExtension(service: () => ToolApprovals) {
 							delegationTaskId: owner.delegationTaskId,
 							callId: call.id,
 							command: desc.kind === "bash" || desc.kind === "job" ? desc.command : desc.targetSummary,
-							cwd,
+							cwd: desc.kind === "bash" || desc.kind === "job" ? desc.cwd : cwd,
 							timeout: desc.kind === "bash" || desc.kind === "job" ? desc.timeout : null,
 							scope: owner.scope,
 							subagentRole: owner.subagentRole,

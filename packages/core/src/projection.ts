@@ -171,6 +171,7 @@ export type ChatItem = { order?: number } & (
 			id: number;
 			text: string;
 			jobId?: string;
+			jobIds?: string[];
 			/** Unwrapped Markdown for a committed compaction; text remains the short system notice. */
 			compactionSummary?: string;
 			/** Set on the record of a plan decision (approved / changes requested). */
@@ -846,12 +847,15 @@ export function projectChatView(
 		}
 		if (message?.role === "user" && jobReport) {
 			// A background job report is a system notice, not something the user typed.
+			const jobIds =
+				jobReport.items && jobReport.items.length > 1 ? jobReport.items.map((item) => item.jobId) : undefined;
 			items.push({
 				type: "system",
 				key: `e${entry.id}`,
 				id: entry.id,
 				text: userText(message.content),
 				jobId: jobReport.jobId,
+				...(jobIds ? { jobIds } : {}),
 			});
 			continue;
 		}

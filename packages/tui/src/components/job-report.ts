@@ -1,5 +1,5 @@
 import { Container, MouseRegion, Text, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { splitJobReport } from "@neko-harness/core/job-summary";
+import { splitJobReports } from "@neko-harness/core/job-summary";
 import { t } from "../i18n/index.ts";
 import { sanitizeOutput } from "../jobs-ui.ts";
 import { theme } from "../theme/index.ts";
@@ -36,20 +36,23 @@ export class JobReportNotice extends Container {
 	}
 
 	override render(width: number): readonly string[] {
-		const { head, command, output } = splitJobReport(this.#raw);
-		let text = theme.dim(sanitizeOutput(head));
-		if (output === undefined) {
-			if (command !== undefined) text += theme.dim(`\n$ ${sanitizeOutput(command)}`);
-		} else {
-			const lines = sanitizeOutput(output).split("\n");
-			if (this.#expanded) {
+		const parts = splitJobReports(this.#raw);
+		const blocks = parts.map(({ head, command, output }) => {
+			let text = theme.dim(sanitizeOutput(head));
+			if (output === undefined) {
 				if (command !== undefined) text += theme.dim(`\n$ ${sanitizeOutput(command)}`);
-				text += `\n${theme.toolOutput(lines.slice(-MAX_LINES).join("\n"))}`;
-				if (lines.length > MAX_LINES)
-					text += theme.dim(`\n${t("job.earlierOmitted", { count: lines.length - MAX_LINES })}`);
-			} else text += theme.dim(`  ${t("tool.lines", { count: lines.length })}`);
-		}
-		this.#text.setText(text);
+			} else {
+				const lines = sanitizeOutput(output).split("\n");
+				if (this.#expanded) {
+					if (command !== undefined) text += theme.dim(`\n$ ${sanitizeOutput(command)}`);
+					text += `\n${theme.toolOutput(lines.slice(-MAX_LINES).join("\n"))}`;
+					if (lines.length > MAX_LINES)
+						text += theme.dim(`\n${t("job.earlierOmitted", { count: lines.length - MAX_LINES })}`);
+				} else text += theme.dim(`  ${t("tool.lines", { count: lines.length })}`);
+			}
+			return text;
+		});
+		this.#text.setText(blocks.join(this.#expanded ? "\n\n" : "\n"));
 		return super.render(width);
 	}
 }

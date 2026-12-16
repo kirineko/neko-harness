@@ -147,5 +147,69 @@ it("degrades on a gateway without job support instead of failing", async () => {
 	expect(client.list()).toEqual([]);
 	await expect(client.output("job-1")).rejects.toThrow(JOBS_UNSUPPORTED);
 	await expect(client.stop("job-1")).rejects.toThrow(JOBS_UNSUPPORTED);
+	await expect(client.restart("job-1")).rejects.toThrow(JOBS_UNSUPPORTED);
 	expect(calls).toEqual([]);
+});
+
+it("supports jobOutput long-poll waitMs and explicit jobRestart for terminal jobs", async () => {
+	const target = await makeGateway();
+	const { client, chat } = await startJob(target, "sleep 0.8; echo READY_NOW", "worker");
+	try {
+		const startedAt = Date.now();
+		const waited = await chat.jobOutput({ jobId: "job-1", since: 0, waitMs: 5000 });
+		expect(waited.text).toContain("READY_NOW");
+		expect(Date.now() - startedAt).toBeLessThan(4500);
+		await waitFor(() => chat.view.value?.jobs?.[0]?.status === "exited", "job-1 exited");
+
+		// Restarting a running job is rejected; restarting a terminal job creates job-2
+		const restarted = await chat.jobRestart({ jobId: "job-1" });
+		expect(restarted).toMatchObject({ jobId: "job-2", title: "worker", status: "running" });
+		await expect(chat.jobRestart({ jobId: "job-2" })).rejects.toThrow();
+		await expect(chat.jobRestart({ jobId: "job-404" })).rejects.toThrow();
+		await chat.jobStop({ jobId: "job-2" });
+	} finally {
+		await client.close();
+		await cleanup(target);
+	}
+}, 30000);
+
+it("falls back to non-long-poll jobOutput when an older gateway rejects waitMs", async () => {
+	const received: Record<string, unknown>[] = [];
+	const legacy = {
+		view: { value: { items: [], jobs: [] } },
+		jobOutput: async (args: Record<string, unknown>) => {
+			received.push(args);
+			if ("waitMs" in args) throw new Error("invalid args: unexpected property waitMs");
+			return {
+				job: {
+					jobId: "job-1",
+					title: "t",
+					command: "echo hi",
+					cwd: "/tmp",
+					status: "running",
+					startedAt: 0,
+					endedAt: null,
+					exitCode: null,
+					outputBytes: 0,
+				},
+				text: "ok",
+				offset: 2,
+				truncated: false,
+				dropped: 0,
+			};
+		},
+		jobStop: async () => {
+			throw new Error("unused");
+		},
+	} as unknown as NekoChat;
+	const client = jobsClient(legacy);
+	const first = await client.output("job-1", 0, { waitMs: 5000 });
+	expect(first.text).toBe("ok");
+	const second = await client.output("job-1", 2, { waitMs: 5000 });
+	expect(second.text).toBe("ok");
+	expect(received).toEqual([
+		{ jobId: "job-1", since: 0, waitMs: 5000 },
+		{ jobId: "job-1", since: 0 },
+		{ jobId: "job-1", since: 2 },
+	]);
 });

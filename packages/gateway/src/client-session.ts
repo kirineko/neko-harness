@@ -103,8 +103,14 @@ export type JobsClient = {
 	readonly supported: boolean;
 	/** Current summaries; empty when unsupported. */
 	list(): readonly WireJobSummary[];
-	output(jobId: string, since?: number): Promise<WireJobOutput>;
+	output(jobId: string, since?: number, options?: { waitMs?: number }): Promise<WireJobOutput>;
 	stop(jobId: string): Promise<WireJobSummary>;
+	restart(jobId: string): Promise<WireJobSummary>;
+};
+
+const isLegacyWaitMsError = (error: unknown): boolean => {
+	const message = error instanceof Error ? error.message : String(error);
+	return /waitMs|unexpected|additional|schema|invalid.*args/i.test(message);
 };
 
 /** Capability-probed access to a chat's background jobs; an old gateway degrades instead of failing. */
@@ -113,18 +119,35 @@ export function jobsClient(chat: NekoChat): JobsClient {
 	const require = () => {
 		if (!supported()) throw new Error(JOBS_UNSUPPORTED);
 	};
+	let longPollSupported = true;
 	return {
 		get supported() {
 			return supported();
 		},
 		list: () => safeValue(chat.view)?.jobs ?? [],
-		async output(jobId, since) {
+		async output(jobId, since, options) {
 			require();
-			return chat.jobOutput({ jobId, ...(since === undefined ? {} : { since }) });
+			const base = { jobId, ...(since === undefined ? {} : { since }) };
+			const waitMs = options?.waitMs;
+			if (!waitMs || waitMs <= 0 || !longPollSupported) return chat.jobOutput(base);
+			try {
+				return await chat.jobOutput({ ...base, waitMs });
+			} catch (error) {
+				if (isLegacyWaitMsError(error)) {
+					longPollSupported = false;
+					return chat.jobOutput(base);
+				}
+				throw error;
+			}
 		},
 		async stop(jobId) {
 			require();
 			return chat.jobStop({ jobId });
+		},
+		async restart(jobId) {
+			require();
+			if (typeof chat.jobRestart !== "function") throw new Error(JOBS_UNSUPPORTED);
+			return chat.jobRestart({ jobId });
 		},
 	};
 }

@@ -726,7 +726,7 @@ export function createSubagentExtension(
 	/** `fromRole` marks a model the role itself names: unlike an inherited one, nothing has proven it exists. */
 	guard?: (model: { provider: string; modelId: string }, fromRole: boolean) => Promise<void>,
 	getHarness?: () => Harness,
-	cleanup?: (id: ConversationId, round: number) => Promise<void>,
+	cleanup?: (id: ConversationId, round: number, outcome?: "completed" | "failed" | "aborted") => Promise<void>,
 	profiles?: RoleStore,
 	/** Settles the child's thinking level for its model: a level the role set itself must be supported, an inherited one is clamped. */
 	resolveThinking?: (
@@ -842,7 +842,7 @@ export function createSubagentExtension(
 					discard(input.childId as ConversationId, requestId);
 					if (ctx.abortSignal?.aborted) throw error;
 					await child.abort(ctx);
-					await cleanup?.(input.parentId as ConversationId, input.taskId);
+					await cleanup?.(input.parentId as ConversationId, input.taskId, "failed");
 					const report = `Subagent failed: ${String(error)}`;
 					await runtime.commit(async (tx) => {
 						await finish(tx, input, "failed", report);
@@ -866,14 +866,14 @@ export function createSubagentExtension(
 					settled = current.status === "done" || current.status === "unanswered" ? current : await submission.wait(ctx);
 				}
 				await child.waitForIdle(ctx);
-				await cleanup?.(input.parentId as ConversationId, input.taskId);
+				const isCompleted = settled.status === "done" && settled.type === "input";
+				await cleanup?.(input.parentId as ConversationId, input.taskId, isCompleted ? "completed" : "failed");
 				const identitySnap = (await runtime.snapshot(SubagentsDoc, input.parentId as ConversationId, ctx))?.items.find(
 					(a) => a.childId === input.childId,
 				);
 				let worktreeView: SubagentWorktreeView | undefined = identitySnap?.worktree;
 				let worktreeNote = "";
 				if (identitySnap?.worktreeId && worktreeHooks) {
-					const isCompleted = settled.status === "done" && settled.type === "input";
 					const autoApplyMode: SubagentAutoApplyMode = isCompleted
 						? await worktreeHooks.canAutoApply(input.parentId as ConversationId, ctx).catch(() => "none")
 						: "none";
@@ -948,7 +948,7 @@ export function createSubagentExtension(
 			let worktreeView: SubagentWorktreeView | undefined;
 			if (own) {
 				await (await runtime.conversation(input.childId as ConversationId, ctx))?.abort(ctx);
-				await cleanup?.(input.parentId as ConversationId, input.taskId);
+				await cleanup?.(input.parentId as ConversationId, input.taskId, "aborted");
 				if (worktreeId && worktreeHooks) {
 					try {
 						const wtManager = worktreeHooks.getWorktrees();

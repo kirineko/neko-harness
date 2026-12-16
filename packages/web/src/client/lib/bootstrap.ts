@@ -195,13 +195,16 @@ export const appActions = {
 	subagent(taskId: number | string) {
 		return requireConnection().subagent(taskId);
 	},
-	jobOutput(sessionId: string, jobId: string, since?: number) {
-		return requireConnection().jobOutput(sessionId, jobId, since);
+	jobOutput(sessionId: string, jobId: string, since?: number, options?: { waitMs?: number }) {
+		return requireConnection().jobOutput(sessionId, jobId, since, options);
 	},
 	roles: () => connection?.roles(),
 	roundAction: (...args: Parameters<GatewayConnection["roundAction"]>) => requireConnection().roundAction(...args),
 	jobStop(sessionId: string, jobId: string) {
 		return requireConnection().jobStop(sessionId, jobId);
+	},
+	jobRestart(sessionId: string, jobId: string) {
+		return requireConnection().jobRestart(sessionId, jobId);
 	},
 	workspace(sessionId: string) {
 		return requireConnection().workspace(sessionId);

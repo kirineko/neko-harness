@@ -1,6 +1,12 @@
 import { JobTail } from "@neko-harness/core/job-summary";
 import { expect, it } from "vitest";
-import { atBottom, jobStatusText, sanitizeJobOutput } from "../src/client/lib/job-output.ts";
+import {
+	atBottom,
+	filterJobOutputLines,
+	jobStatusText,
+	nextPollBackoffMs,
+	sanitizeJobOutput,
+} from "../src/client/lib/job-output.ts";
 
 const base = {
 	jobId: "j1",
@@ -40,4 +46,26 @@ it("resumes polling from the offset and shows the truncation count once", () => 
 	tail.apply({ text: "tail", offset: 5000, truncated: true, dropped: 4996 }, sanitizeJobOutput);
 	tail.apply({ text: "\u001b[1m+more\u001b[0m", offset: 5006, truncated: false, dropped: 0 }, sanitizeJobOutput);
 	expect([tail.text, tail.offset, tail.dropped]).toEqual(["tail+more", 5006, 4996]);
+});
+
+it("filters job output lines locally without changing the source text", () => {
+	const source = "Alpha line\nERROR: disk full\nwarn: slow\nerror: retry";
+	expect(filterJobOutputLines(source, "")).toEqual({ text: source, matched: 4, total: 4, active: false });
+	expect(filterJobOutputLines(source, "error")).toEqual({
+		text: "ERROR: disk full\nerror: retry",
+		matched: 2,
+		total: 4,
+		active: true,
+	});
+	expect(filterJobOutputLines(source, "missing")).toEqual({ text: "", matched: 0, total: 4, active: true });
+});
+
+it("computes exponential poll backoff capped at 10s", () => {
+	expect([
+		nextPollBackoffMs(0),
+		nextPollBackoffMs(1),
+		nextPollBackoffMs(2),
+		nextPollBackoffMs(3),
+		nextPollBackoffMs(9),
+	]).toEqual([1000, 2000, 4000, 10000, 10000]);
 });

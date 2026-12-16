@@ -39,7 +39,7 @@ const TOOL_GUIDELINES: Record<string, readonly string[]> = {
 		"Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
 	],
 	job: [
-		'Use job {action:"start", command, title?, timeout?} for long-running commands (dev servers, watchers, long builds or tests) instead of bash, which would block. Jobs have no stdin. start returns within 2 seconds, with the early result if the command already ended; a job that ends later reports back to you automatically, so do not poll. Read new output with {action:"output", jobId, since?, waitSeconds?} using the offset from the previous call; to wait for a running job pass waitSeconds (up to 60) instead of polling or looping in a script, because the clock inside a script never advances. List jobs with {action:"list"}, end one with {action:"stop", jobId}. Run short commands with bash. A coder\'s jobs belong to its round and stop when the round ends; as the main agent, keep one running with {action:"takeover", jobId, roundId} before the coder finishes (list shows each job\'s round).',
+		'Use job {action:"start", command, title?, cwd?, timeout?, waitSeconds?, handoff?} for long-running commands (dev servers, watchers, long builds or tests) instead of bash, which would block. Jobs have no stdin. start waits up to 2 seconds by default (override with waitSeconds, 0 returns immediately) and returns early results if the command already ended; a job that ends later reports back to you automatically, so do not poll. Read new or filtered output with {action:"output", jobId, since?, waitSeconds?, waitFor?, waitExit?, pattern?, tailLines?} using the offset from the previous call; pass waitSeconds (up to 60) with optional waitFor (regex/text) or waitExit:true instead of polling or looping in a script, because the clock inside a script never advances, and use pattern/tailLines to search bounded disk logs without flooding context. List jobs with {action:"list"}, end one with {action:"stop", jobId}. Run short commands with bash. A coder\'s jobs belong to its round and stop when the round ends unless the coder starts them with handoff:true (transferred to the main agent on normal completion) or the main agent calls {action:"takeover", jobId, roundId} before the coder finishes (list shows each job\'s round).',
 	],
 
 	web_search: ["Use web_search for current information from the internet instead of guessing."],
@@ -128,7 +128,7 @@ export const createNekoPrompt = (
 		}
 		if (role === "coder")
 			extra.push(
-				"Read existing files before writing; a write to a file that changed since you read it is rejected, so re-read and merge. Jobs you start belong to this round and are stopped when you finish unless the main agent takes them over, so name every job meant to keep running (jobId, command, URL or port) in your final report.",
+				"Read existing files before writing; a write to a file that changed since you read it is rejected, so re-read and merge. Jobs you start belong to this round and are stopped when you finish unless you start them with handoff: true (transferred to the main agent when your round completes normally; still cleaned up on failure or cancellation) or the main agent takes them over mid-round, so set handoff: true and name every job meant to keep running (jobId, command, URL or port) in your final report.",
 			);
 		const enabledToolNames = enabledTools(input.agent).map((tool) => tool.name);
 		if (!role && !agentInPlanMode(input.agent) && enabledToolNames.some(isComputerUseToolName)) {

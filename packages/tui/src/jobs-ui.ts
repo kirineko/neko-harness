@@ -9,7 +9,16 @@ import { theme } from "./theme/index.ts";
 
 export const jobsEmpty = (): string => t("jobs.empty");
 const POLL_MS = 1000;
+const LONG_POLL_MS = 20_000;
+const BACKOFF_MS = [1000, 2000, 4000, 10_000] as const;
 const COMMAND_LINES = 3;
+
+export type JobDetailOptions = {
+	readonly pollMs?: number;
+	readonly waitMs?: number;
+	readonly backoffMs?: readonly number[];
+	readonly onRestart?: (job: WireJobSummary) => void;
+};
 
 const oneLine = (text: string, max = 200): string => {
 	const line = text.replace(/\s+/g, " ").trim();
@@ -44,9 +53,13 @@ export function confirmStop(
 	changed: () => void,
 ): void {
 	let submitted = false;
+	let closed = false;
 	panel.showDetail({
 		help: shortcutHints(["Enter", t("action.stop")], ["Esc", t("action.back")]),
 		lines: () => [theme.warning(t("jobs.confirmStop", { jobId }))],
+		close: () => {
+			closed = true;
+		},
 		handleKey: (key) => {
 			if (!matchesKey(key, "enter")) return false;
 			if (submitted) return true;
@@ -55,7 +68,7 @@ export function confirmStop(
 				.stop(jobId)
 				.catch((error) => onError(error instanceof Error ? error.message : String(error)))
 				.finally(() => {
-					panel.popDetail();
+					if (!closed) panel.popDetail();
 					changed();
 				});
 			return true;
@@ -63,7 +76,50 @@ export function confirmStop(
 	});
 }
 
-/** Output tail viewer for one job: incremental polling by offset, follow mode, stop. */
+/** Confirm view for restarting a terminal or lost job; Enter starts a new job with the same command and cwd. */
+export function confirmRestart(
+	panel: PickerPanel,
+	jobs: JobsClient,
+	jobId: string,
+	onRestarted: (job: WireJobSummary) => void,
+	onError: (message: string) => void,
+	changed: () => void,
+): void {
+	let submitted = false;
+	let closed = false;
+	panel.showDetail({
+		help: shortcutHints(["Enter", t("action.restart")], ["Esc", t("action.back")]),
+		lines: () => [theme.warning(t("jobs.confirmRestart", { jobId }))],
+		close: () => {
+			closed = true;
+		},
+		handleKey: (key) => {
+			if (!matchesKey(key, "enter")) return false;
+			if (submitted) return true;
+			submitted = true;
+			void jobs
+				.restart(jobId)
+				.then(
+					(restarted) => {
+						if (!closed) {
+							panel.popDetail();
+							onRestarted(restarted);
+						}
+					},
+					(error) => {
+						onError(error instanceof Error ? error.message : String(error));
+						if (!closed) panel.popDetail();
+					},
+				)
+				.finally(() => {
+					changed();
+				});
+			return true;
+		},
+	});
+}
+
+/** Output tail viewer for one job: incremental long-polling by offset, backoff retry, follow mode, stop/restart. */
 export class JobDetail implements PickerDetail {
 	readonly jobId: string;
 	#jobs: JobsClient;
@@ -75,15 +131,31 @@ export class JobDetail implements PickerDetail {
 	#page = 10;
 	#follow = true;
 	#error = "";
+	#errorAttempt = 0;
 	#active = false;
 	#epoch = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#polling = false;
+	#lastReadRunning = false;
 
 	#pollMs: number;
+	#waitMs: number;
+	#backoffMs: readonly number[];
+	#options: JobDetailOptions;
 
-	constructor(jobs: JobsClient, jobId: string, panel: PickerPanel, changed: () => void, pollMs: number = POLL_MS) {
-		this.#pollMs = pollMs;
+	constructor(
+		jobs: JobsClient,
+		jobId: string,
+		panel: PickerPanel,
+		changed: () => void,
+		pollMsOrOptions: number | JobDetailOptions = POLL_MS,
+	) {
+		const options: JobDetailOptions =
+			typeof pollMsOrOptions === "number" ? { pollMs: pollMsOrOptions } : pollMsOrOptions;
+		this.#options = options;
+		this.#pollMs = options.pollMs ?? POLL_MS;
+		this.#waitMs = options.waitMs ?? LONG_POLL_MS;
+		this.#backoffMs = options.backoffMs ?? BACKOFF_MS;
 		this.#jobs = jobs;
 		this.jobId = jobId;
 		this.#panel = panel;
@@ -95,12 +167,17 @@ export class JobDetail implements PickerDetail {
 	}
 
 	get help(): string {
-		const running = this.#job?.status === "running";
+		const job = this.#job;
+		const running = job?.status === "running";
+		const hasError = this.#error !== "";
+		const canRestart = Boolean(job && !running);
 		return shortcutHints(
 			["←", t("action.back")],
 			["↑↓/Wheel", t("action.scroll")],
 			...(this.#follow ? [] : [["End", t("action.bottom")] as const]),
+			...(hasError ? [["R", t("action.retry")] as const] : []),
 			...(running ? [["S", t("action.stop")] as const] : []),
+			...(!hasError && canRestart ? [["R", t("action.restart")] as const] : []),
 		);
 	}
 
@@ -123,27 +200,43 @@ export class JobDetail implements PickerDetail {
 		if (!this.#active || this.#polling) return;
 		this.#polling = true;
 		const epoch = this.#epoch;
-		const wasRunning = this.#job?.status === "running";
+		const offset = this.#tail.offset;
+		const useLongPoll = this.#job?.status === "running" && offset !== undefined && this.#waitMs > 0;
+		const startedAt = Date.now();
 		try {
-			const read = await this.#jobs.output(this.jobId, this.#tail.offset);
+			const read = await this.#jobs.output(this.jobId, offset, useLongPoll ? { waitMs: this.#waitMs } : undefined);
 			if (epoch !== this.#epoch) return;
 			this.#error = "";
+			this.#errorAttempt = 0;
 			this.#tail.apply(read, sanitizeOutput);
-			this.#schedule(wasRunning);
+			this.#lastReadRunning = read.job.status === "running";
+			if (this.#lastReadRunning) {
+				if (this.#job?.status !== "running") {
+					this.#schedule(0);
+				} else {
+					const elapsed = Date.now() - startedAt;
+					const delay = useLongPoll && read.text === "" && elapsed < 250 ? this.#pollMs : Math.min(this.#pollMs, 50);
+					this.#schedule(delay);
+				}
+			}
 		} catch (error) {
 			if (epoch !== this.#epoch) return;
 			this.#error = error instanceof Error ? error.message : String(error);
+			if (this.#job?.status === "running" || this.#lastReadRunning || this.#tail.offset === undefined) {
+				const index = Math.min(this.#errorAttempt++, this.#backoffMs.length - 1);
+				this.#schedule(this.#backoffMs[index] ?? 10_000);
+			}
 		} finally {
 			this.#polling = false;
 			if (epoch === this.#epoch) this.#changed();
 		}
 	}
 
-	#schedule(keepGoing: boolean): void {
+	#schedule(delayMs: number): void {
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		if (!this.#active || !keepGoing) return;
-		this.#timer = setTimeout(() => void this.#poll(), this.#pollMs);
+		if (!this.#active) return;
+		this.#timer = setTimeout(() => void this.#poll(), delayMs);
 	}
 
 	scroll(delta: number): void {
@@ -160,11 +253,35 @@ export class JobDetail implements PickerDetail {
 		else if (matchesKey(data, "end")) {
 			this.#follow = true;
 			this.#scroll = this.#maxScroll;
+		} else if (data.toLowerCase() === "r" && this.#error !== "") {
+			clearTimeout(this.#timer);
+			this.#timer = undefined;
+			this.#errorAttempt = 0;
+			void this.#poll();
 		} else if (data.toLowerCase() === "s" && this.#job?.status === "running")
 			confirmStop(
 				this.#panel,
 				this.#jobs,
 				this.jobId,
+				(message) => {
+					this.#error = message;
+				},
+				this.#changed,
+			);
+		else if (data.toLowerCase() === "r" && this.#job && this.#job.status !== "running")
+			confirmRestart(
+				this.#panel,
+				this.#jobs,
+				this.jobId,
+				(restarted) => {
+					if (this.#options.onRestart) this.#options.onRestart(restarted);
+					else {
+						this.#panel.popDetail();
+						this.#panel.showDetail(
+							new JobDetail(this.#jobs, restarted.jobId, this.#panel, this.#changed, this.#options).open(),
+						);
+					}
+				},
 				(message) => {
 					this.#error = message;
 				},

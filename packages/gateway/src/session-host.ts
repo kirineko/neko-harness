@@ -805,9 +805,13 @@ export function registerSessionServices(
 					throw invalid("args", error instanceof Error ? error.message : "Cannot discard isolated copy");
 				}
 			},
-			jobOutput: async ({ jobId, since }) => {
+			jobOutput: async ({ jobId, since, waitMs }, ctx) => {
 				try {
-					const { job, output } = await handle.value.session.jobOutput(jobId, since);
+					const { job, output } = await handle.value.session.jobOutput(
+						jobId,
+						since,
+						waitMs && waitMs > 0 ? { waitMs, ...(ctx?.abortSignal ? { signal: ctx.abortSignal } : {}) } : undefined,
+					);
 					return { job: clipJob(job), ...output };
 				} catch (error) {
 					throw invalid("args", error instanceof Error ? error.message : "Cannot read job output");
@@ -834,6 +838,13 @@ export function registerSessionServices(
 					return clipJob(await handle.value.session.stopJob(jobId));
 				} catch (error) {
 					throw invalid("args", error instanceof Error ? error.message : "Cannot stop job");
+				}
+			},
+			jobRestart: async ({ jobId }) => {
+				try {
+					return clipJob(await handle.value.session.restartJob(jobId));
+				} catch (error) {
+					throw invalid("args", error instanceof Error ? error.message : "Cannot restart job");
 				}
 			},
 			usage: async () => {
