@@ -69,7 +69,9 @@ export class UpdateChecker {
 	}
 
 	async local(): Promise<UpdateState> {
-		this.state = { ...this.state, installedVersion: await installedVersion(this.#options.manifest) };
+		// Read first: spreading `this.state` before the await would overwrite a check result that lands in between.
+		const installed = await installedVersion(this.#options.manifest);
+		this.state = { ...this.state, installedVersion: installed };
 		return this.state;
 	}
 

@@ -151,7 +151,8 @@ describe("mobile certificate", () => {
 			expect(value).toBe(BigInt(`0x${new X509Certificate(pem).serialNumber}`));
 			expect(value).toBe(BigInt(`0x${forge.pki.certificateFromPem(pem).serialNumber}`));
 			if (content.length > 1 && content[0] === 0x00 && ((content[1] ?? 0) & 0x80) !== 0) {
-				expect(value >= 1n << 127n).toBe(true);
+				// A leading zero byte in the 16 random bytes shortens the INTEGER, so the bound follows its length.
+				expect(value >= 1n << BigInt(8 * (content.length - 2) + 7)).toBe(true);
 				sawPaddedHighBit = true;
 			}
 		}
