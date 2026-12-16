@@ -23,14 +23,11 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  deploy:
+  build:
     # workflow_run 仅在正式 tag 发版全绿后触发；workflow_dispatch 演练（event != push）不刷新官网。
     if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,6 +49,19 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
+          # 同一 run 重跑（attempt 递增）会在 run 内留下同名旧产物，deploy-pages 遇到多个同名产物会直接失败，所以名称带 attempt。
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: site/dist
+  deploy:
+    # 上传与部署拆成两个 job：上传后立刻在同一 job 里查询产物列表，曾出现过一个都没找到的情况。
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}

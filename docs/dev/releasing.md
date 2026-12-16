@@ -47,4 +47,6 @@
 
 官网 `https://kirineko.github.io/neko-harness/` 由独立的 `pages.yml` 部署，不属于发版链路（仓库 Pages Source 为 GitHub Actions）。`site/` 是零新增依赖的静态源码，`node scripts/build-site.ts` 生成 `site/dist/`（本地构建后直接静态预览即可），构建期烘焙版本号与下载直链：OSS Secrets（`OSS_BUCKET`、`OSS_REGION`、可选 `NEKO_OSS_BASE_URL`）存在时主按钮指向阿里云 OSS，否则自动回落 GitHub Releases；版本按 `--version` / `SITE_RELEASE_VERSION` > 最新 `vX.Y.Z` tag > 根 `package.json` 解析，只改官网不会提前指向未发布版本。
 
+工作流拆成 `build`（构建并上传产物）与 `deploy` 两个 job，产物名带 `run_id` 与 `run_attempt`。`deploy-pages` 要求本次运行里恰好有一个同名产物：重跑同一次运行（attempt 递增）会在运行内留下旧产物，同名时报 “Multiple artifacts named …”；上传后马上查询也曾查到 0 个。官网部署失败时优先在 Actions 页对该运行点 “Re-run all jobs”，或直接手动运行 `pages.yml`（`workflow_dispatch`，版本取最新 `vX.Y.Z` tag）。
+
 触发边界：官网相关路径（`site/**`、`scripts/build-site.ts`、`packages/core/src/whale-art.ts`、`pages.yml`）推送 `main`、`Release` 正式 tag 发版成功的 `workflow_run`（以刚发布的 tag 版本重建，演练不触发）、以及手动 `workflow_dispatch`。
