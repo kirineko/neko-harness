@@ -10,6 +10,7 @@ import {
 	type NekoAttachment,
 	NekoChat,
 	NekoCodemodeSettings,
+	NekoComputerUse,
 	NekoContextSettings,
 	NekoCredentials,
 	NekoCustomProviders,
@@ -532,6 +533,7 @@ export type NekoGatewayConnection = {
 	readonly contextSettings: NekoContextSettings;
 	readonly codemodeSettings: NekoCodemodeSettings;
 	readonly permissions: NekoPermissions;
+	readonly computerUse: NekoComputerUse;
 	readonly defaultModel: NekoDefaultModel;
 	readonly mcp: NekoMcp;
 	readonly roles: NekoRoles;
@@ -550,9 +552,10 @@ export type NekoGatewayConnection = {
 export function createGatewayConnection(
 	link: Link,
 	serverId: string,
-	options: { readonly readyTimeoutMs?: number } = {},
+	options: { readonly readyTimeoutMs?: number; readonly computerUseUi?: boolean } = {},
 ): NekoGatewayConnection {
 	const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
+	const computerUseUi = options.computerUseUi === true;
 	const observed = observableLink(link);
 	let protocolMismatch = observed.protocolError === true;
 	const linkClosed = new AbortController();
@@ -628,6 +631,14 @@ export function createGatewayConnection(
 		if (!business) business = bindBusiness();
 		return business;
 	};
+	const ensureComputerUse = (): NekoComputerUse => {
+		services();
+		if (!computerUse) {
+			computerUse = get(NekoComputerUse);
+			keep.push(subscribeState(computerUse.snapshot, () => {}));
+		}
+		return computerUse;
+	};
 	const checkReady = async (signal?: AbortSignal) => {
 		await waitForLive(application, signal, readyTimeoutMs);
 		const info = application.info.value;
@@ -652,6 +663,7 @@ export function createGatewayConnection(
 			workspaceFiles,
 			skillMarket,
 		} = services();
+		const computerUseRef = computerUseUi ? ensureComputerUse() : undefined;
 		await Promise.all(
 			[
 				directory,
@@ -663,6 +675,7 @@ export function createGatewayConnection(
 				contextSettings,
 				codemodeSettings,
 				permissions,
+				...(computerUseRef ? [computerUseRef] : []),
 				defaultModel,
 				mcp,
 				networkProxy,
@@ -672,6 +685,7 @@ export function createGatewayConnection(
 			].map((ref) => waitForLive(ref, signal, readyTimeoutMs)),
 		);
 	};
+	let computerUse: NekoComputerUse | undefined;
 	let roles: NekoRoles | undefined;
 	let storage: NekoStorage | undefined;
 	let chat: NekoChat | undefined;
@@ -724,6 +738,9 @@ export function createGatewayConnection(
 		},
 		get permissions() {
 			return services().permissions;
+		},
+		get computerUse() {
+			return ensureComputerUse();
 		},
 		get defaultModel() {
 			return services().defaultModel;

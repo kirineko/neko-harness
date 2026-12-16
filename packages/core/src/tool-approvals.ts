@@ -24,11 +24,22 @@ import {
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { obj, oneOf } from "@earendil-works/pi-schema";
 import { enabledTools } from "./agent-change.ts";
+import type { AppSecurityClass } from "./computer-use/apps.ts";
+import type { ComputerUseController } from "./computer-use/control.ts";
+import { resolveComputerUsePlatform } from "./computer-use/driver.ts";
+import {
+	applyAlwaysAllowedAppToDoc,
+	ComputerUseSessionDoc,
+	ComputerUseSettingsDoc,
+	upsertAllowedApp,
+} from "./computer-use/settings.ts";
+import { COMPUTER_USE_LIMITS, cuaRegisteredToolName, extractLaunchAppRawId } from "./computer-use/types.ts";
 import type { McpManager } from "./mcp-manager.ts";
 import {
 	type ApprovalDecision,
 	type ApprovalPreview,
 	type ApprovalRisk,
+	allowedDecisionsForApproval,
 	clipApprovalText,
 	emptySavedPermissionSettings,
 	isBroadRule,
@@ -435,6 +446,20 @@ type EvaluatedDescriptor =
 			readonly targetSummary: string;
 			readonly preview: ApprovalPreview;
 			readonly canonicalDigest: string;
+	  }
+	| {
+			readonly kind: "computer_app";
+			readonly toolName: string;
+			readonly appId: string;
+			readonly displayId: string;
+			readonly appName: string;
+			readonly securityClass: AppSecurityClass;
+			readonly cwd: string;
+			readonly risks: ApprovalRisk[];
+			readonly suggestedRule: null;
+			readonly targetSummary: string;
+			readonly preview: Extract<ApprovalPreview, { kind: "computer_app" }>;
+			readonly canonicalDigest: string;
 	  };
 
 type PolicySnapshot = {
@@ -444,6 +469,8 @@ type PolicySnapshot = {
 	readonly globalAllow: readonly string[];
 	readonly globalDeny: readonly string[];
 	readonly sessionAllow: readonly string[];
+	readonly computerAuthorizedApps?: ReadonlySet<string>;
+	readonly computerDeniedInRun?: ReadonlySet<string>;
 };
 
 type PolicyVerdict =
@@ -572,7 +599,34 @@ function matchMcpRuleList(
 }
 
 function evaluateDescriptor(desc: EvaluatedDescriptor, policy: PolicySnapshot): PolicyVerdict {
-	// 1. Plan mode guard for explore subagent (neko-plan is main-only, so guard explore explicitly even in yolo)
+	// 1. Plan mode & subagent guardrails
+	if (desc.kind === "computer_app") {
+		if (policy.subagentRole !== null) {
+			return { outcome: "deny", message: "Computer Use tools are only available to the main agent." };
+		}
+		if (policy.parentPlanMode === "plan") {
+			return { outcome: "deny", message: `Plan mode is read-only; ${desc.toolName} is unavailable.` };
+		}
+		// 1b. Desktop control app authorization guardrail: runs BEFORE global deny and BEFORE yolo.
+		// Never falls through to permission modes or allow/deny rules.
+		if (desc.securityClass === "forbidden") {
+			return {
+				outcome: "deny",
+				message: `Application "${desc.displayId}" cannot be controlled by Neko Computer Use.`,
+			};
+		}
+		if (policy.computerAuthorizedApps?.has(desc.appId)) {
+			return { outcome: "allow" };
+		}
+		if (policy.computerDeniedInRun?.has(desc.appId)) {
+			return {
+				outcome: "deny",
+				message: `User already denied access to "${desc.displayId}" during this run. Do not retry or bypass via bash.`,
+			};
+		}
+		return { outcome: "ask" };
+	}
+
 	if (policy.subagentRole === "explore" && policy.parentPlanMode === "plan") {
 		if (desc.kind === "bash" && !isReadOnlyShellCommand(desc.command, "plan")) {
 			return {
@@ -672,6 +726,25 @@ function evaluateStoredApproval(item: NormalizedToolApproval, policy: PolicySnap
 			policy,
 		);
 	}
+	if (preview.kind === "computer_app") {
+		return evaluateDescriptor(
+			{
+				kind: "computer_app",
+				toolName: item.toolName,
+				appId: preview.appId,
+				displayId: preview.displayId,
+				appName: preview.appName,
+				securityClass: preview.sensitive || item.risk.includes("sensitive_app") ? "sensitive" : "normal",
+				cwd: item.cwd,
+				risks: [...item.risk],
+				suggestedRule: null,
+				targetSummary: item.targetSummary,
+				preview,
+				canonicalDigest: item.canonicalDigest,
+			},
+			policy,
+		);
+	}
 	return evaluateDescriptor(
 		{
 			kind: "mcp",
@@ -694,6 +767,7 @@ function evaluateStoredApproval(item: NormalizedToolApproval, policy: PolicySnap
 export type ToolApprovalsOptions = {
 	readonly config?: PermissionSettings;
 	readonly mcp?: McpManager;
+	readonly computerUse?: ComputerUseController;
 	readonly context?: Context;
 };
 
@@ -702,6 +776,7 @@ export class ToolApprovals {
 	readonly #context: Context;
 	readonly #config: PermissionSettings | undefined;
 	readonly #mcp: McpManager | undefined;
+	readonly #computerUse: ComputerUseController | undefined;
 	#rootId: ConversationId = ROOT_CONVERSATION_ID;
 	#parents = new Set<ConversationId>();
 
@@ -712,10 +787,12 @@ export class ToolApprovals {
 			this.#context = opts.context ?? BACKGROUND_CONTEXT;
 			this.#config = opts.config;
 			this.#mcp = opts.mcp;
+			this.#computerUse = opts.computerUse;
 		} else {
 			this.#context = contextOrOptions as Context;
 			this.#config = undefined;
 			this.#mcp = undefined;
+			this.#computerUse = undefined;
 		}
 	}
 
@@ -898,6 +975,10 @@ export class ToolApprovals {
 		}, context);
 	}
 
+	canPromptComputerApp(): boolean {
+		return this.#computerUse?.canPromptApproval() ?? true;
+	}
+
 	async list(parent: ConversationId, context: Context): Promise<NormalizedToolApproval[]> {
 		this.#parents.add(parent);
 		const items = await this.harness.commit(async (tx) => {
@@ -959,19 +1040,34 @@ export class ToolApprovals {
 			const targetActive =
 				(await live(tx, item.id)) && (item.delegationTaskId <= 0 || (await live(tx, item.delegationTaskId)));
 
+			const isComputerApp = normalizedTarget.preview.kind === "computer_app";
+			const allowedDecisions = allowedDecisionsForApproval(
+				normalizedTarget.preview,
+				normalizedTarget.risk,
+				normalizedTarget.suggestedRule,
+			);
 			let appliedRule: string | null = null;
-			if (targetActive && (input.decision === "allow_session" || input.decision === "allow_always")) {
-				if (!normalizedTarget.suggestedRule || normalizedTarget.risk.length > 0) {
-					throw new Error("This approval does not support remembering a broad rule.");
-				}
-				appliedRule = parsePermissionRule(normalizedTarget.suggestedRule).raw;
+			if (targetActive && !allowedDecisions.includes(input.decision)) {
+				throw new Error(
+					isComputerApp
+						? "Sensitive applications cannot be granted permanent access."
+						: "This approval does not support remembering a broad rule.",
+				);
+			}
+			if (!isComputerApp && targetActive && (input.decision === "allow_session" || input.decision === "allow_always")) {
+				appliedRule = parsePermissionRule(normalizedTarget.suggestedRule!).raw;
 			}
 
 			const globalDoc = await tx.doc(PermissionSettingsDoc, this.#rootId);
 			const sessionDoc = await tx.doc(SessionPermissionsDoc, parent);
 			const planDoc = await tx.doc(PlanDoc, parent);
+			const cuaGlobalDoc = isComputerApp ? await tx.doc(ComputerUseSettingsDoc, this.#rootId) : null;
+			const cuaSessionDoc = isComputerApp ? await tx.doc(ComputerUseSessionDoc, parent) : null;
 
-			const otherPending = appliedRule ? doc.items.filter((a) => a.status === "pending" && a.id !== item.id) : [];
+			const shouldCascade =
+				Boolean(appliedRule) ||
+				(isComputerApp && (input.decision === "allow_session" || input.decision === "allow_always"));
+			const otherPending = shouldCascade ? doc.items.filter((a) => a.status === "pending" && a.id !== item.id) : [];
 			const otherLive = new Map<number, boolean>();
 			for (const other of otherPending) {
 				const ok =
@@ -1001,7 +1097,29 @@ export class ToolApprovals {
 			item.decisionRule = appliedRule;
 			item.reason = input.decision === "deny" ? trimmedReason : null;
 
-			if (appliedRule) {
+			if (isComputerApp) {
+				const appPreview = normalizedTarget.preview as Extract<ApprovalPreview, { kind: "computer_app" }>;
+				if (input.decision === "deny") {
+					this.#computerUse?.denyAppOnce(parent, appPreview.appId);
+				} else if (input.decision === "allow_once") {
+					this.#computerUse?.allowAppOnce(parent, appPreview.appId, appPreview.appName, appPreview.displayId);
+				} else if (input.decision === "allow_session" && cuaSessionDoc) {
+					cuaSessionDoc.allowedApps = upsertAllowedApp(cuaSessionDoc.allowedApps ?? [], {
+						id: appPreview.appId,
+						displayId: appPreview.displayId,
+						name: appPreview.appName,
+						now,
+					});
+				} else if (input.decision === "allow_always" && cuaGlobalDoc) {
+					const nextGlobal = applyAlwaysAllowedAppToDoc(cuaGlobalDoc, {
+						id: appPreview.appId,
+						displayId: appPreview.displayId,
+						name: appPreview.appName,
+						now,
+					});
+					this.#computerUse?.syncSavedSettingsFromTx(nextGlobal);
+				}
+			} else if (appliedRule) {
 				if (input.decision === "allow_session") {
 					sessionDoc.allow = normalizeRuleList([...sessionDoc.allow, appliedRule], PERMISSION_LIMITS.maxSessionRules);
 				} else if (input.decision === "allow_always") {
@@ -1015,9 +1133,14 @@ export class ToolApprovals {
 			];
 
 			let cascadedCount = 0;
-			if (appliedRule) {
+			if (shouldCascade) {
 				const globalState = resolvePermissionSettings(globalDoc, this.#config);
 				const effectiveMode = sessionDoc.mode ?? globalState.effective.defaultMode;
+				const computerAuthorizedApps = new Set<string>();
+				if (isComputerApp) {
+					for (const a of cuaGlobalDoc?.allowedApps ?? []) computerAuthorizedApps.add(a.id);
+					for (const a of cuaSessionDoc?.allowedApps ?? []) computerAuthorizedApps.add(a.id);
+				}
 				for (const other of otherPending) {
 					if (!otherLive.get(other.id)) {
 						other.status = "cancelled";
@@ -1032,6 +1155,7 @@ export class ToolApprovals {
 						globalAllow: globalState.effective.allow,
 						globalDeny: globalState.effective.deny,
 						sessionAllow: sessionDoc.allow,
+						...(isComputerApp ? { computerAuthorizedApps } : {}),
 					});
 					if (verdict.outcome === "allow") {
 						other.status = "allowed";
@@ -1276,6 +1400,40 @@ export class ToolApprovals {
 				canonicalDigest: digestValues(["mcp", toolName, serialized]),
 			};
 		}
+		if (toolName === cuaRegisteredToolName("launch_app")) {
+			if (!this.#computerUse || !this.#computerUse.isToolNamespaceEnabled) return null;
+			const platform = resolveComputerUsePlatform(this.#computerUse.hostPlatform);
+			if (platform === "unsupported") return null;
+			const rawId = extractLaunchAppRawId(platform, args);
+			if (!rawId || rawId.length > COMPUTER_USE_LIMITS.maxAppIdChars) return null;
+			const suppliedName =
+				typeof args.app_name === "string" ? args.app_name.trim().slice(0, COMPUTER_USE_LIMITS.maxAppNameChars) : "";
+			const { normalizedId, securityClass } = this.#computerUse.classifyApp(rawId, suppliedName || undefined);
+			// Prefer the catalog / saved app name over the model-supplied name to prevent approval card spoofing.
+			const appName = this.#computerUse.lookupKnownAppName(normalizedId) || suppliedName || rawId;
+			const risks: ApprovalRisk[] = securityClass === "sensitive" ? ["sensitive_app"] : [];
+			const targetSummary = clipApprovalText(`computer: ${appName} (${rawId})`, PERMISSION_LIMITS.maxSummaryChars).text;
+			return {
+				kind: "computer_app",
+				toolName,
+				appId: normalizedId,
+				displayId: rawId,
+				appName,
+				securityClass,
+				cwd,
+				risks,
+				suggestedRule: null,
+				targetSummary,
+				preview: {
+					kind: "computer_app",
+					appId: normalizedId,
+					displayId: rawId,
+					appName,
+					sensitive: securityClass === "sensitive",
+				},
+				canonicalDigest: digestValues(["computer_app", normalizedId]),
+			};
+		}
 		return null;
 	}
 
@@ -1333,10 +1491,13 @@ export class ToolApprovals {
 		subagentRole: SubagentRole | null,
 		context: Context,
 	): Promise<PolicySnapshot> {
-		const [globalState, sessionDoc, planDoc] = await Promise.all([
+		const [globalState, sessionDoc, planDoc, computerAuthorizedMap] = await Promise.all([
 			this.settings(context),
 			this.harness.snapshot(SessionPermissionsDoc, parentId, context),
 			this.harness.snapshot(PlanDoc, parentId, context),
+			this.#computerUse
+				? this.#computerUse.effectiveAuthorizedApps(parentId, context)
+				: Promise.resolve(new Map<string, string>()),
 		]);
 		return {
 			mode: sessionDoc?.mode ?? globalState.effective.defaultMode,
@@ -1345,6 +1506,8 @@ export class ToolApprovals {
 			globalAllow: globalState.effective.allow,
 			globalDeny: globalState.effective.deny,
 			sessionAllow: sessionDoc?.allow ?? [],
+			computerAuthorizedApps: new Set(computerAuthorizedMap.keys()),
+			computerDeniedInRun: this.#computerUse ? this.#computerUse.deniedAppsInRun(parentId) : new Set(),
 		};
 	}
 
@@ -1376,6 +1539,7 @@ export class ToolApprovals {
 
 function isControlledTool(name: string, args?: Record<string, unknown>): boolean {
 	if (name === "bash" || name === "edit" || name === "write" || name.startsWith("mcp__")) return true;
+	if (name === cuaRegisteredToolName("launch_app")) return true;
 	if (name === "job") return !args || args.action === "start";
 	return false;
 }
@@ -1445,6 +1609,13 @@ export function createApprovalExtension(service: () => ToolApprovals) {
 					const verdict = evaluateDescriptor(desc, policy);
 					if (verdict.outcome === "deny") return { block: verdict.message };
 					if (verdict.outcome === "allow") return undefined;
+
+					if (desc.kind === "computer_app" && !approvals.canPromptComputerApp()) {
+						return {
+							block:
+								"Computer Use application authorization requires an active Web or Desktop UI client. Open Neko Web or Desktop to approve this application.",
+						};
+					}
 
 					const item = await approvals.ensure(
 						owner.parentId,

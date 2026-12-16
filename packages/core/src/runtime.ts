@@ -58,6 +58,10 @@ import {
 } from "./codemode-mode.ts";
 import { onCommits } from "./commits.ts";
 import { type CompactionRecord, readCompaction } from "./compaction.ts";
+import { ComputerUseController, type ComputerUseControllerOptions } from "./computer-use/control.ts";
+import { createComputerUseExtension } from "./computer-use/extension.ts";
+import { createComputerUseScreenshotsExtension } from "./computer-use/screenshots.ts";
+import { isComputerUseToolName } from "./computer-use/types.ts";
 import { ContextPruner } from "./context-pruning.ts";
 import {
 	applyContextPatch,
@@ -330,6 +334,11 @@ export type NekoRuntimeOptions = {
 	readonly mcpDisableWatch?: boolean;
 	/** Override global providers.json path; defaults to `<dirname(storagePath)>/providers.json` (isolated for memory storage). */
 	readonly customProvidersPath?: string;
+	/** Global Computer Use config and test injection hooks. */
+	readonly computerUse?: Pick<
+		ComputerUseControllerOptions,
+		"driverPath" | "host" | "socketDir" | "idleTimeoutMs" | "installerRunner" | "installerFetchScript"
+	>;
 	/** Disable filesystem watching on providers.json (tests). */
 	readonly customProvidersDisableWatch?: boolean;
 	/** Inject custom fetch/env for custom provider model discovery (tests). */
@@ -680,6 +689,7 @@ export type NekoRuntime = {
 	readonly harness: Harness;
 	readonly approvals: ToolApprovals;
 	readonly questions: UserQuestions;
+	readonly computerUse: ComputerUseController;
 	/** The root conversation. */
 	readonly conversation: Conversation;
 	/** The root session: same conversation, bundled per-session operations. */
@@ -1012,6 +1022,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const registry = createRegistry();
 	registry.install(createCodingTools({ images }));
 	registry.install(ImageDetails);
+	registry.install(createComputerUseScreenshotsExtension());
 	registry.install(AgentFileSearch);
 	const tavily = createTavilyProvider(async () => {
 		const saved = await effectiveCredentials.read("tavily");
@@ -1100,25 +1111,59 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		spinMs: options.codemodeLimits?.spinMs ?? CODEMODE_LIMITS.spinMs,
 	});
 	registry.install(codemode.extension);
-	const syncMcpExtensions = () => {
+	let networkDispatcherRef: RoutingDispatcher | undefined;
+	const computerUseStateDir = join(memMcpDir ?? dirname(storagePath), "computer-use");
+	let syncDynamicExtensions = () => {};
+	const isolatedComputerUseHost =
+		options.storage === "memory" && !options.computerUse?.host && !options.computerUse?.driverPath
+			? {
+					platform: process.platform,
+					env: {},
+					home: homedir(),
+					exists: () => false,
+					exec: async () => ({ exitCode: 127, stdout: "", stderr: "" }),
+					spawnDetached: async () => {},
+				}
+			: undefined;
+	const computerUse = new ComputerUseController({
+		stateDir: computerUseStateDir,
+		...(isolatedComputerUseHost ? { host: isolatedComputerUseHost } : {}),
+		...(options.computerUse ?? {}),
+		getProxyPlan: () => networkDispatcherRef?.plan,
+		onToolsChanged: () => syncDynamicExtensions(),
+	});
+	syncDynamicExtensions = () => {
 		const hasDeferredMcp = mcp.offeredServers().some((srv) => srv.exposure !== "direct");
-		registry.install(createMcpToolSearchExtension(hasDeferredMcp));
+		const hasComputerUse = computerUse.isToolNamespaceEnabled;
+		registry.install(createMcpToolSearchExtension(hasDeferredMcp || hasComputerUse));
 		registry.install(
 			createMcpExtension(mcp, (name, args, api, ctx) => approvals.assertAuthorized(name, args, api, ctx)),
+		);
+		registry.install(
+			createComputerUseExtension({
+				controller: computerUse,
+				modelSupportsImages: async (api, ctx) => {
+					const agent = await api.agent(ctx);
+					const ref = agent.model ?? (await defaultModelState()).effective;
+					return models.getModel(ref.provider, ref.modelId)?.input.includes("image") === true;
+				},
+				assertAuthorized: (name, args, api, ctx) => approvals.assertAuthorized(name, args, api, ctx),
+			}),
 		);
 	};
 	await mcp.start().catch(async (error) => {
 		stopCustomProvidersCache();
 		customProviders.close();
 		await mcp.close().catch(() => {});
+		await computerUse.close().catch(() => {});
 		if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
 		await codemode.close().catch(() => {});
 		await workspaceFiles.close().catch(() => {});
 		await closeStorage();
 		throw error;
 	});
-	syncMcpExtensions();
-	const stopMcpTools = mcp.onToolsChange(() => syncMcpExtensions());
+	syncDynamicExtensions();
+	const stopMcpTools = mcp.onToolsChange(() => syncDynamicExtensions());
 	for (const extension of options.extensions ?? []) registry.install(extension);
 	const approvalExtension = createApprovalExtension(() => approvals);
 	registry.install(approvalExtension);
@@ -1173,6 +1218,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		approvals = new ToolApprovals(openedHarness, {
 			config: options.permissionSettings,
 			mcp,
+			computerUse,
 			context,
 		});
 		questions = new UserQuestions(openedHarness, context);
@@ -1226,6 +1272,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		customProviders.close();
 		stopMcpTools();
 		await mcp.close();
+		await computerUse.close();
 		if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
 		await codemode.close();
 		await workspaceFiles.close();
@@ -1265,6 +1312,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const sharedDispatcher = installedNetworkDispatcher();
 	const networkDispatcher =
 		sharedDispatcher ?? new RoutingDispatcher(resolveProxyPlan({ mode: "direct", env: {}, system: null }));
+	networkDispatcherRef = networkDispatcher;
 	const networkProxyStore: NetworkProxyStore = {
 		load: async () => {
 			const saved = await harness.snapshot(NetworkProxyDoc, conversation.id, context);
@@ -1290,6 +1338,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		},
 		...options.networkProxy,
 	});
+	await computerUse.attachHarness(harness, conversation.id, context);
 	const savedSearch = (await harness.snapshot(SearchSettingsDoc, conversation.id, context))?.provider;
 	if (isSearchProvider(savedSearch)) searchProvider = savedSearch;
 	savedContext = sanitizeSavedContextSettings(await harness.snapshot(ContextSettingsDoc, conversation.id, context));
@@ -1512,12 +1561,16 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		}
 	};
 	/** The agent configuration is a projection of the plan and codemode documents; repair it before anything depends on it. */
-	const syncAgent = async (target: Conversation) => {
-		const change = agentSyncChange(await target.agent(context), {
-			plan: await plans.mode(target.id),
-			codemode: (await harness.snapshot(CodemodeDoc, target.id, context))?.mode ?? "off",
-			role: "main",
-		});
+	const syncAgent = async (target: Conversation, restoreDeferredTools?: readonly string[]) => {
+		const change = agentSyncChange(
+			await target.agent(context),
+			{
+				plan: await plans.mode(target.id),
+				codemode: (await harness.snapshot(CodemodeDoc, target.id, context))?.mode ?? "off",
+				role: "main",
+			},
+			restoreDeferredTools && restoreDeferredTools.length > 0 ? { restoreDeferredTools } : undefined,
+		);
 		if (change) await target.configure(change, context);
 	};
 	/**
@@ -1735,8 +1788,15 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 					)
 				)
 					throw new Error(PLAN_BUSY);
-				await plans.setMode(target.id, mode);
-				await syncAgent(target);
+				const stashed = mode === "normal" ? await plans.stashedDeferredTools(target.id) : [];
+				const stashDeferredTools =
+					mode === "plan"
+						? (await target.agent(context)).tools
+								.filter((tool) => tool.deferred === true && isComputerUseToolName(tool.name))
+								.map((tool) => tool.name)
+						: undefined;
+				await plans.setMode(target.id, mode, stashDeferredTools ? { stashDeferredTools } : undefined);
+				await syncAgent(target, stashed);
 				return plans.view(target.id);
 			});
 		},
@@ -1771,7 +1831,14 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 					},
 				);
 				const codemode = (await harness.snapshot(CodemodeDoc, target.id, context))?.mode ?? "off";
-				const leave = approve ? agentSyncChange(agent, { plan: "normal", codemode, role: "main" }) : undefined;
+				const stashed = approve ? await plans.stashedDeferredTools(target.id) : [];
+				const leave = approve
+					? agentSyncChange(
+							agent,
+							{ plan: "normal", codemode, role: "main" },
+							stashed.length > 0 ? { restoreDeferredTools: stashed } : undefined,
+						)
+					: undefined;
 				let record: PlanRecord;
 				try {
 					// The decision, the agent leaving plan mode and the input that acts on it are stored together.
@@ -1993,6 +2060,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			});
 		},
 		async abort() {
+			await computerUse.releaseForConversation(target.id, { terminateDaemon: true });
 			await stopBackground(harness, target.id, context);
 			await target.abort(context);
 			await stopBackground(harness, target.id, context);
@@ -2293,6 +2361,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		await touchConversation(child.id);
 		return { session: makeSession(child), ...(restored ? { restored } : {}) };
 	};
+	computerUse.setStopConversationRun(async (id) => {
+		await (await sessionFor(id)).abort();
+	});
 	return {
 		roles,
 		context,
@@ -2341,6 +2412,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		worktrees,
 		approvals,
 		questions,
+		computerUse,
 		closed: harness.closed,
 		workspaceFiles,
 		shellStatus(call) {
@@ -2674,6 +2746,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			if (!sharedDispatcher) await networkDispatcher.destroy();
 			stopMcpTools();
 			await mcp.close();
+			await computerUse.close();
 			if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
 			await codemode.close();
 			await cleanup();

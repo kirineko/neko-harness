@@ -32,11 +32,15 @@ export function createMcpToolSearchExtension(hasDeferredMcp: boolean): Extension
 	return hasDeferredMcp ? createToolSearchExtension() : defineExtension({ name: TOOL_SEARCH_EXTENSION_NAME });
 }
 
-function outputSaver(api: ToolExecutionApi, context: Context): McpOutputSaver | undefined {
+export function createMcpOutputSaver(
+	api: ToolExecutionApi,
+	context: Context,
+	prefix = "neko-mcp-",
+): McpOutputSaver | undefined {
 	const env = api.env;
 	if (!env) return undefined;
 	return async (data, extension) => {
-		const dir = await env.createTempDir("neko-mcp-", context);
+		const dir = await env.createTempDir(prefix, context);
 		if (!dir.ok) throw new Error(dir.error.message);
 		const filePath = `${dir.value}/output${extension}`;
 		const written = await env.writeFile(filePath, data, context);
@@ -91,7 +95,12 @@ function createToolRegistration(
 			const result = await manager.callTool(server.name, item.tool.name, args as Record<string, unknown>, {
 				...(context.abortSignal ? { signal: context.abortSignal } : {}),
 			});
-			const formatted = await formatMcpCallResult(server.name, item.tool.name, result, outputSaver(api, context));
+			const formatted = await formatMcpCallResult(
+				server.name,
+				item.tool.name,
+				result,
+				createMcpOutputSaver(api, context),
+			);
 			return {
 				output: formatted.output,
 				isError: formatted.isError,

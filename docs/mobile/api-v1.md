@@ -92,9 +92,9 @@
 
 ### approvals
 
-- `approvals.list { subscriptionId } → { approvals }`：当前会话（含主会话与子 agent）的全部待决工具审批 `{ id, version, taskId, agentId?, title?, command, cwd, timeoutSeconds?, requestedAt, toolName?, summary?, preview?, risk?, suggestedRule?, source?, viaCodemode? }`。主会话审批的 `taskId` 为 `0`、`source` 为 `"main"`（子 agent 为 `"subagent"`），`toolName` / `summary` / `preview` / `risk` / `suggestedRule` / `source` / `viaCodemode` 为向后兼容的可选增量字段（旧客户端可继续仅读取 `command`/`cwd`）。
+- `approvals.list { subscriptionId } → { approvals }`：当前会话（含主会话与子 agent）的全部待决工具审批 `{ id, version, taskId, agentId?, title?, command, cwd, timeoutSeconds?, requestedAt, toolName?, summary?, preview?, risk?, suggestedRule?, source?, viaCodemode? }`。主会话审批的 `taskId` 为 `0`、`source` 为 `"main"`（子 agent 为 `"subagent"`），`toolName` / `summary` / `preview` / `risk` / `suggestedRule` / `source` / `viaCodemode` 为向后兼容的可选增量字段（旧客户端可继续仅读取 `command`/`cwd`）。桌面控制应用授权（`preview.kind === "computer_app"`）仅在桌面端与 Web 端处理，不出现在 `approvals.list`、`approvals.changed` 与 `approvalCount` 中。
 - `approvals.get { subscriptionId, id }`：已结算 → `not_found`。
-- `approvals.decide { subscriptionId, taskId, id, version, decision: allow|deny, scope?: once|session, reason? } → { status: pending|allowed|denied|cancelled, cascadedCount? }`：竞争只生效一次；已结算或版本不符时直接返回实际状态。`scope` 缺省按 `once`，设为 `session` 时可记住本次会话的建议规则（移动端不支持 `always`，传 `always` 返回 `invalid_params`）；`reason` 为可选拒绝说明；`cascadedCount` 为同提交级联放行的其他待批条数。
+- `approvals.decide { subscriptionId, taskId, id, version, decision: allow|deny, scope?: once|session, reason? } → { status: pending|allowed|denied|cancelled, cascadedCount? }`：竞争只生效一次；已结算或版本不符时直接返回实际状态。`scope` 缺省按 `once`，设为 `session` 时可记住本次会话的建议规则（移动端不支持 `always`，传 `always` 返回 `invalid_params`）；`reason` 为可选拒绝说明；`cascadedCount` 为同提交级联放行的其他待批条数。对 `computer_app` 条目调用返回 `rejected`。
 - 通知 `approvals.changed { subscriptionId, revision }`。
 
 ### todos / questions
@@ -124,7 +124,7 @@
 ## 不提供
 
 通用方法转发、任意路径、宿主目录浏览、新增/删除工作区、归档/分叉、模型与思考强度修改、凭据、
-技能、job、压缩、上传、升级、配对管理（属本机 admin）、待办直接修改、子 agent 提问。新增移动 API 不修改桌面客户端契约。
+技能、job、压缩、上传、升级、配对管理（属本机 admin）、待办直接修改、子 agent 提问、桌面控制（`neko.computer-use` 设置、权限与驱动管理、`computer_app` 应用授权；历史 `cua__*` 工具项按普通工具兼容投影并剥离宿主机驱动与录屏绝对路径）。新增移动 API 不修改桌面客户端契约。
 
 ## 变更流程
 

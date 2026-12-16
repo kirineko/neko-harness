@@ -120,6 +120,7 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 	let changed: ((event: null) => void) | undefined;
 	const stop = view.subscribe(() => changed?.(null));
 	const stopMetadata = runtime.onDirectoryChange(() => changed?.(null));
+	const stopComputerUse = runtime.computerUse.onStateChange(() => changed?.(null));
 	let cachedGit: GitSummary = INITIAL_GIT_SUMMARY;
 	let lastChangesRev = -1;
 	let lastCwd = "";
@@ -276,12 +277,14 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 					},
 				);
 			const u = totalUsage(aggregate);
+			const computerUse = runtime.computerUse.sessionView(session.id);
 			return {
 				...projected,
 				jobs,
 				todos,
 				questions,
 				plan,
+				...(computerUse ? { computerUse } : {}),
 				permissions,
 				approvals,
 				...(changes ? { changes } : {}),
@@ -313,6 +316,7 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 			releaseWorkspaceWatch();
 			stop();
 			stopMetadata();
+			stopComputerUse();
 			stopGit();
 			stopChildren();
 			view.dispose();

@@ -1,8 +1,11 @@
+import type { ChatImage, ComputerUseToolView } from "@neko-harness/core";
+import { isComputerUseToolName } from "@neko-harness/core/computer-use";
 import { parseMcpToolName } from "@neko-harness/core/mcp";
 import { useState } from "react";
 import { diffPathFromSummary } from "../lib/diff-highlight.ts";
 import { localizeCoreText } from "../lib/i18n/core-text.ts";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
+import { ComputerCard } from "./computer-card";
 import { DiffView } from "./diff-view";
 import { Icon } from "./primitives";
 
@@ -23,6 +26,8 @@ export type ToolCardProps = {
 	/** diff 删除行数；无 diff 时为 null。 */
 	diffRemoved?: number | null;
 	diffTruncated?: boolean;
+	cua?: ComputerUseToolView | undefined;
+	images?: readonly ChatImage[] | undefined;
 };
 
 /* 状态 = 图标 + 色彩双重编码：失败态不止靠边框色差，灰度下仍可辨识 */
@@ -59,6 +64,13 @@ export function toolStatus(phase: ToolCardProps["phase"], isError: boolean | und
 
 /** 工具调用卡片：名称、参数摘要、状态徽章；展开看参数详情、代码变更 diff 与输出/结果预览。 */
 export function ToolCard(props: ToolCardProps) {
+	if (isComputerUseToolName(props.name)) {
+		return <ComputerCard {...props} />;
+	}
+	return <DefaultToolCard {...props} />;
+}
+
+function DefaultToolCard(props: ToolCardProps) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
 	const status = toolStatus(props.phase, props.isError);

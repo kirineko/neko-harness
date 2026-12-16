@@ -18,6 +18,7 @@ export const APPROVAL_RISKS = [
 	"protected_path",
 	"destructive_command",
 	"mcp_destructive",
+	"sensitive_app",
 ] as const;
 
 export type ApprovalRisk = (typeof APPROVAL_RISKS)[number];
@@ -109,6 +110,13 @@ export type ApprovalPreview =
 			readonly tool: string;
 			readonly argsJson: string;
 			readonly truncated: boolean;
+	  }
+	| {
+			readonly kind: "computer_app";
+			readonly appId: string;
+			readonly displayId: string;
+			readonly appName: string;
+			readonly sensitive: boolean;
 	  };
 
 export type ParsedPermissionRule =
@@ -359,6 +367,21 @@ export function isBroadRule(rule: ParsedPermissionRule): boolean {
 
 export function isHighRisk(risks: readonly ApprovalRisk[]): boolean {
 	return risks.length > 0;
+}
+
+export function allowedDecisionsForApproval(
+	preview: ApprovalPreview | undefined,
+	risks: readonly ApprovalRisk[],
+	suggestedRule: string | null,
+): readonly ApprovalDecision[] {
+	if (preview?.kind === "computer_app") {
+		return preview.sensitive || risks.includes("sensitive_app")
+			? ["allow_once", "allow_session", "deny"]
+			: ["allow_once", "allow_session", "allow_always", "deny"];
+	}
+	return !isHighRisk(risks) && suggestedRule
+		? ["allow_once", "allow_session", "allow_always", "deny"]
+		: ["allow_once", "deny"];
 }
 
 export function clipApprovalText(text: string, limit: number): { text: string; truncated: boolean } {

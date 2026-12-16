@@ -11,6 +11,106 @@ export {
 } from "./codemode-mode.ts";
 export { onCommits } from "./commits.ts";
 export type { CompactionRecord } from "./compaction.ts";
+export { classifyComputerUseApp, normalizeAppId } from "./computer-use/apps.ts";
+export { type CatalogAppEntry, type CatalogQueryResult, ComputerUseAppCatalog } from "./computer-use/catalog.ts";
+export {
+	ComputerUseBusyError,
+	ComputerUseController,
+	type ComputerUseControllerOptions,
+	ComputerUseUnavailableError,
+} from "./computer-use/control.ts";
+export {
+	type CommandExecResult,
+	ComputerUseDriverError,
+	configureComputerUsePermissions,
+	type DriverHost,
+	detectComputerUseDriver,
+	discoverCuaDriver,
+	resolveComputerUsePlatform,
+	systemDriverHost,
+} from "./computer-use/driver.ts";
+export {
+	type ActiveControlHandle,
+	ComputerUseBoundaryError,
+	ComputerUseRuntimeError,
+	ComputerUseRuntimeManager,
+	type ComputerUseRuntimeManagerOptions,
+} from "./computer-use/driver-runtime.ts";
+export { createComputerUseExtension } from "./computer-use/extension.ts";
+export {
+	ComputerUseInstaller,
+	ComputerUseInstallerError,
+	type ComputerUseInstallerOptions,
+	type InstallerRunner,
+	type InstallerScriptFetcher,
+	MACOS_INSTALL_SCRIPT_URL,
+	proxyEnvFromPlan,
+	WINDOWS_INSTALL_SCRIPT_URL,
+} from "./computer-use/installer.ts";
+export { buildCatalogCapabilityManifest, buildControlCapabilityManifest } from "./computer-use/manifest.ts";
+export {
+	COMPUTER_USE_SCREENSHOTS_EXTENSION_NAME,
+	computeScreenshotPruneCutoff,
+	createComputerUseScreenshotsExtension,
+	limitComputerUseContextScreenshots,
+	OMITTED_SCREENSHOT_PLACEHOLDER,
+} from "./computer-use/screenshots.ts";
+export {
+	applySetComputerUseCapabilities,
+	applySetComputerUseEnabled,
+	ComputerUseSessionDoc,
+	ComputerUseSettingsDoc,
+	ComputerUseSettingsError,
+	emptyComputerUseSessionState,
+	emptySavedComputerUseSettings,
+	normalizeSavedComputerUseSettings,
+	removeAllowedApp,
+	type SavedComputerUseSettings,
+	upsertAllowedApp,
+} from "./computer-use/settings.ts";
+export {
+	activeComputerUseDriverTools,
+	COMPUTER_USE_ALL_TOOLS,
+	COMPUTER_USE_APP_AUTH_STATUSES,
+	COMPUTER_USE_BASE_TOOLS,
+	COMPUTER_USE_CLIPBOARD_TOOLS,
+	COMPUTER_USE_DRIVER_STATUSES,
+	COMPUTER_USE_EXTENSION_NAME,
+	COMPUTER_USE_FOREGROUND_TOOLS,
+	COMPUTER_USE_INSTALL_STATUSES,
+	COMPUTER_USE_LIMITS,
+	COMPUTER_USE_NAMESPACE,
+	COMPUTER_USE_PERMISSION_ACTIONS,
+	COMPUTER_USE_PLATFORMS,
+	COMPUTER_USE_RECORDING_TOOLS,
+	COMPUTER_USE_TOOL_PREFIX,
+	type ComputerUseAllowedApp,
+	type ComputerUseAppAuthStatus,
+	type ComputerUseCapabilities,
+	type ComputerUseControlHolder,
+	type ComputerUseDriverInfo,
+	type ComputerUseDriverStatus,
+	type ComputerUseDriverToolName,
+	type ComputerUseInstallState,
+	type ComputerUseInstallStatus,
+	type ComputerUseMacPermissions,
+	type ComputerUsePermissionAction,
+	type ComputerUsePlatform,
+	type ComputerUseState,
+	type ComputerUseWinPermissions,
+	cuaDriverToolName,
+	cuaRegisteredToolName,
+	DEFAULT_COMPUTER_USE_CAPABILITIES,
+	extractLaunchAppRawId,
+	INITIAL_COMPUTER_USE_INSTALL_STATE,
+	isComputerUseToolName,
+	isRunScriptAllowed,
+	MIN_CUA_DRIVER_VERSION,
+	type NekoComputerUseConfig,
+	parseComputerUseConfig,
+	type SessionComputerUseView,
+	VERIFIED_CUA_DRIVER_SERIES,
+} from "./computer-use/types.ts";
 export {
 	DEFAULT_NEKO_CONFIG,
 	DEFAULT_SKILL_MARKET_URL,
@@ -272,6 +372,7 @@ export {
 	type ChatView,
 	type CodemodeCallView,
 	type CodemodeView,
+	type ComputerUseToolView,
 	projectChatView,
 	type StreamingToolCall,
 	type StreamingView,

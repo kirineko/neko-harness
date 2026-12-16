@@ -48,7 +48,8 @@ export function Icon({
 		| "shield"
 		| "fork"
 		| "filter"
-		| "pencil";
+		| "pencil"
+		| "monitor";
 	size?: number;
 	className?: string;
 }) {
@@ -99,6 +100,7 @@ export function Icon({
 		pencil: "M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4",
 		fork: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 9a9 9 0 0 1-9 9",
 		filter: "M4 5h16l-6 7v7l-4 2v-9L4 5Z",
+		monitor: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM8 21h8M12 17v4",
 	};
 	return (
 		<svg

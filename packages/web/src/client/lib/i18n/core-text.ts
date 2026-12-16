@@ -85,6 +85,43 @@ const ERROR_RULES: Record<string, Rule> = {
 		pattern: /^([\s\S]*)$/,
 		render: (t, m) => t("core.error.worktreeFailed", { detail: m[1] ?? "" }),
 	},
+	CUA_UNSUPPORTED_PLATFORM: { pattern: /^/, render: (t) => t("core.error.cuaUnsupportedPlatform") },
+	CUA_CHECKING_DRIVER: { pattern: /^/, render: (t) => t("core.error.cuaCheckingDriver") },
+	CUA_DRIVER_NOT_INSTALLED: { pattern: /^/, render: (t) => t("core.error.cuaDriverNotInstalled") },
+	CUA_DRIVER_PATH_MISSING: {
+		pattern: /^Configured computerUse\.driverPath does not exist: ([\s\S]*)$/,
+		render: (t, m) => t("core.error.cuaDriverPathMissing", { path: m[1] ?? "" }),
+	},
+	CUA_MAC_APP_BUNDLE_MISSING: { pattern: /^/, render: (t) => t("core.error.cuaMacAppBundleMissing") },
+	CUA_DRIVER_VERSION_UNKNOWN: {
+		pattern: /^Unable to determine cua-driver version \(([\s\S]*)\)\.$/,
+		render: (t, m) => t("core.error.cuaDriverVersionUnknown", { detail: m[1] ?? "" }),
+	},
+	CUA_DRIVER_OUTDATED: {
+		pattern: /^Detected cua-driver ([^;]+); minimum required version is (.+)\.$/,
+		render: (t, m) => t("core.error.cuaDriverOutdated", { version: m[1] ?? "", min: m[2] ?? "" }),
+	},
+	CUA_MAC_PERMISSIONS_MISSING: {
+		pattern: /^Missing macOS system permissions for CuaDriver\.app: ([^.]+)\.$/,
+		render: (t, m) => t("core.error.cuaMacPermissionsMissing", { missing: m[1] ?? "" }),
+	},
+	CUA_WIN_DESKTOP_UNAVAILABLE: { pattern: /^/, render: (t) => t("core.error.cuaWinDesktopUnavailable") },
+	CUA_WIN_DOCTOR_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.cuaWinDoctorFailed", { detail: m[1] ?? "" }),
+	},
+	CUA_BOUNDARY_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.cuaBoundaryFailed", { detail: m[1] ?? "" }),
+	},
+	CUA_INSTALL_DOWNLOAD_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.cuaInstallDownloadFailed", { detail: m[1] ?? "" }),
+	},
+	CUA_INSTALL_FAILED: {
+		pattern: /^([\s\S]*)$/,
+		render: (t, m) => t("core.error.cuaInstallFailed", { detail: m[1] ?? "" }),
+	},
 };
 
 const CODE_PREFIX = /^([A-Z][A-Z_]+): ([\s\S]*)$/;

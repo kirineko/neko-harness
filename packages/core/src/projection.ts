@@ -10,6 +10,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { CODEMODE_NAME, CODEMODE_VIEW_LIMITS } from "./codemode-mode.ts";
 import type { CompactionRecord } from "./compaction.ts";
+import { cuaDriverToolName, type SessionComputerUseView } from "./computer-use/types.ts";
 import type { ChangeSummary } from "./file-changes.ts";
 import type { ImageMetadata } from "./image-metadata.ts";
 import { type DefaultImagePrompt, savedDefaultImagePrompt } from "./image-prompt.ts";
@@ -67,6 +68,8 @@ export type ChatView = {
 	questions?: QuestionList;
 	/** Plan mode and the newest plan; absent on a gateway without plan mode. */
 	plan?: PlanView;
+	/** Desktop-control session status; absent when Computer Use is disabled or on subagent views. */
+	computerUse?: SessionComputerUseView;
 	rounds?: Delegation[];
 	taskUsage?: UsageTotals;
 	/** Latest successful answer in the active context; unknown after compaction until a new answer. */
@@ -159,6 +162,8 @@ export type ChatItem = { order?: number } & (
 			interaction?: ToolInteraction;
 			/** Nested calls of a `codemode` script; absent on other tools and on a gateway without codemode. */
 			codemode?: CodemodeView;
+			/** Structured Computer Use tool metadata (`cua__*`); absent on other tools. */
+			cua?: ComputerUseToolView;
 	  }
 	| {
 			type: "system";
@@ -174,6 +179,27 @@ export type ChatItem = { order?: number } & (
 			subagentReport?: SubagentReport[];
 	  }
 );
+
+export type ComputerUseToolView = {
+	tool: string;
+	appName?: string;
+	appId?: string;
+	windowId?: number;
+	effect?: string;
+	recordingDir?: string;
+	steps?: Array<{
+		step?: number;
+		tool?: string;
+		status?: string;
+		error?: string;
+	}>;
+	calls?: Array<{
+		call?: number;
+		op?: string;
+		ok?: boolean;
+		detail?: string;
+	}>;
+};
 
 /** What a todo or ask_user call shows in history: its question and settlement, or its resulting list progress. */
 export type ToolInteraction =
@@ -379,6 +405,58 @@ export function codemodeResultView(details: unknown): CodemodeView | undefined {
 const codemodeField = (name: string, view: CodemodeView | undefined): { codemode?: CodemodeView } =>
 	name === CODEMODE_NAME && view ? { codemode: view } : {};
 
+function cuaResultView(details: unknown): ComputerUseToolView | undefined {
+	if (!isRecord(details) || !isRecord(details.cua) || typeof details.cua.tool !== "string") return undefined;
+	const cua = details.cua;
+	const tool = details.cua.tool;
+	return {
+		tool,
+		...(typeof cua.appName === "string" ? { appName: cua.appName } : {}),
+		...(typeof cua.appId === "string" ? { appId: cua.appId } : {}),
+		...(typeof cua.windowId === "number" ? { windowId: cua.windowId } : {}),
+		...(typeof cua.effect === "string" ? { effect: cua.effect } : {}),
+		...(typeof cua.recordingDir === "string" ? { recordingDir: cua.recordingDir } : {}),
+		...(Array.isArray(cua.steps)
+			? {
+					steps: cua.steps.slice(0, 64).flatMap((s) =>
+						isRecord(s)
+							? [
+									{
+										...(typeof s.step === "number" ? { step: s.step } : {}),
+										...(typeof s.tool === "string" ? { tool: s.tool } : {}),
+										...(typeof s.status === "string" ? { status: s.status } : {}),
+										...(typeof s.error === "string" ? { error: clip(s.error, 200) } : {}),
+									},
+								]
+							: [],
+					),
+				}
+			: {}),
+		...(Array.isArray(cua.calls)
+			? {
+					calls: cua.calls.slice(0, 64).flatMap((c) =>
+						isRecord(c)
+							? [
+									{
+										...(typeof c.call === "number" ? { call: c.call } : {}),
+										...(typeof c.op === "string" ? { op: c.op } : {}),
+										...(typeof c.ok === "boolean" ? { ok: c.ok } : {}),
+										...(typeof c.detail === "string" ? { detail: clip(c.detail, 200) } : {}),
+									},
+								]
+							: [],
+					),
+				}
+			: {}),
+	};
+}
+
+const cuaField = (name: string, details: unknown): { cua?: ComputerUseToolView } => {
+	if (!cuaDriverToolName(name)) return {};
+	const view = cuaResultView(details);
+	return view ? { cua: view } : {};
+};
+
 /** One line per `subagent` action; arguments of a call still streaming may lack fields, so none is assumed present. */
 function summarizeSubagentCall(record: Record<string, unknown>): ToolSummary {
 	const rounds = (Array.isArray(record.roundIds) ? record.roundIds : [record.roundId])
@@ -484,6 +562,29 @@ export function summarizeToolCall(name: string, args: unknown): ToolSummary {
 			};
 		}
 		default: {
+			const cuaTool = cuaDriverToolName(name);
+			if (cuaTool) {
+				const target =
+					typeof record.app_name === "string" && record.app_name.trim()
+						? record.app_name.trim()
+						: typeof record.bundle_id === "string" && record.bundle_id.trim()
+							? record.bundle_id.trim()
+							: typeof record.executable === "string" && record.executable.trim()
+								? record.executable.trim()
+								: typeof record.element_token === "string"
+									? record.element_token
+									: typeof record.window_id === "number"
+										? `window #${record.window_id}`
+										: Array.isArray(record.steps)
+											? `${record.steps.length} step(s)`
+											: Array.isArray(record.path)
+												? record.path.join(" > ")
+												: typeof record.query === "string" && record.query.trim()
+													? record.query.trim()
+													: "";
+				const summary = target ? `${cuaTool}: ${target}` : cuaTool;
+				return { args: truncateMiddle(summary, 100), detail: JSON.stringify(record, null, 2) };
+			}
 			const mcp = parseMcpToolName(name);
 			if (mcp) {
 				const compact = Object.keys(record).length > 0 ? (JSON.stringify(record) ?? "") : "";
@@ -605,6 +706,7 @@ export function projectChatView(
 	options: {
 		models?: readonly NekoModelInfo[];
 		compaction?: CompactionRecord | null;
+		computerUse?: SessionComputerUseView;
 	} = {},
 ): ChatView {
 	const live = (view.docs["pi.live"] ?? {}) as LiveState;
@@ -659,6 +761,7 @@ export function projectChatView(
 				diffRemoved: counts?.removed ?? null,
 				...interactionField(message.toolName, message.details),
 				...codemodeField(message.toolName, codemodeResultView(message.details)),
+				...cuaField(message.toolName, message.details),
 			});
 		}
 	}
@@ -849,6 +952,7 @@ export function projectChatView(
 				: {}),
 		},
 		...(live.run === undefined && live.runFailure ? { runFailure: runFailureView(live.runFailure) } : {}),
+		...(options.computerUse !== undefined ? { computerUse: options.computerUse } : {}),
 		continuable: true,
 		model: agentModel !== null ? `${agentModel.provider}/${agentModel.modelId}` : modelLabel,
 		agent: {

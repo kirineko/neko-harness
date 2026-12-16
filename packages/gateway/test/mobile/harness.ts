@@ -9,7 +9,7 @@ import { expect } from "vitest";
 import { fauxProvider } from "../../../../test/faux.ts";
 import { rm } from "../../../../test/temp-dir.ts";
 import type { NekoGatewayConnection } from "../../src/client-session.ts";
-import { type NekoGateway, startGateway } from "../../src/index.ts";
+import { type NekoGateway, type NekoGatewayOptions, startGateway } from "../../src/index.ts";
 import { connectTestClient, testSocketPath } from "../helpers.ts";
 import { connectMobileWs, type MobileWsClient } from "./ws-client.ts";
 
@@ -82,7 +82,11 @@ function post(port: number, path: string, body: unknown): Promise<{ status: numb
 }
 
 export async function startMobileHarness(
-	options: { readonly models?: Parameters<typeof fauxProvider>[0]; readonly storage?: "memory" | "sqlite" } = {},
+	options: {
+		readonly models?: Parameters<typeof fauxProvider>[0];
+		readonly storage?: "memory" | "sqlite";
+		readonly computerUse?: NekoGatewayOptions["computerUse"];
+	} = {},
 ): Promise<MobileHarness> {
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "neko-mobile-chat-")));
 	const faux = fauxProvider(options.models);
@@ -97,6 +101,7 @@ export async function startMobileHarness(
 			model: { provider: "faux", modelId: options.models?.models?.[0]?.id ?? "faux-1" },
 			providers: [faux.provider],
 			timings: { jobStartWindowMs: 500 },
+			...(options.computerUse !== undefined ? { computerUse: options.computerUse } : {}),
 		});
 	let gateway = await launch();
 	const port = await freePort();

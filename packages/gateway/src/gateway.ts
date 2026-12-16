@@ -73,6 +73,8 @@ export type NekoGatewayOptions = {
 	readonly customProvidersDiscoveryDeps?: DiscoverCustomProviderDeps;
 	/** 网络代理服务读取的环境、系统代理与连通性目标；测试注入用，缺省读取真实环境。 */
 	readonly networkProxy?: NekoRuntimeOptions["networkProxy"];
+	/** 桌面控制全局配置与测试注入（驱动路径、宿主机模拟、安装器钩子）。 */
+	readonly computerUse?: NekoRuntimeOptions["computerUse"];
 	/** 技能市场 API 地址；缺省读取配置 skills.marketUrl，再回落官方市场。 */
 	readonly marketUrl?: string;
 	// —— 网关监听地址 ——
@@ -147,6 +149,10 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 			: (fileConfig.gateway?.port ?? (process.platform === "win32" ? 0 : DEFAULT_PORT));
 	const searchProvider = options.searchProvider ?? fileConfig.webSearch?.provider;
 	const permissionSettings = options.permissionSettings ?? fileConfig.permissions;
+	const computerUseConfig =
+		fileConfig.computerUse !== undefined || options.computerUse !== undefined
+			? { ...fileConfig.computerUse, ...options.computerUse }
+			: undefined;
 	const marketUrl = options.marketUrl ?? fileConfig.skills?.marketUrl ?? DEFAULT_SKILL_MARKET_URL;
 	const nekoDir = dirname(storagePath);
 	const serverId = options.serverId ?? (await loadOrCreateServerId(nekoDir));
@@ -199,6 +205,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 				? { customProvidersDiscoveryDeps: options.customProvidersDiscoveryDeps }
 				: {}),
 			...(options.networkProxy !== undefined ? { networkProxy: options.networkProxy } : {}),
+			...(computerUseConfig !== undefined ? { computerUse: computerUseConfig } : {}),
 		});
 	const runtime = await openRuntime();
 	try {

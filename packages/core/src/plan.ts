@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import { isComputerUseToolName } from "./computer-use/types.ts";
 import {
 	InteractionInputError,
 	PLAN_LIMITS,
@@ -84,8 +85,16 @@ export class PlanService {
 		return item ? toRecord(item as PlanItem) : undefined;
 	}
 
+	async stashedDeferredTools(id: ConversationId): Promise<readonly string[]> {
+		return [...((await this.#state(id))?.stashedDeferredTools ?? [])];
+	}
+
 	/** Set the mode; leaving plan mode cancels a plan that still waits. Returns whether the document changed. */
-	async setMode(id: ConversationId, mode: PlanMode): Promise<boolean> {
+	async setMode(
+		id: ConversationId,
+		mode: PlanMode,
+		options?: { readonly stashDeferredTools?: readonly string[] },
+	): Promise<boolean> {
 		return this.harness.commit(async (tx) => {
 			const state = await tx.doc(PlanDoc, id);
 			let changed = false;
@@ -94,12 +103,18 @@ export class PlanService {
 				state.revision += 1;
 				changed = true;
 			}
-			if (mode === "normal")
+			if (mode === "plan" && options?.stashDeferredTools && options.stashDeferredTools.length > 0) {
+				state.stashedDeferredTools = [...new Set(options.stashDeferredTools)];
+			} else if (mode === "normal") {
+				if (state.stashedDeferredTools !== undefined) {
+					delete state.stashedDeferredTools;
+				}
 				for (const item of state.items)
 					if (item.status === "awaiting_approval") {
 						settle(state, item, "cancelled");
 						changed = true;
 					}
+			}
 			return changed;
 		}, this.#context);
 	}
@@ -165,6 +180,7 @@ export class PlanService {
 			if (decision.kind === "approve") {
 				settle(state, item, "approved");
 				state.mode = "normal";
+				delete state.stashedDeferredTools;
 			} else {
 				settle(state, item, "revision_requested");
 				item.feedback = decision.feedback;
@@ -307,6 +323,9 @@ export const createPlanExtension = (
 					if ((await api.snapshot(PlanDoc, api.conversationId, context))?.mode !== "plan") return;
 					if ((PLAN_REMOVED_TOOLS as readonly string[]).includes(call.name)) return { block: blockedTool(call.name) };
 					if (call.name.startsWith("mcp__") && !isMcpReadOnly(call.name)) {
+						return { block: blockedMcpTool(call.name) };
+					}
+					if (isComputerUseToolName(call.name)) {
 						return { block: blockedMcpTool(call.name) };
 					}
 					if (call.name === "bash") {

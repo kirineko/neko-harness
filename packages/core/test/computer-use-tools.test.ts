@@ -1,0 +1,467 @@
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+	getCurrentSystemMessage,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
+import { afterEach, describe, expect, it } from "vitest";
+import { fauxProvider } from "../../../test/faux.ts";
+import { removeDirSync } from "../../../test/temp-dir.ts";
+import {
+	COMPUTER_USE_ALL_TOOLS,
+	COMPUTER_USE_BASE_TOOLS,
+	COMPUTER_USE_LIMITS,
+	cuaRegisteredToolName,
+	type DriverHost,
+	projectChatView,
+} from "../src/index.ts";
+import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
+import { createFakeCuaDriverBinary } from "./fixtures/fake-cua-driver.ts";
+
+const visionModel = { provider: "faux", modelId: "faux-vision" };
+const textOnlyModel = { provider: "faux", modelId: "faux-text" };
+const dirs: string[] = [];
+
+function makeDir(prefix = "neko-cua-tools-"): string {
+	const d = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+	dirs.push(d);
+	return d;
+}
+
+afterEach(() => {
+	for (const d of dirs.splice(0)) removeDirSync(d);
+});
+
+function makeFakeMacHost(exe: string): DriverHost {
+	return {
+		platform: "darwin",
+		env: { ...process.env },
+		home: "/Users/neko",
+		now: Date.now,
+		exists: (p) => p === exe || p === "/Applications/CuaDriver.app",
+		exec: async (_cmd, args) => {
+			if (args[0] === "--version") return { exitCode: 0, stdout: "cua-driver 0.73.7\n", stderr: "" };
+			if (args[0] === "permissions") {
+				return { exitCode: 0, stdout: JSON.stringify({ accessibility: true, screen_recording: true }), stderr: "" };
+			}
+			return { exitCode: 0, stdout: "{}", stderr: "" };
+		},
+		spawnDetached: async () => {},
+	};
+}
+
+function makeDualFauxProvider() {
+	return fauxProvider({
+		models: [
+			{ id: "faux-vision", name: "Faux Vision", input: ["text", "image"] },
+			{ id: "faux-text", name: "Faux Text", input: ["text"] },
+		],
+	});
+}
+
+async function toolResults(runtime: NekoRuntime) {
+	const entries = (await runtime.conversation.entries({ order: "ascending" }, 500, undefined, runtime.context)).items;
+	return entries.flatMap((e) => e.model ?? []).filter((m) => m.role === "toolResult");
+}
+
+describe.skipIf(process.platform === "win32")("Computer Use managed cua__* extension and tools", () => {
+	it("registers curated deferred cua__* tools via tool_search, toggles sub-capabilities, and excludes unsafe tools", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		const contexts: TranscriptContext[] = [];
+		faux.setResponses([
+			(ctx) => {
+				contexts.push(ctx);
+				return fauxAssistantMessage("checked");
+			},
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			// Disabled by default: no cua__* tools, no computer_use prompt rules
+			let agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.callable.some((t) => t.name.startsWith("cua__"))).toBe(false);
+			expect(agent.tools.some((t) => t.name === "tool_search")).toBe(false);
+
+			// Enable with risk acknowledgement -> default capabilities (foreground=true, clipboard=false, recording=false)
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.tools.some((t) => t.name === "tool_search")).toBe(true);
+			const callableDefault = agent.callable.filter((t) => t.name.startsWith("cua__")).map((t) => t.name);
+			expect(callableDefault).toHaveLength(COMPUTER_USE_BASE_TOOLS.length + 1);
+			expect(callableDefault).toContain("cua__bring_to_front");
+			expect(callableDefault).toContain("cua__invoke_menu");
+			expect(callableDefault).toContain("cua__zoom");
+			expect(callableDefault).toContain("cua__run_script");
+			expect(callableDefault).not.toContain("cua__clipboard_read");
+			expect(callableDefault).not.toContain("cua__start_recording");
+			// Excluded unsafe / deprecated tools are never registered
+			expect(callableDefault).not.toContain("cua__get_desktop_state");
+			expect(callableDefault).not.toContain("cua__kill_app");
+			expect(callableDefault).not.toContain("cua__browser_prepare");
+
+			// Enable clipboard & recording -> recording disables run_script to keep desktop.display input boundary strict
+			await runtime.computerUse.setCapabilities({ allowClipboard: true, allowRecording: true });
+			agent = await runtime.conversation.agent(runtime.context);
+			const callableAll = agent.callable.filter((t) => t.name.startsWith("cua__")).map((t) => t.name);
+			expect(callableAll).toHaveLength(COMPUTER_USE_ALL_TOOLS.length - 1);
+			expect(callableAll).toContain("cua__clipboard_read");
+			expect(callableAll).toContain("cua__start_recording");
+			expect(callableAll).not.toContain("cua__run_script");
+
+			// Disabling foreground control also removes bring_to_front and run_script
+			await runtime.computerUse.setCapabilities({ allowForeground: false, allowRecording: false });
+			agent = await runtime.conversation.agent(runtime.context);
+			const callableBgOnly = agent.callable.filter((t) => t.name.startsWith("cua__")).map((t) => t.name);
+			expect(callableBgOnly).not.toContain("cua__bring_to_front");
+			expect(callableBgOnly).not.toContain("cua__run_script");
+
+			// Re-enable foreground (with recording off) -> run_script is back
+			await runtime.computerUse.setCapabilities({ allowForeground: true, allowRecording: false });
+			agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.callable.some((t) => t.name === "cua__run_script")).toBe(true);
+
+			// Prompt includes computer_use namespace & rules when enabled
+			await runtime.waitAnswer(await runtime.submit("hello"));
+			const sys = getCurrentSystemMessage(contexts[0]!.messages);
+			expect(sys?.sections?.rules).toContain("cua__launch_app");
+			expect(sys?.sections?.rules).toContain("cua__run_steps");
+			expect(sys?.sections?.computer_use).toContain("tool_search");
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("enforces window ownership, run_steps pre-validation, recording dir override, and unverified effect notes", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			// 0. Discover cua__* tools via tool_search
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
+			// 1. Unauthorized window click before launch_app -> rejected immediately without prompting
+			fauxAssistantMessage([fauxToolCall("cua__click", { pid: 4100, window_id: 41001, x: 10, y: 10 })], {
+				stopReason: "toolUse",
+			}),
+			// 2. Launch Calculator (already pre-authorized via allow_always below)
+			fauxAssistantMessage(
+				[fauxToolCall("cua__launch_app", { bundle_id: "com.apple.calculator", app_name: "Calculator" })],
+				{
+					stopReason: "toolUse",
+				},
+			),
+			// 3. Read window first so snapshot s00000001 is registered
+			fauxAssistantMessage([fauxToolCall("cua__get_window_state", { window_id: 41001 })], { stopReason: "toolUse" }),
+			// 4. Click using returned element_token (auto-fills pid/window_id)
+			fauxAssistantMessage([fauxToolCall("cua__click", { element_token: "s00000001:1" })], { stopReason: "toolUse" }),
+			// 5. Mismatched (pid, window_id) + batch step mixing authorized app with mismatched pid/window_id
+			fauxAssistantMessage(
+				[
+					fauxToolCall("cua__click", { pid: 4100, window_id: 99999, x: 5, y: 5 }),
+					fauxToolCall("cua__run_steps", {
+						steps: [{ tool: "click", args: { app: "Calculator", pid: 4200, window_id: 42001, x: 5, y: 5 } }],
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			// 5. Start recording (output_dir forced into managed directory); run_script is blocked while recording is enabled
+			fauxAssistantMessage([fauxToolCall("cua__start_recording", { record_video: true })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("all checked"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.computerUse.setCapabilities({ allowRecording: true });
+			await runtime.computerUse.addAlwaysAllowedApp("com.apple.calculator", "Calculator");
+
+			await runtime.waitAnswer(await runtime.submit("test calculator"));
+			const results = await toolResults(runtime);
+			const byTool = (name: string) => results.filter((r) => r.toolName === name);
+
+			// 1. First click (before launch) failed with authorization guidance
+			const clicks = byTool(cuaRegisteredToolName("click"));
+			expect(clicks[0]!.isError).toBe(true);
+			expect(clicks[0]!.content[0]!.type === "text" && clicks[0]!.content[0]!.text).toContain("cua__launch_app");
+
+			// 2. Launch succeeded
+			expect(byTool("cua__launch_app")[0]!.isError).toBe(false);
+
+			// 3. get_window_state returned screenshot image block and projection captures ChatImage
+			const readRes = byTool("cua__get_window_state")[0]!;
+			expect(readRes.isError).toBe(false);
+			expect(readRes.content.some((b) => b.type === "image")).toBe(true);
+
+			// 4. Second click succeeded using element_token auto-resolved pid/window_id and includes unverified note
+			expect(clicks[1]!.isError).toBe(false);
+			expect(clicks[1]!.content[0]!.type === "text" && clicks[1]!.content[0]!.text).toContain("Effect unverified");
+
+			// 4b. Third click with authorized pid but unknown/mismatched window_id was rejected by interceptor
+			expect(clicks[2]!.isError).toBe(true);
+			expect(clicks[2]!.content[0]!.type === "text" && clicks[2]!.content[0]!.text).toContain("window_id");
+
+			// 5. Batch step mixing authorized app name with mismatched pid/window_id was rejected before step 1
+			const batchRes = byTool("cua__run_steps")[0]!;
+			expect(batchRes.isError).toBe(true);
+			expect(batchRes.content[0]!.type === "text" && batchRes.content[0]!.text).toContain("does not match");
+
+			// 6. Recording succeeded inside Neko-managed recordings folder
+			const recRes = byTool("cua__start_recording")[0]!;
+			expect(recRes.isError).toBe(false);
+			const recText = recRes.content[0]!.type === "text" ? recRes.content[0]!.text : "";
+			expect(recText).toContain(runtime.computerUse.recordingsRootDir);
+
+			// Projection includes ChatImage and cua metadata on tool items
+			const follower = await runtime.follow();
+			try {
+				const view = projectChatView(follower.value, "faux/faux-vision", {
+					computerUse: runtime.computerUse.sessionView(runtime.conversation.id),
+				});
+				const readCard = view.items.find((i) => i.type === "tool" && i.name === "cua__get_window_state");
+				expect(readCard?.type === "tool" && readCard.images?.length).toBe(1);
+				expect(readCard?.type === "tool" && readCard.cua?.tool).toBe("get_window_state");
+			} finally {
+				await follower.dispose();
+			}
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("enforces bounded driver boundaries inside cua__run_script when foreground is on and recording is off", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage(
+				[fauxToolCall("cua__run_script", { script: 'return await cua.launch("com.apple.TextEdit");' })],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("script done"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.computerUse.addAlwaysAllowedApp("com.apple.calculator", "Calculator");
+
+			await runtime.waitAnswer(await runtime.submit("run script"));
+			const results = await toolResults(runtime);
+			const scriptRes = results.find((r) => r.toolName === "cua__run_script")!;
+			expect(scriptRes.isError).toBe(true);
+			const scriptText = scriptRes.content[0]!.type === "text" ? scriptRes.content[0]!.text : "";
+			expect(scriptText).toContain("Neko Computer Use");
+			expect(scriptText).not.toContain("Do not retry it or work around it");
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("forces include_screenshot:false and rejects cua__zoom on text-only models", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("cua__launch_app", { bundle_id: "com.apple.calculator" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage(
+				[
+					fauxToolCall("cua__get_window_state", { window_id: 41001, include_screenshot: true }),
+					fauxToolCall("cua__zoom", { window_id: 41001, x1: 0, y1: 0, x2: 100, y2: 100 }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: textOnlyModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.computerUse.addAlwaysAllowedApp("com.apple.calculator", "Calculator");
+			await runtime.waitAnswer(await runtime.submit("read text only"));
+			const results = await toolResults(runtime);
+			const readRes = results.find((r) => r.toolName === "cua__get_window_state")!;
+			expect(readRes.isError).toBe(false);
+			expect(readRes.content.some((b) => b.type === "image")).toBe(false);
+			const zoomRes = results.find((r) => r.toolName === "cua__zoom")!;
+			expect(zoomRes.isError).toBe(true);
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("rejects over-long application identifiers in cua__launch_app and in the saved allow-list", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		const tooLong = `com.example.${"a".repeat(COMPUTER_USE_LIMITS.maxAppIdChars)}`;
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage(
+				[
+					fauxToolCall("cua__launch_app", { bundle_id: tooLong }),
+					fauxToolCall("cua__launch_app", { executable: tooLong }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await expect(runtime.computerUse.addAlwaysAllowedApp(tooLong, "Too long")).rejects.toThrow(
+				/Invalid application identifier/,
+			);
+			expect(
+				await runtime.approvals.buildDescriptor("cua__launch_app", { bundle_id: "com.apple.calculator" }, dir, dir),
+			).not.toBeNull();
+			expect(await runtime.approvals.buildDescriptor("cua__launch_app", { bundle_id: tooLong }, dir, dir)).toBeNull();
+
+			await runtime.waitAnswer(await runtime.submit("launch something absurd"));
+			const launches = (await toolResults(runtime)).filter((r) => r.toolName === "cua__launch_app");
+			expect(launches).toHaveLength(2);
+			for (const launch of launches) expect(launch.isError).toBe(true);
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("removes cua__* in plan mode, hides it from subagents, and enforces boundaries in codemode scripts", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			// Codemode script calls cua.click on unauthorized window -> rejected cleanly inside script
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code: `
+try {
+  const res = await tools.cua.click({ pid: 4100, window_id: 41001, x: 1, y: 1 });
+  return JSON.stringify({ res });
+} catch (err) {
+  return JSON.stringify({ caught: String(err) });
+}
+`,
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			codemodeSettings: { mode: "only" },
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+
+			// Plan mode removes neko-computer-use extension completely
+			await runtime.root.setPlanMode("plan");
+			let agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.extensions.some((e) => e.name === "neko-computer-use")).toBe(false);
+			expect(agent.callable.some((t) => t.name.startsWith("cua__"))).toBe(false);
+
+			// Exiting plan mode restores neko-computer-use
+			await runtime.root.setPlanMode("normal");
+			agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.extensions.some((e) => e.name === "neko-computer-use")).toBe(true);
+
+			// Codemode script respects unauthorized window guardrail
+			await runtime.waitAnswer(await runtime.submit("run codemode check"));
+			const results = await toolResults(runtime);
+			const cm = results.find((r) => r.toolName === "codemode")!;
+			expect(cm.isError).toBe(false);
+			const txt = cm.content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+			expect(txt).toContain("cua__launch_app");
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("restores previously loaded deferred cua__* tool declarations after exiting plan mode", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua__launch_app", limit: 5 })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("loaded"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.waitAnswer(await runtime.submit("search launch_app"));
+			let agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.tools.some((t) => t.name === "cua__launch_app")).toBe(true);
+
+			await runtime.root.setPlanMode("plan");
+			agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.tools.some((t) => t.name === "cua__launch_app")).toBe(false);
+
+			await runtime.root.setPlanMode("normal");
+			agent = await runtime.conversation.agent(runtime.context);
+			expect(agent.tools.some((t) => t.name === "cua__launch_app")).toBe(true);
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+});

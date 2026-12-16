@@ -153,6 +153,11 @@
 			"neko-source": "./src/worktree-types.ts",
 			"types": "./dist/worktree-types.d.ts",
 			"import": "./dist/worktree-types.js"
+		},
+		"./computer-use": {
+			"neko-source": "./src/computer-use/types.ts",
+			"types": "./dist/computer-use/types.d.ts",
+			"import": "./dist/computer-use/types.js"
 		}
 	},
 	"scripts": {

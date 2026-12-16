@@ -44,7 +44,10 @@ it("derives the agent configuration for every combination of plan mode and codem
 		expect(removed).toEqual(plan === "plan" ? ["edit", "write", "job"] : undefined);
 		expect(change.instructions).toBe(plan === "plan" ? PLAN_INSTRUCTIONS : null);
 		const extensions = change.extensions as { add?: Extension[]; remove?: Extension[] };
-		expect(names(extensions.remove)).toEqual(codemode === "off" ? ["codemode"] : ["tool-search"]);
+		expect(names(extensions.remove)).toEqual([
+			...(codemode === "off" ? ["codemode"] : ["tool-search"]),
+			...(plan === "plan" ? ["neko-computer-use"] : []),
+		]);
 		expect(names(extensions.add)).toEqual(codemode === "off" ? undefined : ["codemode"]);
 		const modelTools = change.modelTools;
 		if (codemode === "only")
@@ -120,4 +123,34 @@ it("preserves deferred MCP tools loaded via tool_search across plan mode transit
 	});
 	const leavePlan = agentSyncChange(inPlan, { plan: "normal", codemode: "off", role: "main" });
 	expect(names((leavePlan?.modelTools as { add?: ToolRegistration[] })?.add)).toEqual(["mcp__github__list_issues"]);
+});
+
+it("preserves deferred cua__* tools across plan mode transitions and removes neko-computer-use while planning", () => {
+	const loaded = fakeAgent({
+		tools: ["read", { name: "cua__launch_app", deferred: true }],
+		extensions: ["tool-search", "neko-computer-use"],
+	});
+	const enterPlan = agentSyncChange(loaded, { plan: "plan", codemode: "off", role: "main" });
+	expect(names((enterPlan?.extensions as { remove?: Extension[] })?.remove)).toContain("neko-computer-use");
+	expect(names((enterPlan?.modelTools as { add?: ToolRegistration[] })?.add)).toEqual([
+		"submit_plan",
+		"cua__launch_app",
+	]);
+
+	// While in plan mode, neko-computer-use is absent so agent.tools has no cua__* entries;
+	// exiting plan mode restores stashed deferred cua__* tool declarations.
+	const inPlan = fakeAgent({
+		tools: ["read", { name: "submit_plan", deferred: true }],
+		extensions: ["tool-search"],
+		planning: true,
+	});
+	const leavePlan = agentSyncChange(
+		inPlan,
+		{ plan: "normal", codemode: "off", role: "main" },
+		{ restoreDeferredTools: ["cua__launch_app", "cua__get_window_state"] },
+	);
+	expect(names((leavePlan?.modelTools as { add?: ToolRegistration[] })?.add)).toEqual([
+		"cua__launch_app",
+		"cua__get_window_state",
+	]);
 });

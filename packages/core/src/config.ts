@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { type CodemodeSettings, parseCodemodeSettings } from "./codemode-mode.ts";
+import { type NekoComputerUseConfig, parseComputerUseConfig } from "./computer-use/types.ts";
 import { type ContextSettings, mergeContextSettings, parseContextSettings } from "./context-settings.ts";
 import { type PermissionSettings, parsePermissionSettings } from "./permissions.ts";
 import type { NekoModelRef } from "./runtime.ts";
@@ -51,6 +52,8 @@ export type NekoConfig = {
 	readonly codemode?: CodemodeSettings;
 	/** Global permission defaults and explicit allow/deny rules. */
 	readonly permissions?: PermissionSettings;
+	/** Global Computer Use settings (driver binary path); ignored in project-level configs. */
+	readonly computerUse?: NekoComputerUseConfig;
 	readonly shell?: NekoShellConfig;
 	/** Tool rounds one run may take in new main sessions and their sub-agents; unset means no limit. */
 	readonly maxTurns?: number;
@@ -105,10 +108,10 @@ export function loadNekoConfig(startDir?: string, env: NodeJS.ProcessEnv = proce
 	const globalFile = resolve(join(homedir(), ".neko", NEKO_CONFIG_BASENAME));
 	const parsed = readAndParse(file);
 	if (resolve(file) === globalFile) return parsed;
-	// Project-level `neko.config.json` cannot inject or override `permissions` (global-only, like mcp.json/providers.json).
-	const { permissions: _ignoredProjectPermissions, ...projectConfig } = parsed;
+	// Project-level `neko.config.json` cannot inject or override `permissions` or `computerUse` (global-only).
+	const { permissions: _ignoredProjectPermissions, computerUse: _ignoredProjectComputerUse, ...projectConfig } = parsed;
 	if (!existsSync(globalFile)) return projectConfig;
-	// Only extract and validate `permissions` from global config so unrelated errors in other global fields do not break project startup.
+	// Only extract and validate `permissions` and `computerUse` from global config so unrelated errors in other global fields do not break project startup.
 	let globalRaw: string;
 	try {
 		globalRaw = readFileSync(globalFile, "utf8");
@@ -122,13 +125,30 @@ export function loadNekoConfig(startDir?: string, env: NodeJS.ProcessEnv = proce
 		return projectConfig;
 	}
 	if (globalJson === null || typeof globalJson !== "object" || Array.isArray(globalJson)) return projectConfig;
-	const rawPermissions = (globalJson as Record<string, unknown>).permissions;
-	if (rawPermissions === undefined) return projectConfig;
-	try {
-		return { ...projectConfig, permissions: parsePermissionSettings(rawPermissions) };
-	} catch (error) {
-		throw new Error(`neko config: ${globalFile}: ${error instanceof Error ? error.message : String(error)}`);
+	const globalObj = globalJson as Record<string, unknown>;
+	const rawPermissions = globalObj.permissions;
+	const rawComputerUse = globalObj.computerUse;
+	let merged: NekoConfig = projectConfig;
+	if (rawPermissions !== undefined) {
+		try {
+			merged = { ...merged, permissions: parsePermissionSettings(rawPermissions) };
+		} catch (error) {
+			throw new Error(`neko config: ${globalFile}: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
+	if (rawComputerUse !== undefined) {
+		try {
+			const interpolated = interpolate(rawComputerUse, globalFile, env, false);
+			merged = { ...merged, computerUse: parseComputerUseConfig(interpolated) };
+		} catch (error) {
+			throw new Error(
+				error instanceof Error && error.message.startsWith("neko config:")
+					? error.message
+					: `neko config: ${globalFile}: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+	}
+	return merged;
 }
 
 /** Parse one config document (exported for tests). `source` labels error messages. */
@@ -184,6 +204,9 @@ export function mergeNekoConfig(base: NekoConfig, overrides: NekoConfig): NekoCo
 			: {}),
 		...(base.permissions !== undefined || overrides.permissions !== undefined
 			? { permissions: { ...base.permissions, ...overrides.permissions } }
+			: {}),
+		...(base.computerUse !== undefined || overrides.computerUse !== undefined
+			? { computerUse: { ...base.computerUse, ...overrides.computerUse } }
 			: {}),
 		...(base.shell !== undefined || overrides.shell !== undefined
 			? { shell: { ...base.shell, ...overrides.shell } }
@@ -327,6 +350,13 @@ function validate(config: Record<string, unknown>, source: string): void {
 	if (config.permissions !== undefined) {
 		try {
 			parsePermissionSettings(config.permissions);
+		} catch (error) {
+			throw new Error(`neko config: ${source}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	if (config.computerUse !== undefined) {
+		try {
+			parseComputerUseConfig(config.computerUse);
 		} catch (error) {
 			throw new Error(`neko config: ${source}: ${error instanceof Error ? error.message : String(error)}`);
 		}

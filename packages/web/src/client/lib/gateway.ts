@@ -7,6 +7,7 @@ import type {
 	NekoSkillInfo,
 } from "@neko-harness/core";
 import { ApplicationProtocolError, type UpdateState } from "@neko-harness/core/application-version";
+import type { ComputerUsePermissionAction } from "@neko-harness/core/computer-use";
 import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import { downloadImage, type ImageFile, uploadImage } from "@neko-harness/core/image-transfer";
 import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
@@ -31,6 +32,8 @@ import type {
 	NekoChat,
 	NekoCodemodeSettings,
 	NekoCodemodeSettingsState,
+	NekoComputerUse,
+	NekoComputerUseState,
 	NekoContextSettings,
 	NekoContextSettingsPatch,
 	NekoContextSettingsState,
@@ -68,6 +71,7 @@ import type {
 	NekoWorkspaceState,
 	NekoWorkspaces,
 	WireApprovalDecisionResult,
+	WireComputerUsePermissionActionResult,
 	WirePlanDecision,
 	WirePlanRecord,
 	WirePlanView,
@@ -92,6 +96,7 @@ export type GatewayEvents = {
 	onContextSettings?(state: NekoContextSettingsState | null): void;
 	onCodemodeSettings?(state: NekoCodemodeSettingsState | null): void;
 	onPermissions?(state: NekoPermissionSettingsState | null): void;
+	onComputerUse?(state: NekoComputerUseState | null): void;
 	onMcp?(state: NekoMcpState | null): void;
 	onNetworkProxy?(state: NekoNetworkProxyState | null): void;
 	onCustomProviders?(state: NekoCustomProvidersState | null): void;
@@ -151,6 +156,7 @@ export class GatewayConnection {
 	#contextSettings: NekoContextSettings | undefined;
 	#codemodeSettings: NekoCodemodeSettings | undefined;
 	#permissions: NekoPermissions | undefined;
+	#computerUse: NekoComputerUse | undefined;
 	#mcp: NekoMcp | undefined;
 	#networkProxy: NekoNetworkProxy | undefined;
 	#customProviders: NekoCustomProviders | undefined;
@@ -260,6 +266,50 @@ export class GatewayConnection {
 	async resetPermissionSettings(): Promise<void> {
 		if (!this.#connected || !this.#permissions) throw new Error(getT()("gw.notConnected"));
 		await this.#permissions.reset({});
+	}
+
+	async setComputerUseEnabled(enabled: boolean, acknowledgeRisk?: boolean): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.setEnabled({
+			enabled,
+			...(acknowledgeRisk !== undefined ? { acknowledgeRisk } : {}),
+		});
+	}
+
+	async setComputerUseCapabilities(patch: {
+		allowForeground?: boolean;
+		allowClipboard?: boolean;
+		allowRecording?: boolean;
+	}): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.setCapabilities(patch);
+	}
+
+	async recheckComputerUse(checkUpdates?: boolean): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.recheck({ ...(checkUpdates !== undefined ? { checkUpdates } : {}) });
+	}
+
+	async installComputerUseDriver(): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.installDriver({});
+	}
+
+	async configureComputerUsePermissions(
+		action: ComputerUsePermissionAction,
+	): Promise<WireComputerUsePermissionActionResult> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.configurePermissions({ action });
+	}
+
+	async removeComputerUseApp(id: string): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.removeApp({ id });
+	}
+
+	async stopComputerUseControl(): Promise<NekoComputerUseState> {
+		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
+		return this.#computerUse.stopControl({});
 	}
 
 	storage() {
@@ -823,7 +873,9 @@ export class GatewayConnection {
 			? await this.#options.discover()
 			: { gatewayWs: this.#options.url, serverId: this.#options.serverId };
 		this.#assert(epoch);
-		const client = createGatewayConnection(boundedWebSocketLink(new WebSocket(address.gatewayWs)), address.serverId);
+		const client = createGatewayConnection(boundedWebSocketLink(new WebSocket(address.gatewayWs)), address.serverId, {
+			computerUseUi: true,
+		});
 		this.#client = client;
 		client.link.onClose(() => {
 			if (client === this.#client) this.#scheduleReconnect();
@@ -858,6 +910,7 @@ export class GatewayConnection {
 		this.#contextSettings = client.contextSettings;
 		this.#codemodeSettings = client.codemodeSettings;
 		this.#permissions = client.permissions;
+		this.#computerUse = client.computerUse;
 		this.#mcp = client.mcp;
 		this.#networkProxy = client.networkProxy;
 		this.#customProviders = client.customProviders;
@@ -902,6 +955,12 @@ export class GatewayConnection {
 		this.#unsub.push(
 			subscribeState(permissions.snapshot, (value) => {
 				if (epoch === this.#epoch) this.#options.events.onPermissions?.(value);
+			}),
+		);
+		const computerUse = this.#computerUse;
+		this.#unsub.push(
+			subscribeState(computerUse.snapshot, (value) => {
+				if (epoch === this.#epoch) this.#options.events.onComputerUse?.(value);
 			}),
 		);
 		const mcp = this.#mcp;
@@ -1036,6 +1095,8 @@ export class GatewayConnection {
 		this.#options.events.onCodemodeSettings?.(null);
 		this.#permissions = undefined;
 		this.#options.events.onPermissions?.(null);
+		this.#computerUse = undefined;
+		this.#options.events.onComputerUse?.(null);
 		this.#mcp = undefined;
 		this.#options.events.onMcp?.(null);
 		this.#networkProxy = undefined;

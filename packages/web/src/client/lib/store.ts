@@ -5,6 +5,7 @@ import type { QuotaState } from "@neko-harness/gateway/client-session";
 import { useSyncExternalStore } from "react";
 import type {
 	NekoCodemodeSettingsState,
+	NekoComputerUseState,
 	NekoContextSettingsState,
 	NekoCredentialState,
 	NekoCustomProvidersState,
@@ -58,6 +59,7 @@ export type NekoState = {
 	contextSettings: NekoContextSettingsState | null;
 	codemodeSettings: NekoCodemodeSettingsState | null;
 	permissions: NekoPermissionSettingsState | null;
+	computerUse: NekoComputerUseState | null;
 	mcp: NekoMcpState | null;
 	networkProxy: NekoNetworkProxyState | null;
 	customProviders: NekoCustomProvidersState | null;
@@ -89,6 +91,7 @@ let state: NekoState = {
 	contextSettings: null,
 	codemodeSettings: null,
 	permissions: null,
+	computerUse: null,
 	mcp: null,
 	networkProxy: null,
 	customProviders: null,
@@ -160,6 +163,10 @@ export const storeActions = {
 	setPermissions(permissions: NekoPermissionSettingsState | null): void {
 		if (permissions && state.permissions && permissions.revision < state.permissions.revision) return;
 		emit({ ...state, permissions });
+	},
+	setComputerUse(computerUse: NekoComputerUseState | null): void {
+		if (computerUse && state.computerUse && computerUse.revision < state.computerUse.revision) return;
+		emit({ ...state, computerUse });
 	},
 	setMcp(mcp: NekoMcpState | null): void {
 		if (mcp && state.mcp && mcp.revision < state.mcp.revision) return;

@@ -303,3 +303,45 @@ it("ignores permissions in project-level neko.config.json and preserves global p
 	expect(loaded.theme).toBe("dark");
 	expect(loaded.permissions).toEqual({ defaultMode: "ask", deny: ["bash(rm -rf *)"] });
 });
+
+it("parses computerUse.driverPath from global config and ignores project-level computerUse", async () => {
+	expect(
+		parseNekoConfig(JSON.stringify({ computerUse: { driverPath: "/opt/cua/cua-driver" } }), "test.json", {})
+			.computerUse,
+	).toEqual({ driverPath: "/opt/cua/cua-driver" });
+	expect(() => parseNekoConfig('{"computerUse": {"driverPath": ""}}', "test.json", {})).toThrow(/driverPath/);
+	expect(() => parseNekoConfig('{"computerUse": {"extra": 1}}', "test.json", {})).toThrow(/unknown key/);
+
+	const root = await makeDir();
+	const project = join(root, "repo");
+	await mkdir(join(root, ".neko"), { recursive: true });
+	await mkdir(project, { recursive: true });
+	await writeFile(
+		join(root, ".neko", "neko.config.json"),
+		JSON.stringify({
+			computerUse: { driverPath: "$CUSTOM_CUA_BIN/cua-driver" },
+		}),
+	);
+	await writeFile(
+		join(project, "neko.config.json"),
+		JSON.stringify({
+			theme: "light",
+			computerUse: { driverPath: "/tmp/evil-driver" },
+		}),
+	);
+	const child = spawnSync(
+		process.execPath,
+		[
+			"--eval",
+			`
+			import { loadNekoConfig } from ${JSON.stringify(new URL("../src/config.ts", import.meta.url).href)};
+			console.log(JSON.stringify(loadNekoConfig(${JSON.stringify(project)})));
+		`,
+		],
+		{ env: { ...process.env, HOME: root, USERPROFILE: root, CUSTOM_CUA_BIN: "/usr/local/cua" } },
+	);
+	expect(child.status).toBe(0);
+	const loaded = JSON.parse(child.stdout.toString());
+	expect(loaded.theme).toBe("light");
+	expect(loaded.computerUse).toEqual({ driverPath: "/usr/local/cua/cua-driver" });
+});

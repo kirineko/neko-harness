@@ -26,6 +26,7 @@ import { arr, bool, compile, int, lit, nul, num, obj, oneOf, opt, str, union } f
 import { agentChangeFor, enabledTools } from "./agent-change.ts";
 import { CodemodeDoc } from "./codemode.ts";
 import { onCommits } from "./commits.ts";
+import { COMPUTER_USE_EXTENSION_NAME, isComputerUseToolName } from "./computer-use/types.ts";
 import { NekoInput } from "./input.ts";
 import { MCP_EXTENSION_NAME, TOOL_SEARCH_EXTENSION_NAME } from "./mcp-tools.ts";
 import { PLAN_CODER_BLOCKED, PlanDoc } from "./plan-doc.ts";
@@ -221,7 +222,14 @@ export const SUBAGENT_DELIVERY =
 
 /** Tools only the main agent may use: a subagent reports to its parent instead of planning for or asking the user. */
 export const MAIN_ONLY_TOOLS: ReadonlySet<string> = new Set(["todo", "ask_user", "submit_plan"]);
-export const MAIN_ONLY_EXTENSIONS: ReadonlySet<string> = new Set(["neko-todos", "neko-questions", "neko-plan"]);
+
+export const MAIN_ONLY_EXTENSIONS: ReadonlySet<string> = new Set([
+	"neko-todos",
+	"neko-questions",
+	"neko-plan",
+	COMPUTER_USE_EXTENSION_NAME,
+]);
+
 const READ_TOOLS: ReadonlySet<string> = new Set(SUBAGENT_READ_TOOLS);
 
 export async function refreshDelegations(tx: Tx, id: ConversationId): Promise<Delegation[]> {
@@ -1309,6 +1317,7 @@ export function createSubagentExtension(
 												t.name !== "subagent" &&
 												(!profile?.tools || profile.tools.includes(t.name)) &&
 												!MAIN_ONLY_TOOLS.has(t.name) &&
+												!isComputerUseToolName(t.name) &&
 												(role === "coder" || READ_TOOLS.has(t.name) || (role === "explore" && t.name === "bash")),
 										),
 									],
@@ -1465,9 +1474,19 @@ export async function removeMainOnlyTools(harness: Harness, ids: ConversationId[
 		if (!(await harness.snapshot(SubagentDoc, id, context))?.role) continue;
 		const agent = await (await harness.conversation(id, context))!.agent(context);
 		const enabled = enabledTools(agent);
-		if (!enabled.some((t) => MAIN_ONLY_TOOLS.has(t.name))) continue;
+		const hasDisallowedTool = enabled.some((t) => MAIN_ONLY_TOOLS.has(t.name) || isComputerUseToolName(t.name));
+		const hasDisallowedExt = agent.extensions.some((e) => MAIN_ONLY_EXTENSIONS.has(e.name));
+		if (!hasDisallowedTool && !hasDisallowedExt) continue;
 		await harness.commit(
-			(tx) => configure(tx, id, { tools: enabled.filter((t) => !MAIN_ONLY_TOOLS.has(t.name)) }),
+			(tx) =>
+				configure(tx, id, {
+					...(hasDisallowedTool
+						? { tools: enabled.filter((t) => !MAIN_ONLY_TOOLS.has(t.name) && !isComputerUseToolName(t.name)) }
+						: {}),
+					...(hasDisallowedExt
+						? { extensions: agent.extensions.filter((e) => !MAIN_ONLY_EXTENSIONS.has(e.name)) }
+						: {}),
+				}),
 			context,
 		);
 	}

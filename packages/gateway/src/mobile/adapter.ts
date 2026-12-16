@@ -419,19 +419,31 @@ export class MobileAdapter {
 		}
 		sessions = [...sessions].sort(byMessage);
 		const page = sessions.slice(offset, offset + MOBILE_LIMITS.pageItems);
+		const mappedSessions = await Promise.all(
+			page.map(async (session) => {
+				let awaitingApproval = session.awaitingApproval;
+				if (awaitingApproval === true && this.runtime !== undefined) {
+					const records = await this.runtime.listApprovals(session.id).catch(() => null);
+					if (records !== null) {
+						awaitingApproval = records.some((item) => item.status === "pending" && !this.isComputerAppApproval(item));
+					}
+				}
+				return {
+					id: session.id,
+					workspace: session.workspaceRoot,
+					title: session.title,
+					preview: session.firstPromptPreview,
+					lastUsedAt: Math.round(session.lastUsedAt),
+					lastMessageAt: Math.round(messageTime(session)),
+					archived: false,
+					...(session.awaitingAnswer === undefined ? {} : { awaitingAnswer: session.awaitingAnswer }),
+					...(session.awaitingPlan === undefined ? {} : { awaitingPlan: session.awaitingPlan }),
+					...(awaitingApproval === undefined ? {} : { awaitingApproval }),
+				};
+			}),
+		);
 		return {
-			sessions: page.map((session) => ({
-				id: session.id,
-				workspace: session.workspaceRoot,
-				title: session.title,
-				preview: session.firstPromptPreview,
-				lastUsedAt: Math.round(session.lastUsedAt),
-				lastMessageAt: Math.round(messageTime(session)),
-				archived: false,
-				...(session.awaitingAnswer === undefined ? {} : { awaitingAnswer: session.awaitingAnswer }),
-				...(session.awaitingPlan === undefined ? {} : { awaitingPlan: session.awaitingPlan }),
-				...(session.awaitingApproval === undefined ? {} : { awaitingApproval: session.awaitingApproval }),
-			})),
+			sessions: mappedSessions,
 			...(offset + page.length < sessions.length ? { nextCursor: String(offset + page.length) } : {}),
 		};
 	}
@@ -640,13 +652,19 @@ export class MobileAdapter {
 
 	// ——— approvals ———
 
+	private isComputerAppApproval(record: MobileApprovalRecord): boolean {
+		return record.preview?.kind === "computer_app";
+	}
+
 	private async approvalRecords(state: ChatState): Promise<readonly MobileApprovalRecord[]> {
 		if (this.runtime !== undefined) return this.runtime.listApprovals(state.sessionId);
 		return (safeValue(state.chat.view)?.approvals ?? []) as readonly MobileApprovalRecord[];
 	}
 
 	private async pendingApprovals(state: ChatState): Promise<Record<string, unknown>[]> {
-		const records = (await this.approvalRecords(state)).filter((record) => record.status === "pending");
+		const records = (await this.approvalRecords(state)).filter(
+			(record) => record.status === "pending" && !this.isComputerAppApproval(record),
+		);
 		const rounds = safeValue(state.chat.view)?.subagents ?? [];
 		return records.map((record) => {
 			const isMain = record.scope === "main" || (record.scope === undefined && record.childId === 0);
@@ -679,7 +697,7 @@ export class MobileAdapter {
 				? await this.runtime.listApprovals(sessionId)
 				: ((safeValue(chat.view)?.approvals ?? []) as readonly MobileApprovalRecord[]);
 		return records
-			.filter((record) => record.status === "pending")
+			.filter((record) => record.status === "pending" && !this.isComputerAppApproval(record))
 			.map((record) => `${record.id}:${record.version}`)
 			.sort()
 			.join(",");
@@ -736,6 +754,9 @@ export class MobileAdapter {
 			(candidate) => candidate.id === params.id && candidate.delegationTaskId === params.taskId,
 		);
 		if (record === undefined) throw new MobileMethodError("not_found", "approval not found in this session");
+		if (this.isComputerAppApproval(record)) {
+			throw new MobileMethodError("rejected", "Desktop app authorization is only supported on Desktop and Web.");
+		}
 		// 已被其他前端结算或已失效：返回实际终态，不再调用决定。
 		if (record.status !== "pending" || record.version !== params.version) return { status: record.status };
 		this.assertAuthorized();

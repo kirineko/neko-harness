@@ -18,6 +18,13 @@ import {
 	union,
 } from "@earendil-works/pi-schema";
 import { CODEMODE_MODES } from "@neko-harness/core/codemode-mode";
+import {
+	COMPUTER_USE_DRIVER_STATUSES,
+	COMPUTER_USE_INSTALL_STATUSES,
+	COMPUTER_USE_LIMITS,
+	COMPUTER_USE_PERMISSION_ACTIONS,
+	COMPUTER_USE_PLATFORMS,
+} from "@neko-harness/core/computer-use";
 import { MODEL_LOGIN_IDS } from "@neko-harness/core/credential-providers";
 import { CUSTOM_PROVIDER_APIS, CUSTOM_PROVIDER_AUTH_MODES } from "@neko-harness/core/custom-providers";
 import { PLAN_LIMITS, QUESTION_LIMITS, TODO_LIMITS } from "@neko-harness/core/interactions";
@@ -653,6 +660,7 @@ export const ApprovalPreviewSchema = union([
 		{ open: true },
 	),
 	obj({ kind: lit("mcp"), server: text, tool: text, argsJson: text, truncated: boolean }, { open: true }),
+	obj({ kind: lit("computer_app"), appId: text, displayId: text, appName: text, sensitive: boolean }, { open: true }),
 ]);
 
 export const ToolApprovalSchema = obj(
@@ -711,6 +719,55 @@ export const SetSessionPermissionModeResultSchema = obj(
 	{ open: true },
 );
 
+export const SessionComputerUseViewSchema = obj(
+	{
+		available: boolean,
+		holdingControl: boolean,
+		appName: nullableString,
+		recordingActive: boolean,
+		recordingDir: nullableString,
+	},
+	{ open: true },
+);
+
+export const ComputerUseToolViewSchema = obj(
+	{
+		tool: text,
+		appName: opt(text),
+		appId: opt(text),
+		windowId: opt(integer),
+		effect: opt(text),
+		recordingDir: opt(text),
+		steps: opt(
+			arr(
+				obj(
+					{
+						step: opt(integer),
+						tool: opt(text),
+						status: opt(text),
+						error: opt(text),
+					},
+					{ open: true },
+				),
+			),
+		),
+		calls: opt(
+			arr(
+				obj(
+					{
+						call: opt(integer),
+						op: opt(text),
+						ok: opt(boolean),
+						detail: opt(text),
+					},
+					{ open: true },
+				),
+			),
+		),
+	},
+	{ open: true },
+);
+
 export const ChatViewSchema = obj(
 	{
 		historyBefore: opt(union([integer, nil])),
@@ -725,6 +782,8 @@ export const ChatViewSchema = obj(
 		questions: opt(QuestionListSchema),
 		/** Absent on a gateway without plan mode; `current` is null before the first plan. */
 		plan: opt(PlanViewSchema),
+		/** Absent when Computer Use is disabled or on subagent views. */
+		computerUse: opt(SessionComputerUseViewSchema),
 		/** Absent on a gateway without file change tracking; zero files means supported with none. */
 		changes: opt(ChangeSummarySchema),
 		/** Absent on a gateway without workspace Git integration; `available: false` outside a Git repo. */
@@ -841,6 +900,7 @@ export const ChatViewSchema = obj(
 						diffTruncated: opt(boolean),
 						interaction: opt(ToolInteractionSchema),
 						codemode: opt(CodemodeViewSchema),
+						cua: opt(ComputerUseToolViewSchema),
 					},
 					{ open: true },
 				),
@@ -1524,6 +1584,132 @@ export const NekoPermissions = remote("neko.permissions", {
 	},
 });
 
+export const ComputerUseCapabilitiesSchema = obj(
+	{
+		allowForeground: boolean,
+		allowClipboard: boolean,
+		allowRecording: boolean,
+	},
+	{ open: true },
+);
+
+export const ComputerUseAllowedAppSchema = obj(
+	{
+		id: text,
+		name: text,
+		addedAt: number,
+	},
+	{ open: true },
+);
+
+export const ComputerUseMacPermissionsSchema = obj(
+	{
+		accessibility: boolean,
+		screenRecording: boolean,
+	},
+	{ open: true },
+);
+
+export const ComputerUseWinPermissionsSchema = obj(
+	{
+		interactiveDesktop: boolean,
+		elevated: boolean,
+		doctorOk: boolean,
+	},
+	{ open: true },
+);
+
+export const ComputerUseDriverInfoSchema = obj(
+	{
+		platform: oneOf([...COMPUTER_USE_PLATFORMS]),
+		status: oneOf([...COMPUTER_USE_DRIVER_STATUSES]),
+		executablePath: nullableString,
+		appBundlePath: nullableString,
+		version: nullableString,
+		minVersion: text,
+		latestVersion: nullableString,
+		updateAvailable: boolean,
+		unverifiedVersion: boolean,
+		macPermissions: union([ComputerUseMacPermissionsSchema, nil]),
+		winPermissions: union([ComputerUseWinPermissionsSchema, nil]),
+		reason: nullableString,
+		checkedAt: number,
+	},
+	{ open: true },
+);
+
+export const ComputerUseInstallStateSchema = obj(
+	{
+		status: oneOf([...COMPUTER_USE_INSTALL_STATUSES]),
+		logTail: text,
+		error: nullableString,
+		updatedAt: union([number, nil]),
+	},
+	{ open: true },
+);
+
+export const ComputerUseControlHolderSchema = obj(
+	{
+		sessionId: text,
+		appId: nullableString,
+		appName: nullableString,
+		recordingActive: boolean,
+		recordingDir: nullableString,
+	},
+	{ open: true },
+);
+
+export const ComputerUseStateSchema = obj(
+	{
+		revision: integer,
+		enabled: boolean,
+		riskAcknowledged: boolean,
+		capabilities: ComputerUseCapabilitiesSchema,
+		allowedApps: arr(ComputerUseAllowedAppSchema, { maxItems: COMPUTER_USE_LIMITS.maxAllowedApps }),
+		driver: ComputerUseDriverInfoSchema,
+		install: ComputerUseInstallStateSchema,
+		activeControl: union([ComputerUseControlHolderSchema, nil]),
+	},
+	{ open: true },
+);
+
+export const ComputerUsePermissionActionResultSchema = obj(
+	{
+		ok: lit(true),
+		detail: opt(text),
+	},
+	{ open: true },
+);
+
+export const NekoComputerUse = remote("neko.computer-use", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: ComputerUseStateSchema },
+	methods: {
+		setEnabled: method(obj({ enabled: boolean, acknowledgeRisk: opt(boolean) }), ComputerUseStateSchema),
+		setCapabilities: method(
+			obj({
+				allowForeground: opt(boolean),
+				allowClipboard: opt(boolean),
+				allowRecording: opt(boolean),
+			}),
+			ComputerUseStateSchema,
+		),
+		recheck: method(obj({ checkUpdates: opt(boolean) }), ComputerUseStateSchema),
+		installDriver: method(obj({}), ComputerUseStateSchema),
+		configurePermissions: method(
+			obj({ action: oneOf([...COMPUTER_USE_PERMISSION_ACTIONS]) }),
+			ComputerUsePermissionActionResultSchema,
+		),
+		removeApp: method(
+			obj({ id: str({ minLength: 1, maxLength: COMPUTER_USE_LIMITS.maxAppIdChars }) }),
+			ComputerUseStateSchema,
+		),
+		stopControl: method(obj({}), ComputerUseStateSchema),
+	},
+});
+
 const proxyErrorCode = oneOf([...PROXY_ERROR_CODES]);
 const proxyVia = oneOf(["proxy", "direct"]);
 
@@ -2001,6 +2187,9 @@ export type NekoCodemodeSettings = ClientRef<typeof NekoCodemodeSettings>;
 export type NekoCodemodeSettingsState = Static<typeof CodemodeSettingsStateSchema>;
 export type NekoPermissions = ClientRef<typeof NekoPermissions>;
 export type NekoPermissionSettingsState = Static<typeof PermissionSettingsStateSchema>;
+export type NekoComputerUse = ClientRef<typeof NekoComputerUse>;
+export type NekoComputerUseState = Static<typeof ComputerUseStateSchema>;
+export type WireComputerUsePermissionActionResult = Static<typeof ComputerUsePermissionActionResultSchema>;
 export type WireSessionPermissionView = Static<typeof SessionPermissionViewSchema>;
 export type WireApprovalDecisionResult = Static<typeof ApprovalDecisionResultSchema>;
 export type NekoNetworkProxy = ClientRef<typeof NekoNetworkProxy>;

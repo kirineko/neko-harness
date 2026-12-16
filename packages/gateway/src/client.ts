@@ -25,10 +25,11 @@ export async function connectNekoGatewayLink(
 	link: Link,
 	serverId: string,
 	signal?: AbortSignal,
+	options?: { readonly computerUseUi?: boolean },
 ): Promise<NekoGatewayClient> {
 	signal?.throwIfAborted();
 	const observed = observableLink(link);
-	const connection = createGatewayConnection(observed, serverId);
+	const connection = createGatewayConnection(observed, serverId, options);
 	const controller = new AbortController();
 	const abort = () => controller.abort(signal?.reason);
 	signal?.addEventListener("abort", abort, { once: true });

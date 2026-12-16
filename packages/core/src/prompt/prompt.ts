@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { type ConversationId, defineExtension, type PromptInput, section } from "@earendil-works/pi-durable";
 import { agentInPlanMode, enabledTools } from "../agent-change.ts";
+import { isComputerUseToolName } from "../computer-use/types.ts";
 import type { RoleStore } from "../subagent-profiles.ts";
 import { ROLE_PROMPTS, SUBAGENT_DELIVERY, SubagentDoc } from "../subagents.ts";
 import type { PromptResources } from "./resources.ts";
@@ -55,6 +56,9 @@ const GENERIC_RULES = ["Be concise in your responses", "Show file paths clearly 
 
 const WINDOWS_SHELL_RULE =
 	"On Windows, commands run in Git Bash (not PowerShell, cmd or WSL); write paths with forward slashes, e.g. D:/code or /d/code.";
+
+const COMPUTER_USE_RULE =
+	'When operating native desktop apps via the `cua` namespace (`cua__*` tools): discover app IDs with `cua__list_apps`, request access and attach with `cua__launch_app`, observe with `cua__get_window_state`, and prefer `element_token` targeting over pixels. Keep actions in the background by default so you do not steal user focus; verify state changes with `since: "latest"` or `cua__verify_state`, batch known multi-step sequences with `cua__run_steps` (or loops/branches with `cua__run_script`), and use `cua__zoom` for dense UI regions. If the user denies access to an application, never retry it or bypass the refusal with `bash` or other tools.';
 
 const SEARCH_TOOLS: ReadonlySet<string> = new Set(["find_files", "search_text"]);
 
@@ -126,6 +130,10 @@ export const createNekoPrompt = (
 			extra.push(
 				"Read existing files before writing; a write to a file that changed since you read it is rejected, so re-read and merge. Jobs you start belong to this round and are stopped when you finish unless the main agent takes them over, so name every job meant to keep running (jobId, command, URL or port) in your final report.",
 			);
+		const enabledToolNames = enabledTools(input.agent).map((tool) => tool.name);
+		if (!role && !agentInPlanMode(input.agent) && enabledToolNames.some(isComputerUseToolName)) {
+			extra.push(COMPUTER_USE_RULE);
+		}
 		const worktreeNotice =
 			info?.isolation === "worktree" && info.worktreeId
 				? ` You are running in an isolated working copy (${cwd}). Always use relative paths (or paths strictly inside ${cwd}) for all file reads, edits, writes, and shell commands; NEVER read from or write to absolute paths in the parent workspace directory. When reporting back to the main agent, always refer to modified files by their workspace-relative path (e.g. src/app.ts) and NEVER quote or expose the internal isolated copy directory path (${cwd}) — the harness merges your changes back automatically. Ignored/untracked dependencies (such as node_modules or .env) are not pre-installed in a fresh isolated copy; if tests or builds cannot run due to missing dependencies, report that limitation honestly and never claim unrun verification passed.`
@@ -133,11 +141,7 @@ export const createNekoPrompt = (
 		const sections: Record<string, string | undefined> = {
 			preamble: role ? (info?.prompt || ROLE_PROMPTS[role]) + SUBAGENT_DELIVERY + worktreeNotice : PREAMBLE,
 			// Tools only scripts can call still get their rules: the codemode section lists declarations, not usage.
-			rules: buildRules(
-				enabledTools(input.agent).map((tool) => tool.name),
-				platform,
-				extra,
-			),
+			rules: buildRules(enabledToolNames, platform, extra),
 			project_context: renderProjectContext(resources.contextFiles),
 			skills: formatSkillsForPrompt(resources.skills) || undefined,
 			cwd: cwd?.replace(/\\/g, "/"),

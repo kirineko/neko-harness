@@ -61,7 +61,9 @@ export class ApprovalDock {
 
 	get #pending(): ToolApproval[] {
 		return this.#items
-			.filter((item) => item.status === "pending" && !this.#settled.has(item.id))
+			.filter(
+				(item) => item.status === "pending" && item.preview?.kind !== "computer_app" && !this.#settled.has(item.id),
+			)
 			.sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
 	}
 

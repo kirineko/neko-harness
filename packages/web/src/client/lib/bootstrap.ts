@@ -1,5 +1,6 @@
 import type { NekoConversationChange, NekoModelRef, NekoSkillInfo } from "@neko-harness/core";
 import { ApplicationProtocolError } from "@neko-harness/core/application-version";
+import type { ComputerUsePermissionAction } from "@neko-harness/core/computer-use";
 import type { ForkAnchor } from "@neko-harness/core/fork-anchor";
 import type { ImageFile } from "@neko-harness/core/image-transfer";
 import type { ApprovalDecision, PermissionMode, PermissionRuleListKind } from "@neko-harness/core/permissions";
@@ -150,6 +151,7 @@ export function startNekoApp(options: StartOptions = {}): void {
 				onContextSettings: storeActions.setContextSettings,
 				onCodemodeSettings: storeActions.setCodemodeSettings,
 				onPermissions: storeActions.setPermissions,
+				onComputerUse: storeActions.setComputerUse,
 				onMcp: storeActions.setMcp,
 				onNetworkProxy: storeActions.setNetworkProxy,
 				onCustomProviders: storeActions.setCustomProviders,
@@ -238,6 +240,27 @@ export const appActions = {
 	},
 	resetPermissionSettings() {
 		return requireConnection().resetPermissionSettings();
+	},
+	setComputerUseEnabled(enabled: boolean, acknowledgeRisk?: boolean) {
+		return requireConnection().setComputerUseEnabled(enabled, acknowledgeRisk);
+	},
+	setComputerUseCapabilities(patch: { allowForeground?: boolean; allowClipboard?: boolean; allowRecording?: boolean }) {
+		return requireConnection().setComputerUseCapabilities(patch);
+	},
+	recheckComputerUse(checkUpdates?: boolean) {
+		return requireConnection().recheckComputerUse(checkUpdates);
+	},
+	installComputerUseDriver() {
+		return requireConnection().installComputerUseDriver();
+	},
+	configureComputerUsePermissions(action: ComputerUsePermissionAction) {
+		return requireConnection().configureComputerUsePermissions(action);
+	},
+	removeComputerUseApp(id: string) {
+		return requireConnection().removeComputerUseApp(id);
+	},
+	stopComputerUseControl() {
+		return requireConnection().stopComputerUseControl();
 	},
 	setNetworkProxy(input: NekoNetworkProxyInput) {
 		return requireConnection().setNetworkProxy(input);

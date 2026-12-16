@@ -20,6 +20,8 @@ import {
 	NekoApplicationInfo,
 	NekoCodemodeSettings,
 	type NekoCodemodeSettingsState,
+	NekoComputerUse,
+	type NekoComputerUseState,
 	NekoContextSettings,
 	type NekoContextSettingsState,
 	type NekoCredentialState,
@@ -288,6 +290,27 @@ export async function createNekoServerServices<
 	const networkProxyHub = createStateHub<NekoNetworkProxyState>(toWireNetworkProxy(runtime.networkProxy(), 1));
 	const stopNetworkProxy = runtime.onNetworkProxyChange((state) => {
 		if (!closed) networkProxyHub.set(toWireNetworkProxy(state, networkProxyHub.value.revision + 1));
+	});
+	const toWireComputerUse = (
+		state: ReturnType<NekoRuntime["computerUse"]["state"]>,
+		revision: number,
+	): NekoComputerUseState => ({
+		revision,
+		enabled: state.enabled,
+		riskAcknowledged: state.riskAcknowledged,
+		capabilities: { ...state.capabilities },
+		allowedApps: state.allowedApps.map((app) => ({ ...app })),
+		driver: {
+			...state.driver,
+			macPermissions: state.driver.macPermissions ? { ...state.driver.macPermissions } : null,
+			winPermissions: state.driver.winPermissions ? { ...state.driver.winPermissions } : null,
+		},
+		install: { ...state.install },
+		activeControl: state.activeControl ? { ...state.activeControl } : null,
+	});
+	const computerUseHub = createStateHub<NekoComputerUseState>(toWireComputerUse(runtime.computerUse.state(), 1));
+	const stopComputerUse = runtime.computerUse.onStateChange((state) => {
+		if (!closed) computerUseHub.set(toWireComputerUse(state, computerUseHub.value.revision + 1));
 	});
 	const cloneMcp = (snap: ReturnType<NekoRuntime["mcpSnapshot"]>): NekoMcpState =>
 		JSON.parse(JSON.stringify(snap)) as NekoMcpState;
@@ -608,6 +631,69 @@ export async function createNekoServerServices<
 					return refreshPermissionSettings();
 				}),
 		}));
+
+		let cuaUiClients = 0;
+		runtime.computerUse.setApprovalUiAvailable(() => cuaUiClients > 0);
+		const toComputerUseError = (error: unknown): never => {
+			throw invalid("args", error instanceof Error ? error.message : String(error));
+		};
+		facetHost.serve(NekoComputerUse, (_input, principal, self) => {
+			if (principal.kind !== "local") throw invalid("args", "Local connection required");
+			self.open(
+				async () => {
+					cuaUiClients += 1;
+				},
+				() => {
+					cuaUiClients = Math.max(0, cuaUiClients - 1);
+				},
+			);
+			return {
+				snapshot: watchHub(self, computerUseHub),
+				setEnabled: (input) =>
+					serialize(async () => {
+						const next = await runtime.computerUse
+							.setEnabled({
+								enabled: input.enabled,
+								...(input.acknowledgeRisk !== undefined ? { acknowledgeRisk: input.acknowledgeRisk } : {}),
+							})
+							.catch(toComputerUseError);
+						return toWireComputerUse(next, computerUseHub.value.revision);
+					}),
+				setCapabilities: (input) =>
+					serialize(async () => {
+						const next = await runtime.computerUse
+							.setCapabilities({
+								...(input.allowForeground !== undefined ? { allowForeground: input.allowForeground } : {}),
+								...(input.allowClipboard !== undefined ? { allowClipboard: input.allowClipboard } : {}),
+								...(input.allowRecording !== undefined ? { allowRecording: input.allowRecording } : {}),
+							})
+							.catch(toComputerUseError);
+						return toWireComputerUse(next, computerUseHub.value.revision);
+					}),
+				recheck: async (input) => {
+					await runtime.computerUse
+						.recheck({ ...(input.checkUpdates !== undefined ? { checkUpdates: input.checkUpdates } : {}) })
+						.catch(toComputerUseError);
+					return computerUseHub.value;
+				},
+				installDriver: async () => {
+					const next = await runtime.computerUse.installOrUpdateDriver().catch(toComputerUseError);
+					return toWireComputerUse(next, computerUseHub.value.revision);
+				},
+				configurePermissions: async (input) => {
+					return runtime.computerUse.configurePermissions(input.action).catch(toComputerUseError);
+				},
+				removeApp: (input) =>
+					serialize(async () => {
+						const next = await runtime.computerUse.removeAlwaysAllowedApp(input.id).catch(toComputerUseError);
+						return toWireComputerUse(next, computerUseHub.value.revision);
+					}),
+				stopControl: async () => {
+					const next = await runtime.computerUse.stopControl().catch(toComputerUseError);
+					return toWireComputerUse(next, computerUseHub.value.revision);
+				},
+			};
+		});
 
 		rawHost.serve(NekoStorage, (_input, principal) => {
 			const { gate, storage, maintain } = options;
@@ -958,6 +1044,8 @@ export async function createNekoServerServices<
 		closed = true;
 		stopDirectoryCommits();
 		stopMcp();
+		stopNetworkProxy();
+		stopComputerUse();
 		stopCustomProviders();
 		stopLogins();
 		clearInterval(updateTimer);
@@ -971,6 +1059,7 @@ export async function createNekoServerServices<
 			stopDirectoryCommits();
 			stopMcp();
 			stopNetworkProxy();
+			stopComputerUse();
 			stopCustomProviders();
 			stopLogins();
 			clearInterval(updateTimer);
@@ -985,6 +1074,7 @@ export async function createNekoServerServices<
 			codemodeSettingsHub.clear();
 			permissionSettingsHub.clear();
 			networkProxyHub.clear();
+			computerUseHub.clear();
 			defaultModelHub.clear();
 			mcpHub.clear();
 			customProvidersHub.clear();

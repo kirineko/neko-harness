@@ -147,7 +147,9 @@ it("places 网络 between MCP and 外观 in the settings menu and marks it curre
 	const links = [...nav.querySelectorAll("a")];
 	const labels = links.map((link) => link.textContent?.trim());
 	expect(labels.indexOf("工具权限")).toBe(labels.indexOf("MCP") + 1);
-	expect(labels.indexOf("网络")).toBe(labels.indexOf("工具权限") + 1);
+	const computerUseIndex = labels.findIndex((label) => label?.startsWith("桌面控制"));
+	expect(computerUseIndex).toBe(labels.indexOf("工具权限") + 1);
+	expect(labels.indexOf("网络")).toBe(computerUseIndex + 1);
 	expect(labels.indexOf("外观")).toBe(labels.indexOf("网络") + 1);
 	const current = links.find((link) => link.getAttribute("aria-current") === "page");
 	expect(current?.textContent?.trim()).toBe("网络");

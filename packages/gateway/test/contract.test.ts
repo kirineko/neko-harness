@@ -3,13 +3,16 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { compile } from "@earendil-works/pi-schema";
 import { expect, it } from "vitest";
 import {
+	ApprovalPreviewSchema,
 	ChatViewSchema,
+	ComputerUseStateSchema,
 	DefaultModelStateSchema,
 	DirectoryStateSchema,
 	decodeSubagentTarget,
 	encodeSubagentTarget,
 	GATEWAY_ADDRESS,
 	NekoChat,
+	NekoComputerUse,
 	NekoDefaultModel,
 	NekoSessionDirectory,
 	NekoStorage,
@@ -311,4 +314,81 @@ it("accepts additive storage response fields at every level while keeping reques
 	} finally {
 		await host.close(BACKGROUND_CONTEXT);
 	}
+});
+
+it("validates ComputerUseStateSchema, computer_app preview, and ChatView.computerUse / tool.cua fields", () => {
+	expect(NekoComputerUse.name).toBe("neko.computer-use");
+	expect(
+		compile(ApprovalPreviewSchema).check({
+			kind: "computer_app",
+			appId: "com.apple.calculator",
+			displayId: "com.apple.calculator",
+			appName: "Calculator",
+			sensitive: false,
+		}),
+	).toBe(true);
+	expect(
+		compile(ComputerUseStateSchema).check({
+			revision: 1,
+			enabled: false,
+			riskAcknowledged: false,
+			capabilities: { allowForeground: true, allowClipboard: false, allowRecording: false },
+			allowedApps: [],
+			driver: {
+				platform: "darwin",
+				status: "ready",
+				executablePath: "/usr/local/bin/cua-driver",
+				appBundlePath: "/Applications/CuaDriver.app",
+				version: "0.73.7",
+				minVersion: "0.73.7",
+				latestVersion: null,
+				updateAvailable: false,
+				unverifiedVersion: false,
+				macPermissions: { accessibility: true, screenRecording: true },
+				winPermissions: null,
+				reason: null,
+				checkedAt: 1,
+			},
+			install: { status: "idle", logTail: "", error: null, updatedAt: null },
+			activeControl: null,
+		}),
+	).toBe(true);
+	expect(
+		compile(ChatViewSchema).check({
+			model: "deepseek/deepseek-chat",
+			agent: { model: null, thinkingLevel: "off" },
+			cwd: "/tmp",
+			busy: false,
+			status: null,
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+			computerUse: {
+				available: true,
+				holdingControl: true,
+				appName: "Calculator",
+				recordingActive: false,
+				recordingDir: null,
+			},
+			items: [
+				{
+					type: "tool",
+					key: "cua1",
+					callId: "c1",
+					name: "cua__click",
+					summary: "click @10,20",
+					detail: null,
+					phase: "done",
+					isError: false,
+					output: null,
+					result: "clicked",
+					durationMs: 15,
+					note: null,
+					diff: null,
+					diffAdded: null,
+					diffRemoved: null,
+					cua: { tool: "click", appName: "Calculator", effect: "verified" },
+				},
+			],
+			streaming: null,
+		}),
+	).toBe(true);
 });

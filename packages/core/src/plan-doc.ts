@@ -8,7 +8,13 @@ export type PlanItem = PlanRecord & {
 	dispatched: boolean;
 };
 
-export type PlanState = { mode: PlanMode; revision: number; items: PlanItem[] };
+export type PlanState = {
+	mode: PlanMode;
+	revision: number;
+	items: PlanItem[];
+	/** Deferred `cua__*` tools loaded via `tool_search` before entering plan mode, restored on exit. */
+	stashedDeferredTools?: string[];
+};
 
 /** Plans kept per session; older ones are dropped when a new one is submitted. */
 export const PLAN_HISTORY = 5;

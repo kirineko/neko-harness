@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { agentIdFor, type ChatView } from "@neko-harness/core";
+import { isComputerUseToolName } from "@neko-harness/core/computer-use";
 import { MOBILE_LIMITS } from "./protocol.ts";
 
 /**
@@ -103,6 +104,19 @@ export function mapUsage(usage: RawUsage) {
 	};
 }
 
+const HOST_CUA_PATH_PATTERN =
+	/(?:(?:^|(?<=[\s"'`(=:]))\/[^"'`\r\n,;:<>|]*?(?:computer-use\/recordings(?:\/[^\s"'`,;:<>|]*)?|CuaDriver\.app(?:\/[^\s"'`,;:<>|]*)?|cua-driver\b)|[A-Za-z]:\\[^"'`\r\n,;:<>|]*?(?:computer-use\\recordings(?:\\[^\s"'`,;:<>|]*)?|cua-driver\.exe\b))/g;
+
+function sanitizeMobileCuaText(raw: Extract<RawItem, { type: "tool" }>, value: string): string {
+	if (!isComputerUseToolName(raw.name)) return value;
+	let out = value;
+	const recordingDir = raw.cua?.recordingDir;
+	if (recordingDir && recordingDir.length > 0) {
+		out = out.split(recordingDir).join("[recording-dir]");
+	}
+	return out.replace(HOST_CUA_PATH_PATTERN, "[host-path]");
+}
+
 /** 条目内可被替换为 contentRef 的字符串字段。 */
 export function itemField(raw: RawItem, field: string): string | undefined {
 	switch (raw.type) {
@@ -114,13 +128,13 @@ export function itemField(raw: RawItem, field: string): string | undefined {
 		case "tool":
 			switch (field) {
 				case "tool.detail":
-					return raw.detail ?? undefined;
+					return raw.detail === null ? undefined : sanitizeMobileCuaText(raw, raw.detail);
 				case "tool.output":
-					return raw.output ?? undefined;
+					return raw.output === null ? undefined : sanitizeMobileCuaText(raw, raw.output);
 				case "tool.result":
-					return raw.result ?? undefined;
+					return raw.result === null ? undefined : sanitizeMobileCuaText(raw, raw.result);
 				case "tool.diff":
-					return raw.diff ?? undefined;
+					return raw.diff === null ? undefined : sanitizeMobileCuaText(raw, raw.diff);
 				default:
 					return undefined;
 			}
@@ -181,12 +195,12 @@ export function mapChatItem(raw: RawItem, owner: ProjectionOwner): MobileChatIte
 			const tool: Record<string, unknown> = {
 				callId: raw.callId,
 				name: raw.name,
-				summary: raw.summary,
+				summary: sanitizeMobileCuaText(raw, raw.summary),
 				status: raw.phase === "done" ? (raw.isError ? "error" : "done") : "running",
 			};
 			for (const field of ["detail", "output", "result", "diff"] as const) {
 				const value = raw[field];
-				if (value !== null) tool[field] = bounded(`tool.${field}`, value);
+				if (value !== null) tool[field] = bounded(`tool.${field}`, sanitizeMobileCuaText(raw, value));
 			}
 			if (raw.diffAdded !== null) tool.diffAdded = raw.diffAdded;
 			if (raw.diffRemoved !== null) tool.diffRemoved = raw.diffRemoved;
@@ -256,7 +270,8 @@ export function mapStatus(view: ChatView, options: { readonly readonly?: boolean
 	}));
 	const approvalCount =
 		view.approvals !== undefined
-			? view.approvals.filter((approval) => approval.status === "pending").length
+			? view.approvals.filter((approval) => approval.status === "pending" && approval.preview.kind !== "computer_app")
+					.length
 			: rounds.reduce((sum, round) => sum + round.approvalCount, 0);
 	const latest = view.compaction?.latest;
 	return {

@@ -2,6 +2,7 @@ import type { NormalizedToolApproval } from "@neko-harness/core";
 import {
 	type ApprovalDecision,
 	type ApprovalRisk,
+	allowedDecisionsForApproval,
 	isHighRisk,
 	PERMISSION_LIMITS,
 } from "@neko-harness/core/permissions";
@@ -29,6 +30,7 @@ const RISK_KEY: Record<ApprovalRisk, PlainKey> = {
 	protected_path: "approval.risk.protected_path",
 	destructive_command: "approval.risk.destructive_command",
 	mcp_destructive: "approval.risk.mcp_destructive",
+	sensitive_app: "approval.risk.sensitive_app",
 };
 
 function toolBadgeLabel(item: NormalizedToolApproval): string {
@@ -43,6 +45,8 @@ function toolBadgeLabel(item: NormalizedToolApproval): string {
 			return "Write";
 		case "mcp":
 			return `MCP · ${item.preview.server}:${item.preview.tool}`;
+		case "computer_app":
+			return item.preview.appName;
 	}
 }
 
@@ -60,7 +64,11 @@ export function ApprovalCard({
 	const [reason, setReason] = useState("");
 	const sending = useRef(false);
 	const highRisk = isHighRisk(item.risk);
-	const canRemember = !highRisk && item.suggestedRule !== null;
+	const isComputerApp = item.preview.kind === "computer_app";
+	const allowedDecisions = allowedDecisionsForApproval(item.preview, item.risk, item.suggestedRule);
+	const canAllowSession = allowedDecisions.includes("allow_session");
+	const canAllowAlways = allowedDecisions.includes("allow_always");
+	const canRemember = !isComputerApp && canAllowSession && item.suggestedRule !== null;
 	const sourceLabel =
 		item.scope === "main"
 			? t("approval.source.main")
@@ -113,8 +121,8 @@ export function ApprovalCard({
 				>
 					<Icon name="alert" size={15} className="mt-0.5 shrink-0" />
 					<div className="min-w-0 flex-1">
-						<p className="font-semibold">{t("approval.riskHeading")}</p>
-						<ul className="mt-0.5 list-disc pl-4">
+						{!isComputerApp && <p className="font-semibold">{t("approval.riskHeading")}</p>}
+						<ul className={!isComputerApp ? "mt-0.5 list-disc pl-4" : "space-y-0.5"}>
 							{item.risk.map((risk) => (
 								<li key={risk}>{t(RISK_KEY[risk])}</li>
 							))}
@@ -184,6 +192,21 @@ export function ApprovalCard({
 				</div>
 			)}
 
+			{item.preview.kind === "computer_app" && (
+				<div className="my-2 space-y-1.5 rounded-lg border border-sakura-100 bg-base/50 p-2.5 text-xs">
+					<div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink-900">
+						<Icon name="monitor" size={14} className="shrink-0 text-sakura-700" />
+						<span>{t("approval.computerApp.title")}:</span>
+						<span>{display(item.preview.appName)}</span>
+					</div>
+					<p className="break-all font-mono text-[11px] text-ink-600">
+						{t("approval.computerApp.idLabel", { id: display(item.preview.displayId) })}
+					</p>
+					<p className="text-ink-600">{t("approval.computerApp.scope")}</p>
+					<p className="text-[11px] text-ink-500">{t("approval.computerApp.yoloNotice")}</p>
+				</div>
+			)}
+
 			{item.status === "pending" && (
 				<div className="space-y-2">
 					<div className="flex flex-wrap items-center gap-2">
@@ -194,8 +217,34 @@ export function ApprovalCard({
 							className="focus-neko rounded-lg bg-tianyi-100 px-3 py-1 font-medium text-tianyi-800 hover:bg-tianyi-200 disabled:opacity-50"
 							onClick={() => void submit("allow_once")}
 						>
-							{t("approval.allow")}
+							{isComputerApp ? t("approval.computerApp.allowOnce") : t("approval.allow")}
 						</button>
+						{isComputerApp && (
+							<>
+								{canAllowSession && (
+									<button
+										type="button"
+										disabled={busy}
+										data-approval-action="allow_session"
+										className="focus-neko rounded-lg border border-tianyi-300 bg-tianyi-50 px-3 py-1 text-tianyi-800 hover:bg-tianyi-100 disabled:opacity-50"
+										onClick={() => void submit("allow_session")}
+									>
+										{t("approval.computerApp.allowSession")}
+									</button>
+								)}
+								{canAllowAlways && (
+									<button
+										type="button"
+										disabled={busy}
+										data-approval-action="allow_always"
+										className="focus-neko rounded-lg border border-ink-200 bg-base px-3 py-1 text-ink-700 hover:bg-sakura-50 disabled:opacity-50"
+										onClick={() => void submit("allow_always")}
+									>
+										{t("approval.computerApp.allowAlways")}
+									</button>
+								)}
+							</>
+						)}
 						{canRemember && item.suggestedRule && (
 							<>
 								<button

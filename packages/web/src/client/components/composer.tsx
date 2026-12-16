@@ -49,6 +49,7 @@ import {
 	saveUpgradeDraft,
 } from "../lib/upgrade-draft";
 import { ComposerSuggestions } from "./composer-suggestions";
+import { ComputerUseBar } from "./computer-use-bar";
 import { useFileMentions } from "./file-mentions";
 import { ModelPicker } from "./model-picker";
 import { SpareSummary, useTurnQuota, useUsageQuota } from "./model-quota.tsx";
@@ -1077,6 +1078,10 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			}}
 		>
 			<div className="chat-column">
+				<ComputerUseBar
+					computerUse={view?.computerUse}
+					onStop={() => appActions.stopComputerUseControl().catch(() => appActions.abort())}
+				/>
 				{runFailure && (
 					<RunFailureBar failure={runFailure} pending={continuing} onContinue={() => void continueRun()} />
 				)}

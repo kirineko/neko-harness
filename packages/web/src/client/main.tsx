@@ -11,6 +11,7 @@ import { AboutPage } from "./pages/about-page";
 import { ChatPage } from "./pages/chat-page";
 import { SettingsAppearancePage } from "./pages/settings-appearance-page";
 import { SettingsCodemodePage } from "./pages/settings-codemode-page";
+import { SettingsComputerUsePage } from "./pages/settings-computer-use-page";
 import { SettingsContextPage } from "./pages/settings-context-page";
 import { SettingsLanguagePage } from "./pages/settings-language-page";
 import { SettingsMcpPage } from "./pages/settings-mcp-page";
@@ -66,6 +67,12 @@ const settingsPermissionsRoute = createRoute({
 	component: SettingsPermissionsPage,
 });
 
+const settingsComputerUseRoute = createRoute({
+	getParentRoute: () => rootRoute,
+	path: "/settings/computer-use",
+	component: SettingsComputerUsePage,
+});
+
 const settingsNetworkRoute = createRoute({
 	getParentRoute: () => rootRoute,
 	path: "/settings/network",
@@ -108,6 +115,7 @@ const routeTree = rootRoute.addChildren([
 	settingsCodemodeRoute,
 	settingsMcpRoute,
 	settingsPermissionsRoute,
+	settingsComputerUseRoute,
 	settingsNetworkRoute,
 	settingsAppearanceRoute,
 	createRoute({ getParentRoute: () => rootRoute, path: "/settings/storage", component: SettingsStoragePage }),

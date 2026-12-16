@@ -107,6 +107,7 @@
 - [ ] 引入轻量 Prompt 模板（如 `~/.agents/prompts/*.md` 与 `<workspace>/.agents/prompts/*.md`，支持 `$1` / `$ARGUMENTS` 位置参数替换），以 `/name` 斜杠命令方式复用高频提示词。
 
 ### 12. 多端体验补齐与已知技术债清理
+- [x] **实验性桌面控制（Computer Use，macOS / Windows）**：基于私有受限 `cua-driver`（Capability Manifest v3 + 持久 Stdio MCP）在主会话提供按需加载的精选 `cua__*` 工具集（最多 27 项，含批量 `run_steps`、脚本 `run_script` 与可选前景控制/剪贴板/录屏子能力），提供按应用授权护栏（`yolo` 下仍确认、敏感应用禁始终允许）、单会话互斥控制与截图上下文上限；Web 与 Electron 桌面端新增 `/settings/computer-use`（含驱动一键下载更新、macOS/Windows 权限检测与配置入口、风险确认弹窗）、应用授权卡、`ComputerCard` 与控制状态条，TUI 与移动端按边界裁剪。变更 `add-computer-use`，网关应用协议 23。
 - [ ] **Web / Desktop**：暴露全局用量与费用统计看板（后端 [`runtime.globalUsage()`](../packages/core/src/runtime.ts) 已就绪）；支持会话重命名；让 Electron 主进程更新检查遵循 `/settings/network` 配置的代理策略。
 - [ ] **TUI**：支持 `!cmd`（执行并注入上下文）与 `!!cmd`（仅执行不注入）内联 Shell；补齐工作区/改动视图、自定义模型服务与 MCP 的增删改；评估启用 `pi-tui` 1.8.0 的 `TuiAltScreen`、鼠标滚轮与视口内搜索（`Ctrl+Shift+F`）。
 - [ ] **Mobile**：补齐 `runFailure` 后的 `chat.continue`、图片上传与后台任务状态查看。
@@ -166,6 +167,7 @@
 | 运行失败后继续（`continueRun`） | 已支持 | 已支持（`/continue`） | 已支持 | 缺失（只展示失败） |
 | 图片上传 | 已支持 | 已支持 | 已支持 | 仅查看（不可上传） |
 | 后台任务（Jobs）面板 | 已支持 | 已支持（`/jobs`） | 已支持 | 仅看回报消息 |
+| 实验性桌面控制（Computer Use） | 已支持（macOS / Windows，默认关闭） | 不提供（按设计） | 已支持（`/settings/computer-use`） | 不提供（按设计） |
 
 ---
 

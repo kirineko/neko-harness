@@ -49,9 +49,16 @@ sources:
 ## 权限与审批
 
 - **范围**：主会话、嵌套调用和子 agent。全局默认按 UI 保存值 > 全局配置 > `yolo` 解析。忽略项目级 `permissions`，不插值。会话覆盖与临时规则按锚点分叉。启用独立副本隔离的子 agent 审批边界取子会话自身 `effectiveCwd`（非父工作区），副本内写入遵循父档位，指向父工作区的越界写入触发 `outside_workspace` 高危拦截。
-- **顺序**：Plan 限制 → 全局显式 deny → yolo → 内置只读白名单 → 全局或会话 allow → auto-edit 工作区内非保护文件 → 停放审批。deny 在所有档位生效，bash 拒绝规则也覆盖 job。
+- **顺序**：Plan 限制 → 桌面控制应用授权护栏（仅 `cua__launch_app`，全档位含 `yolo` 生效）→ 全局显式 deny → yolo → 内置只读白名单 → 全局或会话 allow → auto-edit 工作区内非保护文件 → 停放审批。deny 在所有档位生效，bash 拒绝规则也覆盖 job。
 - **复核**：`tool-approvals.ts` 停放后仍须在执行端复核参数与规范化 cwd。保留受保护路径、符号链接越界和高危命令检查。MCP 透传 destructive 标注。
-- **决定**：`allow_once`、`allow_session`、`allow_always`、`deny`。记忆规则时在同一提交内按完整命令重评同会话待批，先读再批量投信号。越界、保护路径、破坏性命令或标记为破坏性的 MCP 调用不得建议或记忆规则。移动端不接受永久允许。
+- **决定**：`allow_once`、`allow_session`、`allow_always`、`deny`。记忆规则时在同一提交内按完整命令重评同会话待批，先读再批量投信号。越界、保护路径、破坏性命令或标记为破坏性的 MCP 调用不得建议或记忆规则；带 `sensitive_app` 标记的桌面应用授权禁止 `allow_always`。移动端不支持桌面控制，不投射应用授权条目且拒绝移动端决定。
+
+## 实验性桌面控制（Computer Use）
+
+- 仅支持 macOS 与 Windows（Linux 报告 `unsupported_platform`），默认关闭，首次开启须确认风险（存于 `app.neko.computer-use`；会话级授权存于 `app.neko.computer-use-session`，分叉不继承）。全局 `neko.config.json` 可选 `computerUse.driverPath`，项目级配置忽略。
+- 底层由 `computer-use/driver-runtime.ts` 直接 `spawn` 私有 `bounded` 模式的 `cua-driver serve` 守护进程，复用 `@earendil-works/pi-mcp` 经 `cua-driver mcp --embedded --socket <endpoint>` 持久连接；每次控制运行时启动后强制越界自检（`get_desktop_state` 与未授权应用 `launch_app` 必须被驱动拒绝），自检失败即置 `boundary_check_failed`。
+- 模型侧经受管扩展 `neko-computer-use` 注册延迟 `cua` 命名空间（`cua__*`，最多 27 个精选工具），不写 `mcp.json`；`codemode: "off"` 时自动启用 `tool_search` 按需加载。Plan 模式移除该扩展并在退出时恢复已加载的 `cua__*` 工具，所有子 agent 均剔除。三项子开关：`allowForeground`（默认开）、`allowClipboard`（默认关）、`allowRecording`（默认关，录屏目录固定在 `<nekoDir>/computer-use/recordings/`）；为严格保障前景与桌面坐标边界，`cua__run_script` 仅在 `allowForeground` 开启且 `allowRecording` 关闭时开放。
+- 单一主会话互斥持有桌面控制权；停止运行或立即停止直接终止私有守护进程。发给模型的 `cua__*` 截图按 `max=6 / keepRecent=3` 批裁剪，不改持久会话记录。
 
 ## MCP
 

@@ -2,7 +2,7 @@ import type { ToolApproval } from "@neko-harness/core";
 import { type ApprovalRisk, isHighRisk } from "@neko-harness/core/permissions";
 import { type PlainKey, t } from "./i18n/index.ts";
 
-const RISK_KEY: Record<ApprovalRisk, PlainKey> = {
+const RISK_KEY: Partial<Record<ApprovalRisk, PlainKey>> = {
 	outside_workspace: "approval.risk.outside_workspace",
 	protected_path: "approval.risk.protected_path",
 	destructive_command: "approval.risk.destructive_command",
@@ -42,7 +42,9 @@ export function approvalSourceTitle(item: ToolApproval): string {
 					? "Edit"
 					: preview.kind === "write"
 						? "Write"
-						: `MCP ${preview.server}:${preview.tool}`;
+						: preview.kind === "mcp"
+							? `MCP ${preview.server}:${preview.tool}`
+							: (item.toolName ?? "Tool");
 	return `${source} · ${toolLabel}${item.viaCodemode ? ` · ${t("approval.viaCodemode")}` : ""}`;
 }
 
@@ -51,7 +53,10 @@ export function formatApprovalBody(item: ToolApproval, error = ""): string {
 	const risks = item.risk ?? [];
 	if (isHighRisk(risks)) {
 		lines.push(`! ${t("approval.riskHeading")}`);
-		for (const risk of risks) lines.push(`  - ${t(RISK_KEY[risk])}`);
+		for (const risk of risks) {
+			const key = RISK_KEY[risk];
+			if (key) lines.push(`  - ${t(key)}`);
+		}
 	}
 	const preview = item.preview;
 	if (!preview || preview.kind === "bash" || preview.kind === "job") {

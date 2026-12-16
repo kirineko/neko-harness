@@ -1,4 +1,5 @@
 import type { ChatItem, ChatView, DefaultImagePrompt, StreamingView } from "@neko-harness/core";
+import { isComputerUseToolName } from "@neko-harness/core/computer-use";
 import { copyText } from "@neko-harness/core/conversation-export";
 import { type ForkAnchor, forkAnchorOf } from "@neko-harness/core/fork-anchor";
 import type { PlanRecord, QuestionSummary } from "@neko-harness/core/interactions";
@@ -330,10 +331,13 @@ function ToolRow({
 			</div>
 		);
 	}
+	const isCua = isComputerUseToolName(item.name);
 	return (
 		<div className="chat-row anim-other">
 			<ToolOrCodemodeCard
 				codemode={item.codemode}
+				cua={item.cua}
+				images={isCua ? item.images : undefined}
 				name={item.name}
 				summary={item.summary}
 				detail={item.detail}
@@ -348,7 +352,7 @@ function ToolRow({
 				diffRemoved={item.diffRemoved}
 				diffTruncated={item.diffTruncated}
 			/>
-			{item.images && item.images.length > 0 && <ImageGallery images={item.images} className="mt-2" />}
+			{!isCua && item.images && item.images.length > 0 && <ImageGallery images={item.images} className="mt-2" />}
 		</div>
 	);
 }

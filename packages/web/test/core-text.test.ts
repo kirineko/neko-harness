@@ -96,3 +96,29 @@ it("has a dictionary entry in both languages for every run failure reason core l
 		for (const dictionary of [DICTIONARIES.zh, DICTIONARIES.en])
 			expect(`runFailure.reason.${reason}` in dictionary).toBe(true);
 });
+
+it("localizes every Computer Use driver reason and install error code in zh and en", () => {
+	const samples = [
+		"CUA_UNSUPPORTED_PLATFORM: Computer Use is currently available on macOS and Windows only.",
+		"CUA_CHECKING_DRIVER: Checking Cua Driver status...",
+		"CUA_DRIVER_NOT_INSTALLED: Cua Driver is not installed.",
+		"CUA_DRIVER_PATH_MISSING: Configured computerUse.driverPath does not exist: /bad/path",
+		"CUA_MAC_APP_BUNDLE_MISSING: CuaDriver.app is missing from /Applications (required for macOS TCC permissions).",
+		"CUA_DRIVER_VERSION_UNKNOWN: Unable to determine cua-driver version (exit 1).",
+		"CUA_DRIVER_OUTDATED: Detected cua-driver 0.72.0; minimum required version is 0.73.7.",
+		"CUA_MAC_PERMISSIONS_MISSING: Missing macOS system permissions for CuaDriver.app: Accessibility.",
+		"CUA_WIN_DESKTOP_UNAVAILABLE: Cua Driver must run inside an interactive Windows user desktop session (not Session 0).",
+		"CUA_WIN_DOCTOR_FAILED: doctor reported an unhealthy environment.",
+		"CUA_BOUNDARY_FAILED: Unlisted tool 'get_desktop_state' was not rejected.",
+		"CUA_INSTALL_DOWNLOAD_FAILED: HTTP 503",
+		"CUA_INSTALL_FAILED: installer exited with code 1",
+	];
+	for (const raw of samples) {
+		const code = raw.slice(0, raw.indexOf(":"));
+		for (const t of [zh, en]) {
+			const mapped = localizeCoreError(raw, t);
+			expect(mapped.startsWith(`${code}: `)).toBe(true);
+			expect(mapped).not.toBe(raw);
+		}
+	}
+});

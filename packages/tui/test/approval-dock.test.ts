@@ -115,3 +115,24 @@ it("reviews unified approvals, automatically selects and explicitly confirms, an
 	expect(items[0]!.status).toBe("allowed");
 	dock.close();
 });
+
+it("ignores desktop-only computer_app approvals so TUI input is never blocked", () => {
+	const dock = new ApprovalDock(() => {});
+	const cuaApproval = makeApproval({
+		id: 9,
+		toolName: "cua__launch_app",
+		preview: {
+			kind: "computer_app",
+			appId: "com.apple.calculator",
+			displayId: "com.apple.calculator",
+			appName: "Calculator",
+			sensitive: false,
+		},
+	});
+	dock.update([cuaApproval]);
+	expect(dock.visible).toBe(false);
+	expect(dock.focused).toBe(false);
+	expect(dock.render(60)).toEqual([]);
+	expect(dock.handleInput("a")).toBe(false);
+	dock.close();
+});

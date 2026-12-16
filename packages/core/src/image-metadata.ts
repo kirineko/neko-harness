@@ -1,5 +1,6 @@
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
 import sharp from "sharp";
+import { isComputerUseToolName } from "./computer-use/types.ts";
 import type { ImageInfo } from "./images.ts";
 
 export type ImageMetadata = ImageInfo & { contentIndex: number };
@@ -10,7 +11,9 @@ export const ImageDetails = defineExtension({
 	hooks: [
 		hook(ToolTask, {
 			async afterTool(call, result) {
-				if (call.name !== "read" || result.isError) return;
+				const isRead = call.name === "read";
+				const isCua = isComputerUseToolName(call.name);
+				if ((!isRead && !isCua) || result.isError) return;
 				const images: ImageMetadata[] = [];
 				for (const [contentIndex, block] of (result.output ?? []).entries()) {
 					if (block.type !== "image") continue;
@@ -18,7 +21,11 @@ export const ImageDetails = defineExtension({
 					const info = await sharp(data).metadata();
 					images.push({
 						contentIndex,
-						name: String(call.arguments.path ?? "Image"),
+						name: isRead
+							? String(call.arguments.path ?? "Image")
+							: call.name === "cua__zoom"
+								? "Window zoom"
+								: "Window screenshot",
 						mimeType: block.mimeType,
 						width: info.width!,
 						height: info.height!,

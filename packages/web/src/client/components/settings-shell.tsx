@@ -11,6 +11,7 @@ export type SettingsSection =
 	| "codemode"
 	| "mcp"
 	| "permissions"
+	| "computer-use"
 	| "network"
 	| "storage"
 	| "appearance"
@@ -21,7 +22,20 @@ export type SettingsSection =
 const MENU: readonly {
 	key: SettingsSection;
 	label: PlainKey;
-	icon: "key" | "layers" | "code" | "plug" | "shield" | "network" | "phone" | "info" | "search" | "palette" | "globe";
+	badge?: PlainKey;
+	icon:
+		| "key"
+		| "layers"
+		| "code"
+		| "plug"
+		| "shield"
+		| "monitor"
+		| "network"
+		| "phone"
+		| "info"
+		| "search"
+		| "palette"
+		| "globe";
 	to: string;
 }[] = [
 	{ key: "credentials", label: "settings.menu.credentials", icon: "key", to: "/settings" },
@@ -31,6 +45,13 @@ const MENU: readonly {
 	{ key: "codemode", label: "settings.menu.codemode", icon: "code", to: "/settings/codemode" },
 	{ key: "mcp", label: "settings.menu.mcp", icon: "plug", to: "/settings/mcp" },
 	{ key: "permissions", label: "settings.menu.permissions", icon: "shield", to: "/settings/permissions" },
+	{
+		key: "computer-use",
+		label: "settings.menu.computerUse",
+		badge: "settings.menu.experimental",
+		icon: "monitor",
+		to: "/settings/computer-use",
+	},
 	{ key: "network", label: "settings.menu.network", icon: "network", to: "/settings/network" },
 	{ key: "appearance", label: "settings.menu.appearance", icon: "palette", to: "/settings/appearance" },
 	{ key: "language", label: "settings.menu.language", icon: "globe", to: "/settings/language" },
@@ -79,7 +100,12 @@ export function SettingsShell({ active, children }: { active: SettingsSection; c
 							}`}
 						>
 							<Icon name={item.icon} size={15} />
-							{t(item.label)}
+							<span className="truncate">{t(item.label)}</span>
+							{item.badge && (
+								<span className="ml-auto shrink-0 rounded-full border border-sakura-200 bg-sakura-50 px-1.5 py-0.5 text-[10px] font-semibold text-sakura-800">
+									{t(item.badge)}
+								</span>
+							)}
 						</Link>
 					))}
 				</nav>
