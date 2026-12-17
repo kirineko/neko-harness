@@ -64,6 +64,19 @@ const SENSITIVE_MAC_PREFIXES = [
 	"com.operasoftware.opera",
 ];
 
+export const WINDOWS_WEB_BROWSERS = [
+	"chrome.exe",
+	"msedge.exe",
+	"firefox.exe",
+	"brave.exe",
+	"arc.exe",
+	"opera.exe",
+	"vivaldi.exe",
+	"chromium.exe",
+	"thorium.exe",
+	"iridium.exe",
+] as const;
+
 const SENSITIVE_WIN_BASENAMES = new Set([
 	// Terminals
 	"cmd.exe",
@@ -97,14 +110,7 @@ const SENSITIVE_WIN_BASENAMES = new Set([
 	"keepassxc.exe",
 	"keepass.exe",
 	"dashlane.exe",
-	// Browsers
-	"chrome.exe",
-	"msedge.exe",
-	"firefox.exe",
-	"brave.exe",
-	"arc.exe",
-	"opera.exe",
-	"vivaldi.exe",
+	...WINDOWS_WEB_BROWSERS,
 	// System Settings & Admin
 	"systemsettings.exe",
 	"control.exe",

@@ -34,7 +34,7 @@ const deliveryProps = (isWindows: boolean) => ({
 			}),
 });
 
-const pointOrElementProps = (isWindows: boolean) => ({
+const elementProps = (isWindows: boolean) => ({
 	...WINDOW_TARGET_PROPS,
 	element_token: {
 		type: "string",
@@ -50,6 +50,11 @@ const pointOrElementProps = (isWindows: boolean) => ({
 		description:
 			"Window-local vertical pixel coordinate from the latest screenshot (mutually exclusive with element_token).",
 	},
+	...deliveryProps(isWindows),
+});
+
+const pointOrElementProps = (isWindows: boolean) => ({
+	...elementProps(isWindows),
 	from_zoom: {
 		type: "boolean",
 		description: "Set true when (x, y) come from the most recent cua__zoom crop of this window.",
@@ -57,9 +62,10 @@ const pointOrElementProps = (isWindows: boolean) => ({
 	modifiers: {
 		type: "array",
 		items: { type: "string" },
-		description: "Optional modifier keys held during the action (e.g. ['shift']).",
+		description: isWindows
+			? "Modifier keys require foreground delivery on Windows."
+			: "Optional modifier keys held during the action (e.g. ['shift']).",
 	},
-	...deliveryProps(isWindows),
 });
 
 const MAC_LAUNCH_TARGET = {
@@ -127,11 +133,15 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 				urls: {
 					type: "array",
 					items: { type: "string" },
-					description: "Optional file:/// URLs or URLs to open in the authorized application.",
+					description: isWindows
+						? "For supported desktop browsers (including Edge, Chrome, Firefox and Opera), include HTTP(S) URLs in the first launch call. Do not launch an empty browser first or repeat URLs in additional_arguments. Other targets or protocols may use the system default handler."
+						: "Optional file:/// URLs or URLs to open in the authorized application.",
 				},
 				creates_new_application_instance: {
 					type: "boolean",
-					description: "Request a separate application instance when supported.",
+					description: isWindows
+						? "The Windows driver ignores this flag. For a new Edge or Chrome window use additional_arguments with --new-window."
+						: "Request a separate application instance when supported.",
 				},
 				additional_arguments: {
 					type: "array",
@@ -261,7 +271,7 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: pointOrElementProps(isWindows),
+			properties: isWindows ? { ...elementProps(true), from_zoom: { type: "boolean" } } : pointOrElementProps(false),
 		},
 	}),
 	right_click: (isWindows) => ({
@@ -310,12 +320,20 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...pointOrElementProps(isWindows),
+				...(isWindows ? elementProps(true) : pointOrElementProps(false)),
 				direction: { type: "string", enum: ["up", "down", "left", "right"] },
-				amount: { type: "number", description: "Scroll amount / lines." },
-				delta_x: { type: "number" },
-				delta_y: { type: "number" },
+				...(isWindows
+					? {
+							amount: { type: "integer", minimum: 1, maximum: 50 },
+							by: { type: "string", enum: ["line", "page"] },
+						}
+					: {
+							amount: { type: "number", description: "Scroll amount / lines." },
+							delta_x: { type: "number" },
+							delta_y: { type: "number" },
+						}),
 			},
+			...(isWindows ? { required: ["direction"] } : {}),
 		},
 	}),
 	type_text: (isWindows) => ({
@@ -325,10 +343,12 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...pointOrElementProps(isWindows),
+				...(isWindows ? elementProps(true) : pointOrElementProps(false)),
 				text: { type: "string", description: "Text to insert." },
-				clear_first: { type: "boolean", description: "Clear existing field text before typing." },
-				delay_ms: { type: "integer", minimum: 0, maximum: 500 },
+				...(isWindows
+					? { literal: { type: "boolean", description: "Type the text exactly as given." } }
+					: { clear_first: { type: "boolean", description: "Clear existing field text before typing." } }),
+				delay_ms: { type: "integer", minimum: 0, maximum: isWindows ? 200 : 500 },
 			},
 			required: ["text"],
 		},
@@ -341,7 +361,7 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			properties: {
 				...WINDOW_TARGET_PROPS,
 				element_token: { type: "string", description: "Target element token '<snapshot_id>:N'." },
-				value: { type: ["string", "number", "boolean"], description: "New value to assign." },
+				value: { type: isWindows ? "string" : ["string", "number", "boolean"], description: "New value to assign." },
 				...deliveryProps(isWindows),
 			},
 			required: ["element_token", "value"],

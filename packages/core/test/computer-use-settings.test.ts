@@ -64,7 +64,7 @@ describe("computer-use settings and types", () => {
 	});
 
 	it("updates sub-capabilities and computes active driver tools", () => {
-		expect(activeComputerUseDriverTools(DEFAULT_COMPUTER_USE_CAPABILITIES)).toEqual([
+		expect(activeComputerUseDriverTools(DEFAULT_COMPUTER_USE_CAPABILITIES, "darwin")).toEqual([
 			...COMPUTER_USE_BASE_TOOLS,
 			"bring_to_front",
 		]);
@@ -80,7 +80,7 @@ describe("computer-use settings and types", () => {
 			allowClipboard: true,
 			allowRecording: true,
 		});
-		expect(activeComputerUseDriverTools(state.capabilities)).toEqual([
+		expect(activeComputerUseDriverTools(state.capabilities, "darwin")).toEqual([
 			...COMPUTER_USE_BASE_TOOLS.filter((tool) => tool !== "run_script"),
 			"clipboard_read",
 			"clipboard_write",

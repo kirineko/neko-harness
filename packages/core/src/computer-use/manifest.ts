@@ -11,7 +11,9 @@ export type ControlManifestInput = {
 };
 
 export function buildControlCapabilityManifest(input: ControlManifestInput): string {
-	const controlTools = activeComputerUseDriverTools(input.capabilities).filter((tool) => tool !== "list_apps");
+	const controlTools = activeComputerUseDriverTools(input.capabilities, input.platform).filter(
+		(tool) => tool !== "list_apps",
+	);
 	const ids = input.allowedAppIds
 		.filter((id) => typeof id === "string")
 		.map((id) => id.trim())

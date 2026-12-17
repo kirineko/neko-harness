@@ -101,12 +101,13 @@ export class ComputerUseAppCatalog {
 	}
 
 	invalidate(): void {
+		this.#inflight = null;
 		this.#cachedRaw = null;
 		this.#cachedAt = 0;
 	}
 
 	async runningPids(executable: string, authorized: Iterable<string>, signal?: AbortSignal): Promise<number[]> {
-		return runningPidsForExecutable(await this.#loadRaw(signal), executable, authorized);
+		return runningPidsForExecutable(await this.#loadRaw(signal, 1500), executable, authorized);
 	}
 
 	async list(input: {
@@ -164,12 +165,12 @@ export class ComputerUseAppCatalog {
 		};
 	}
 
-	async #loadRaw(signal?: AbortSignal): Promise<RawDriverApp[]> {
+	async #loadRaw(signal?: AbortSignal, maxAgeMs = this.#ttlMs): Promise<RawDriverApp[]> {
 		if (signal?.aborted) {
 			throw signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
 		}
 		const now = this.#now();
-		if (this.#cachedRaw && now - this.#cachedAt < this.#ttlMs) {
+		if (this.#cachedRaw && now - this.#cachedAt < Math.min(maxAgeMs, this.#ttlMs)) {
 			return this.#cachedRaw;
 		}
 		let shared = this.#inflight;
@@ -186,8 +187,10 @@ export class ComputerUseAppCatalog {
 						throw new Error(errText || "Failed to list applications via Cua Driver.");
 					}
 					const parsed = parseRawAppsFromDriverResult(res);
-					this.#cachedRaw = parsed;
-					this.#cachedAt = this.#now();
+					if (this.#inflight === promise) {
+						this.#cachedRaw = parsed;
+						this.#cachedAt = this.#now();
+					}
 					return parsed;
 				})
 				.finally(() => {

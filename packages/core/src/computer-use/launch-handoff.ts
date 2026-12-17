@@ -1,4 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { CallToolResult } from "@earendil-works/pi-mcp";
+import { normalizeAppId, WINDOWS_WEB_BROWSERS, windowsExeBasename } from "./apps.ts";
 import type { ComputerUseAppCatalog } from "./catalog.ts";
 import type { ActiveControlHandle } from "./driver-runtime.ts";
 
@@ -25,16 +27,27 @@ async function readWindows(
 	pid: number,
 	signal?: AbortSignal,
 ): Promise<AppWindow[] | null> {
-	signal?.throwIfAborted();
-	try {
-		const res = await handle.callTool("list_windows", { pid }, signal ? { signal } : {});
+	const waits = [100, 300];
+	for (let attempt = 0; ; attempt++) {
+		const wait = waits[attempt];
 		signal?.throwIfAborted();
-		return res.isError ? null : windowsFromStructured(res.structuredContent);
-	} catch (err) {
-		signal?.throwIfAborted();
-		// A process can exit between list_apps and list_windows. Don't lose other verified windows.
-		if (err instanceof Error && err.name === "AbortError") throw err;
-		return null;
+		try {
+			const res = await handle.callTool("list_windows", { pid }, signal ? { signal } : {});
+			signal?.throwIfAborted();
+			if (res.isError) {
+				const detail = res.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+				throw new Error(detail || "Window inspection refused.");
+			}
+			const windows = windowsFromStructured(res.structuredContent);
+			if (windows.length || wait === undefined) return windows;
+		} catch (err) {
+			signal?.throwIfAborted();
+			if (!(err instanceof Error) || err.name === "AbortError") throw err;
+			if (/denied|refused|outside.*manifest|not authorized/i.test(err.message)) throw err;
+			if (/process (?:has )?exited|no such process|process_not_found/i.test(err.message)) return null;
+			if (wait === undefined || !/timeout|timed out|ETIMEDOUT/i.test(err.message)) throw err;
+		}
+		await delay(wait, undefined, { signal });
 	}
 }
 
@@ -51,6 +64,32 @@ function attachedResult(owners: WindowOwner[]): CallToolResult {
 	};
 }
 
+const browserNames = new Set<string>(WINDOWS_WEB_BROWSERS);
+
+// Windows CUA launches the target first, then opens each URL via the system default browser.
+// Pass web URLs directly to the requested browser so it can route them to its existing instance.
+function browserLaunchArgs(executable: string, args: Record<string, unknown>): Record<string, unknown> | null {
+	const { urls, ...rest } = args;
+	if (
+		!Array.isArray(urls) ||
+		!urls.length ||
+		!browserNames.has(windowsExeBasename(normalizeAppId(executable, "win32")))
+	) {
+		return null;
+	}
+	if (!urls.some((url) => typeof url === "string" && /^https?:/i.test(url.trim()))) return null;
+	const targets = urls.map((value) => {
+		const url = typeof value === "string" ? URL.parse(value) : null;
+		if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
+			throw new Error("Pass valid HTTP(S) browser URLs separately from files or other protocols.");
+		}
+		// The driver joins arguments with spaces. Keep each URL a single Windows command-line argument.
+		return url.href.replaceAll('"', "%22");
+	});
+	const extra = Array.isArray(args.additional_arguments) ? args.additional_arguments : [];
+	return { ...rest, additional_arguments: [...extra, ...targets] };
+}
+
 export async function launchWindowsDesktop(
 	handle: ActiveControlHandle,
 	catalog: ComputerUseAppCatalog,
@@ -59,18 +98,31 @@ export async function launchWindowsDesktop(
 	args: Record<string, unknown>,
 	signal?: AbortSignal,
 ): Promise<{ result: CallToolResult; owners: WindowOwner[] }> {
-	const attach =
+	const allowHandoff =
 		!args.creates_new_application_instance &&
-		!(Array.isArray(args.urls) && args.urls.length) &&
 		!(Array.isArray(args.additional_arguments) && args.additional_arguments.length);
+	const attach = allowHandoff && !(Array.isArray(args.urls) && args.urls.length);
 	const findExisting = async (excludePid?: number) => {
 		const owners: WindowOwner[] = [];
+		let failure: unknown;
+		let waiting = false;
 		const pids = await catalog.runningPids(executable, authorized.keys(), signal);
 		for (const pid of pids) {
 			if (pid === excludePid) continue;
-			const windows = await readWindows(handle, pid, signal);
-			if (windows?.length) owners.push({ pid, windows });
+			try {
+				const windows = await readWindows(handle, pid, signal);
+				if (windows?.length) owners.push({ pid, windows });
+				else if (windows) waiting = true;
+			} catch (err) {
+				signal?.throwIfAborted();
+				if (err instanceof Error && err.name === "AbortError") throw err;
+				failure ??= err;
+			}
 			if (owners.length === MAX_WINDOW_OWNERS) break;
+		}
+		if (!owners.length && failure) throw failure;
+		if (!owners.length && waiting && excludePid === undefined) {
+			throw new Error("Application is running but has no verified window yet. Do not launch again.");
 		}
 		return owners;
 	};
@@ -80,7 +132,8 @@ export async function launchWindowsDesktop(
 	}
 
 	signal?.throwIfAborted();
-	const result = await handle.callTool("launch_app", args, signal ? { signal } : {});
+	const launchArgs = browserLaunchArgs(executable, args);
+	const result = await handle.callTool("launch_app", launchArgs ?? args, signal ? { signal } : {});
 	if (result.isError) return { result, owners: [] };
 	catalog.invalidate();
 	const pid = (result.structuredContent as { pid?: unknown } | undefined)?.pid;
@@ -96,9 +149,18 @@ export async function launchWindowsDesktop(
 		const owners = [{ pid, windows: current }];
 		return { result: attachedResult(owners), owners };
 	}
-	if (current === null && attach) {
+	// A browser may hand the URL to its running instance and exit before we can inspect it.
+	if (allowHandoff && ((current === null && attach) || launchArgs)) {
 		const owners = await findExisting(pid);
-		if (owners.length) return { result: attachedResult(owners), owners };
+		if (owners.length) {
+			const attached = attachedResult(owners);
+			if (launchArgs)
+				attached.content.push({
+					type: "text",
+					text: "Verify the requested page in the returned windows before acting. Do not resend the URL.",
+				});
+			return { result: attached, owners };
+		}
 	}
 	const text =
 		current === null

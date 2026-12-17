@@ -96,6 +96,53 @@ function annotateDriverResult(
 	};
 }
 
+// Batch steps have an open schema. Apply the same Windows constraints before dispatching either form.
+export function adaptWindowsAction(tool: string, args: Record<string, unknown>): void {
+	if (tool === "move_cursor") {
+		throw new Error(
+			"Windows move_cursor only animates an overlay. Inspect the authorized window with get_window_state instead.",
+		);
+	}
+	if (tool === "scroll") {
+		if (args.by !== undefined && args.by !== "line" && args.by !== "page")
+			throw new Error("Windows scroll by must be line or page.");
+		if (
+			typeof args.direction !== "string" ||
+			!["up", "down", "left", "right"].includes(args.direction) ||
+			"delta_x" in args ||
+			"delta_y" in args
+		) {
+			throw new Error("Windows scroll requires direction (up, down, left or right) and optional amount.");
+		}
+		const amount = args.amount;
+		if (
+			amount !== undefined &&
+			(typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || amount > 50)
+		) {
+			throw new Error("Windows scroll amount must be an integer from 1 to 50.");
+		}
+	}
+	if (["scroll", "type_text"].includes(tool) && ("from_zoom" in args || "modifiers" in args || "modifier" in args)) {
+		throw new Error("Windows scroll and type_text require window coordinates or an element token without modifiers.");
+	}
+	if (tool === "type_text") {
+		if ("clear_first" in args)
+			throw new Error(
+				"Windows type_text does not clear fields. Use set_value on an editable element to replace its value.",
+			);
+		const delay = args.delay_ms;
+		if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 200)) {
+			throw new Error("Windows type_text delay_ms must be an integer from 0 to 200.");
+		}
+	}
+	if (tool === "double_click" && ("modifier" in args || "modifiers" in args))
+		throw new Error("Windows double_click ignores modifiers.");
+	if (["click", "right_click", "drag"].includes(tool) && args.modifiers !== undefined) {
+		args.modifier = args.modifiers;
+		delete args.modifiers;
+	}
+}
+
 function rejectForbiddenTargetFields(args: Record<string, unknown>, allowForeground: boolean): void {
 	if (args.scope === "desktop") {
 		throw new Error("Desktop-wide scope is disabled in Neko Computer Use; target an authorized application window.");
@@ -126,10 +173,10 @@ export function createComputerUseExtension(options: {
 	const namespace: ToolNamespace = {
 		name: COMPUTER_USE_NAMESPACE,
 		description:
-			"Experimental native GUI desktop automation: inspect windows, click/type/menu/drag in the background, batch steps with run_steps, or script flows with run_script inside user-authorized apps.",
+			"Experimental native GUI desktop automation: inspect windows, click/type/drag in the background, batch steps with run_steps, or script flows with run_script inside user-authorized apps.",
 	};
 
-	const activeTools = activeComputerUseDriverTools(controller.capabilities);
+	const activeTools = activeComputerUseDriverTools(controller.capabilities, controller.hostPlatform);
 	const tools: ToolRegistration[] = activeTools.map((driverTool) =>
 		buildToolRegistration(driverTool, namespace, controller, modelSupportsImages, assertAuthorized),
 	);
@@ -194,10 +241,14 @@ function buildToolRegistration(
 			const args = { ...((rawArgs as Record<string, unknown> | undefined) ?? {}) };
 			const caps = controller.capabilities;
 			rejectForbiddenTargetFields(args, caps.allowForeground);
+			if (platform === "win32") adaptWindowsAction(driverTool, args);
 
 			// 3. Sub-capability enforcement
-			if (driverTool === "bring_to_front" && !caps.allowForeground) {
-				throw new Error("Foreground activation (cua__bring_to_front) is disabled in /settings/computer-use.");
+			if (
+				!caps.allowForeground &&
+				(driverTool === "bring_to_front" || (platform === "win32" && driverTool === "invoke_menu"))
+			) {
+				throw new Error(`Foreground activation (${registeredName}) is disabled in /settings/computer-use.`);
 			}
 			if ((driverTool === "clipboard_read" || driverTool === "clipboard_write") && !caps.allowClipboard) {
 				throw new Error("Clipboard access is disabled in /settings/computer-use.");
@@ -484,6 +535,7 @@ function buildToolRegistration(
 						throw new Error(`steps[${idx}] uses unsupported batch tool "${subTool}".`);
 					}
 					rejectForbiddenTargetFields(subArgs, caps.allowForeground);
+					if (platform === "win32") adaptWindowsAction(subTool, subArgs);
 
 					if (typeof subArgs.app === "string" && subArgs.app.trim()) {
 						const appCandidate = subArgs.app.trim();

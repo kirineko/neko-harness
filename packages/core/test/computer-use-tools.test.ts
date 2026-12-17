@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
+import { adaptWindowsAction } from "../src/computer-use/extension.ts";
 import {
 	COMPUTER_USE_ALL_TOOLS,
 	COMPUTER_USE_BASE_TOOLS,
@@ -88,6 +89,21 @@ async function toolResults(runtime: NekoRuntime) {
 }
 
 describe("Computer Use managed cua__* extension and tools", () => {
+	it("adapts pointer modifiers without changing keyboard modifiers and validates Windows steps", () => {
+		expect(() => adaptWindowsAction("move_cursor", { x: 10, y: 20 })).toThrow("overlay");
+		for (const tool of ["click", "right_click", "drag", "press_key"]) {
+			const args = { modifiers: ["shift"] };
+			adaptWindowsAction(tool, args);
+			expect(args).toEqual(tool === "press_key" ? { modifiers: ["shift"] } : { modifier: ["shift"] });
+		}
+		for (const args of [{ delta_y: 5 }, { direction: "down", amount: 51 }, { direction: "left", amount: 1.5 }]) {
+			expect(() => adaptWindowsAction("scroll", args)).toThrow("Windows scroll");
+		}
+		expect(() => adaptWindowsAction("type_text", { clear_first: true })).toThrow("set_value");
+		expect(() => adaptWindowsAction("type_text", { delay_ms: 201 })).toThrow("delay_ms");
+		expect(() => adaptWindowsAction("type_text", { literal: true, delay_ms: 200 })).not.toThrow();
+	});
+
 	it.each(["darwin", "win32"] as const)("only exposes %s desktop guidance and input fields", async (platform) => {
 		const dir = makeDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
@@ -114,6 +130,11 @@ describe("Computer Use managed cua__* extension and tools", () => {
 			const tools = agent.callable.filter((t) => t.name.startsWith("cua__"));
 			const launch = tools.find((t) => t.name === "cua__launch_app")!;
 			const click = tools.find((t) => t.name === "cua__click")!;
+			expect(tools.some((t) => t.name === "cua__move_cursor")).toBe(mac);
+			const scroll = tools.find((t) => t.name === "cua__scroll")!.parameters;
+			const typeText = tools.find((t) => t.name === "cua__type_text")!.parameters;
+			expect(typeText).toHaveProperty("properties.delay_ms.maximum", mac ? 500 : 200);
+			expect(typeText).toHaveProperty(mac ? "properties.clear_first" : "properties.literal");
 			expect(launch.parameters).toHaveProperty("properties.app_name");
 			expect(click.parameters).toHaveProperty("properties.delivery_mode");
 			await runtime.waitAnswer(await runtime.submit("inspect available tools"));
@@ -131,6 +152,14 @@ describe("Computer Use managed cua__* extension and tools", () => {
 				expect(launch.parameters).toHaveProperty("properties.executable");
 				expect(launch.parameters).toHaveProperty("properties.aumid");
 				expect(rule).toContain("aumid");
+				expect(rule).toContain("background_unavailable");
+				expect(scroll).toHaveProperty("required", ["direction"]);
+				expect(scroll).toHaveProperty("properties.amount.maximum", 50);
+				expect(scroll).not.toHaveProperty("properties.delta_x");
+				expect(typeText).not.toHaveProperty("properties.clear_first");
+				await runtime.computerUse.setCapabilities({ allowForeground: false });
+				const backgroundAgent = await runtime.conversation.agent(runtime.context);
+				expect(backgroundAgent.callable.map((t) => t.name)).not.toContain("cua__invoke_menu");
 				expect(rule).toContain("PowerShell");
 				expect(guidance).not.toMatch(/macOS|bundle_id|post_action_wait/i);
 			}
@@ -404,10 +433,15 @@ describe("Computer Use managed cua__* extension and tools", () => {
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
 		const callLog = join(dir, "calls.jsonl");
 		const calcPath = "C:\\Windows\\System32\\calc.exe";
+		const edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+		const url = "https://example.test/path?q=1&lang=zh";
 		const faux = makeDualFauxProvider();
 		faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxToolCall("cua__launch_app", { executable: calcPath, app_name: "Calculator" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage([fauxToolCall("cua__launch_app", { executable: edge, urls: [url] })], {
 				stopReason: "toolUse",
 			}),
 			fauxAssistantMessage("launched"),
@@ -429,12 +463,16 @@ describe("Computer Use managed cua__* extension and tools", () => {
 			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
 			await runtime.computerUse.addAlwaysAllowedApp(calcPath, "Calculator");
 
-			await runtime.waitAnswer(await runtime.submit("open calculator"));
-			const launch = (await toolResults(runtime)).find((r) => r.toolName === "cua__launch_app")!;
-			expect(launch.isError).toBe(false);
+			runtime.computerUse.allowAppOnce(runtime.conversation.id, edge, "Edge");
+			await runtime.waitAnswer(await runtime.submit("open calculator and visit a website in Edge"));
+			const results = (await toolResults(runtime)).filter((r) => r.toolName === "cua__launch_app");
+			expect(results.map((r) => r.isError)).toEqual([false, false]);
 
 			const launches = readCuaCalls(callLog).filter((call) => call.tool === "launch_app");
-			expect(launches.map((call) => call.args)).toEqual([{ path: calcPath }]);
+			expect(launches.map((call) => call.args)).toEqual([
+				{ path: calcPath },
+				{ path: edge, additional_arguments: [url] },
+			]);
 		} finally {
 			await runtime.close();
 		}
@@ -451,11 +489,15 @@ describe("Computer Use managed cua__* extension and tools", () => {
 const apps = (await tools.cua__list_apps({})).apps;
 const chrome = await tools.cua__launch_app({executable:apps.find(a=>a.name==="Google Chrome").displayId});
 const browser = await tools.cua__get_window_state({window_id:chrome.structuredContent.windows[0].window_id, include_screenshot:false});
+const window_id=chrome.structuredContent.windows[0].window_id;
+await tools.cua__click({window_id,x:1,y:2,modifiers:["ctrl"],delivery_mode:"foreground"});
+await tools.cua__run_steps({window_id,steps:[{right_click:{x:3,y:4,modifiers:["shift"],delivery_mode:"foreground"}}]});
 const calc = await tools.cua__launch_app({aumid:apps.find(a=>a.name==="Calculator").displayId});
 const {pid,windows}=calc.structuredContent;
 const state = await tools.cua__get_window_state({window_id:windows[0].window_id, include_screenshot:false});
 let rejected=0;
 try { await tools.cua__list_windows({pid}); } catch { rejected++; }
+try { await tools.cua__run_steps({window_id,steps:[{click:{x:7,y:8}},{tool:"scroll",args:{delta_y:50}}]}); } catch { rejected++; }
 try { await tools.cua__get_window_state({pid,window_id:123}); } catch { rejected++; }
 return JSON.stringify({chrome:browser.structuredContent.pid,calc:state.structuredContent.window_id,rejected});`;
 		faux.setResponses([
@@ -482,9 +524,13 @@ return JSON.stringify({chrome:browser.structuredContent.pid,calc:state.structure
 			await runtime.waitAnswer(await runtime.submit("inspect browser and calculator"));
 			const cm = (await toolResults(runtime)).find((r) => r.toolName === "codemode")!;
 			expect(cm.content).toContainEqual(
-				expect.objectContaining({ text: expect.stringContaining('"chrome":4150,"calc":1116086,"rejected":2') }),
+				expect.objectContaining({ text: expect.stringContaining('"chrome":4150,"calc":1116086,"rejected":3') }),
 			);
 			const calls = readCuaCalls(callLog);
+			expect(calls.filter((c) => c.tool === "click" || c.tool === "right_click").map((c) => c.args)).toMatchObject([
+				{ x: 1, y: 2, modifier: ["ctrl"] },
+				{ x: 3, y: 4, modifier: ["shift"] },
+			]);
 			expect(calls.filter((c) => c.tool === "launch_app").map((c) => c.args)).toEqual([{ aumid }]);
 			expect(calls.filter((c) => c.tool === "list_windows").map((c) => c.args)).toEqual([{ pid: 4150 }]);
 			c.registerLaunchedApp("Example.StoreApp_8wekyb3d8bbwe!App", "Other", 20588, [77]);

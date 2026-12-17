@@ -251,10 +251,17 @@ export function isRunScriptAllowed(capabilities: ComputerUseCapabilities): boole
 	return capabilities.allowForeground && !capabilities.allowRecording;
 }
 
-export function activeComputerUseDriverTools(capabilities: ComputerUseCapabilities): ComputerUseDriverToolName[] {
-	const base = isRunScriptAllowed(capabilities)
-		? [...COMPUTER_USE_BASE_TOOLS]
-		: COMPUTER_USE_BASE_TOOLS.filter((tool) => tool !== "run_script");
+export function activeComputerUseDriverTools(
+	capabilities: ComputerUseCapabilities,
+	platform: NodeJS.Platform = process.platform,
+): ComputerUseDriverToolName[] {
+	const base = COMPUTER_USE_BASE_TOOLS.filter((tool) => {
+		// Windows moves a screen-space overlay only. It cannot hover at window screenshot coordinates.
+		if (platform === "win32" && tool === "move_cursor") return false;
+		if (tool === "run_script") return isRunScriptAllowed(capabilities);
+		if (platform === "win32" && tool === "invoke_menu") return capabilities.allowForeground;
+		return true;
+	});
 	return [
 		...base,
 		...(capabilities.allowForeground ? COMPUTER_USE_FOREGROUND_TOOLS : []),

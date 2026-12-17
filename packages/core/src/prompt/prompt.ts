@@ -66,6 +66,12 @@ function computerUseRule(platform: NodeJS.Platform): string {
 	return [
 		"Use `cua__*` for native desktop interaction.",
 		`Discover IDs with \`cua__list_apps\`, attach once with \`cua__launch_app\` (${target}).`,
+		...(platform === "win32"
+			? [
+					"For a website, include HTTP(S) urls in the first browser launch and verify the page before acting. Do not relaunch an empty or loading window.",
+					"On background_unavailable (e.g. Chromium or an occluded window), retry only the refused action with foreground delivery if enabled and authorized. Otherwise stop. Verify uncertain effects before repeating input.",
+				]
+			: []),
 		"Inspect the intended window with `cua__get_window_state` before acting.",
 		"Prefer background `cua__click` with an `element_token` over pixels or global shortcuts.",
 		'Verify changes with `since: "latest"` or `cua__verify_state`; batch known actions with `cua__run_steps`, use `cua__run_script` for loops when available, and `cua__zoom` for dense UI.',
