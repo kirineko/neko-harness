@@ -8,13 +8,22 @@ export type CuratedCuaToolSpec = {
 const WINDOW_TARGET_PROPS = {
 	window_id: {
 		type: "integer",
+		minimum: 1,
 		description: "Target window ID from cua__launch_app or cua__list_windows.",
 	},
 	pid: {
 		type: "integer",
+		minimum: 1,
 		description: "Optional process ID (auto-filled when window_id or element_token is already known).",
 	},
 } as const;
+
+const postActionWait = {
+	type: "string",
+	enum: ["default", "none"],
+	description:
+		"Skip the action watch with none only when immediately checking state. Keep default for dialogs and navigation.",
+};
 
 const deliveryProps = (isWindows: boolean) => ({
 	delivery_mode: {
@@ -23,15 +32,7 @@ const deliveryProps = (isWindows: boolean) => ({
 		description:
 			"Default 'background' (preserves user focus and real pointer). Use 'foreground' only when background input is refused or ignored and foreground control is enabled.",
 	},
-	...(isWindows
-		? {}
-		: {
-				post_action_wait: {
-					type: "string",
-					enum: ["default", "none"],
-					description: "Pass 'none' to skip the post-action window watch when you immediately re-read state.",
-				},
-			}),
+	...(isWindows ? {} : { post_action_wait: postActionWait }),
 });
 
 const elementProps = (isWindows: boolean) => ({
@@ -53,12 +54,16 @@ const elementProps = (isWindows: boolean) => ({
 	...deliveryProps(isWindows),
 });
 
-const pointOrElementProps = (isWindows: boolean) => ({
+const pointOrElementProps = (isWindows: boolean, zoom = true) => ({
 	...elementProps(isWindows),
-	from_zoom: {
-		type: "boolean",
-		description: "Set true when (x, y) come from the most recent cua__zoom crop of this window.",
-	},
+	...(zoom
+		? {
+				from_zoom: {
+					type: "boolean",
+					description: "Set true when (x, y) come from the most recent cua__zoom crop of this window.",
+				},
+			}
+		: {}),
 	modifiers: {
 		type: "array",
 		items: { type: "string" },
@@ -226,7 +231,7 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 	},
 	zoom: {
 		description:
-			"Capture a high-detail cropped JPEG of region (x1, y1)–(x2, y2) in window screenshot coordinates. Follow-up click/type_text calls can pass from_zoom:true.",
+			"Capture a high-detail cropped JPEG of region (x1, y1)–(x2, y2) in window screenshot coordinates. Use from_zoom:true only on follow-up actions that declare it.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
@@ -247,12 +252,29 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			additionalProperties: false,
 			properties: {
 				...WINDOW_TARGET_PROPS,
+				timeout_ms: {
+					type: "integer",
+					minimum: 0,
+					maximum: 10000,
+					description: "Wait up to this many milliseconds (default 5000). Zero checks once.",
+				},
+				stable_samples: {
+					type: "integer",
+					minimum: 1,
+					maximum: 5,
+					description: "Consecutive successful samples (default 2).",
+				},
+				include_screenshot: {
+					type: "boolean",
+					description: "Request final visual evidence for an image-capable model.",
+				},
 				expect: {
 					type: "array",
 					minItems: 1,
 					maxItems: 8,
 					items: { type: "object", additionalProperties: true },
-					description: "Predicates combined with logical AND.",
+					description:
+						'All predicates must hold. Example {"element":{"selector":{"label_contains":"Save"},"enabled":true}}.',
 				},
 			},
 			required: ["window_id", "expect"],
@@ -271,7 +293,7 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: isWindows ? { ...elementProps(true), from_zoom: { type: "boolean" } } : pointOrElementProps(false),
+			properties: { ...elementProps(isWindows), from_zoom: { type: "boolean" } },
 		},
 	}),
 	right_click: (isWindows) => ({
@@ -279,10 +301,10 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: pointOrElementProps(isWindows),
+			properties: pointOrElementProps(isWindows, isWindows),
 		},
 	}),
-	move_cursor: (isWindows) => ({
+	move_cursor: {
 		description:
 			"Hover the virtual agent cursor at window-local (x, y) in an authorized window without moving the real pointer.",
 		inputSchema: {
@@ -292,11 +314,10 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 				...WINDOW_TARGET_PROPS,
 				x: { type: "number", description: "Window-local X pixel coordinate." },
 				y: { type: "number", description: "Window-local Y pixel coordinate." },
-				...deliveryProps(isWindows),
 			},
 			required: ["window_id", "x", "y"],
 		},
-	}),
+	},
 	drag: (isWindows) => ({
 		description: "Press-drag-release from (from_x, from_y) to (to_x, to_y) in window-local screenshot pixels.",
 		inputSchema: {
@@ -320,20 +341,12 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...(isWindows ? elementProps(true) : pointOrElementProps(false)),
+				...elementProps(isWindows),
 				direction: { type: "string", enum: ["up", "down", "left", "right"] },
-				...(isWindows
-					? {
-							amount: { type: "integer", minimum: 1, maximum: 50 },
-							by: { type: "string", enum: ["line", "page"] },
-						}
-					: {
-							amount: { type: "number", description: "Scroll amount / lines." },
-							delta_x: { type: "number" },
-							delta_y: { type: "number" },
-						}),
+				amount: { type: "integer", minimum: 1, maximum: 50 },
+				by: { type: "string", enum: ["line", "page"] },
 			},
-			...(isWindows ? { required: ["direction"] } : {}),
+			required: ["direction"],
 		},
 	}),
 	type_text: (isWindows) => ({
@@ -343,12 +356,13 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...(isWindows ? elementProps(true) : pointOrElementProps(false)),
+				...elementProps(isWindows),
 				text: { type: "string", description: "Text to insert." },
-				...(isWindows
-					? { literal: { type: "boolean", description: "Type the text exactly as given." } }
-					: { clear_first: { type: "boolean", description: "Clear existing field text before typing." } }),
-				delay_ms: { type: "integer", minimum: 0, maximum: isWindows ? 200 : 500 },
+				literal: { type: "boolean", description: "Type the text exactly as given." },
+				...(!isWindows
+					? { from_zoom: { type: "boolean", description: "Coordinates refer to the last zoom crop." } }
+					: {}),
+				delay_ms: { type: "integer", minimum: 0, maximum: 200 },
 			},
 			required: ["text"],
 		},
@@ -361,8 +375,11 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 			properties: {
 				...WINDOW_TARGET_PROPS,
 				element_token: { type: "string", description: "Target element token '<snapshot_id>:N'." },
-				value: { type: isWindows ? "string" : ["string", "number", "boolean"], description: "New value to assign." },
-				...deliveryProps(isWindows),
+				value: {
+					type: isWindows ? "string" : ["string", "number", "boolean"],
+					description: "Text to assign. Use click for checkboxes.",
+				},
+				...(isWindows ? deliveryProps(true) : { post_action_wait: postActionWait }),
 			},
 			required: ["element_token", "value"],
 		},
@@ -420,7 +437,8 @@ const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec 
 		},
 	},
 	set_window_frame: {
-		description: "Move and/or resize an authorized top-level window and verify the resulting geometry.",
+		description:
+			"Move or resize an authorized window in list_windows desktop coordinates. Supply at least one position or size field.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,

@@ -26,6 +26,7 @@ async function readWindows(
 	handle: ActiveControlHandle,
 	pid: number,
 	signal?: AbortSignal,
+	requireOwner = false,
 ): Promise<AppWindow[] | null> {
 	const waits = [100, 300];
 	for (let attempt = 0; ; attempt++) {
@@ -38,7 +39,11 @@ async function readWindows(
 				const detail = res.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
 				throw new Error(detail || "Window inspection refused.");
 			}
-			const windows = windowsFromStructured(res.structuredContent);
+			const records = (res.structuredContent as { windows?: unknown } | undefined)?.windows;
+			const windows =
+				requireOwner && Array.isArray(records)
+					? windowsFromStructured({ windows: records.filter((w) => w?.pid === pid) })
+					: windowsFromStructured(res.structuredContent);
 			if (windows.length || wait === undefined) return windows;
 		} catch (err) {
 			signal?.throwIfAborted();
@@ -49,6 +54,38 @@ async function readWindows(
 		}
 		await delay(wait, undefined, { signal });
 	}
+}
+
+// Only poll when Launch Services confirmed a running process without a ready window.
+export async function refreshMacLaunch(
+	handle: ActiveControlHandle,
+	result: CallToolResult,
+	signal?: AbortSignal,
+): Promise<CallToolResult> {
+	const sc = result.structuredContent as
+		| { pid?: number; launch_state?: { process_running?: boolean; window_ready?: boolean } }
+		| undefined;
+	const state = sc?.launch_state;
+	if (
+		result.isError ||
+		!state ||
+		state.process_running !== true ||
+		state.window_ready !== false ||
+		windowsFromStructured(sc).length
+	)
+		return result;
+	const pid = sc?.pid;
+	if (!pid || !Number.isSafeInteger(pid) || pid < 1) throw new Error("No valid launch PID. Stop without relaunching.");
+	const windows = await readWindows(handle, pid, signal, true);
+	if (!windows) throw new Error("Launched process exited. Stop without relaunching.");
+	const message = windows.length
+		? windows.map((w) => `- ${JSON.stringify(w.title)} [window_id: ${w.window_id}]`).join("\n")
+		: `No window yet. Refresh with cua__list_windows({pid:${pid}}). Do not relaunch.`;
+	return {
+		...result,
+		content: [...result.content, { type: "text", text: message }],
+		structuredContent: { ...sc, windows, launch_state: { ...state, window_ready: windows.length > 0 } },
+	};
 }
 
 function attachedResult(owners: WindowOwner[]): CallToolResult {

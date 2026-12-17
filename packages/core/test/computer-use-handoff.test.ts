@@ -1,7 +1,8 @@
 import type { CallToolResult } from "@earendil-works/pi-mcp";
 import { describe, expect, it } from "vitest";
+import { completeMacFrame } from "../src/computer-use/action-args.ts";
 import { ComputerUseAppCatalog } from "../src/computer-use/catalog.ts";
-import { launchWindowsDesktop, windowsFromStructured } from "../src/computer-use/launch-handoff.ts";
+import { launchWindowsDesktop, refreshMacLaunch, windowsFromStructured } from "../src/computer-use/launch-handoff.ts";
 import { buildControlCapabilityManifest } from "../src/computer-use/manifest.ts";
 import { activeComputerUseDriverTools, DEFAULT_COMPUTER_USE_CAPABILITIES } from "../src/computer-use/types.ts";
 
@@ -229,5 +230,61 @@ describe("Windows desktop attachment", () => {
 				windows: [null, { window_id: -1 }, { window_id: "x" }, { window_id: 1.2 }, { window_id: 7 }],
 			}),
 		).toEqual([{ window_id: 7, title: "" }]);
+	});
+});
+
+describe("macOS authorized windows", () => {
+	const pending = {
+		content: [],
+		structuredContent: {
+			pid: 42,
+			bundle_id: "com.example.Test",
+			windows: [],
+			launch_state: { requested: true, process_running: true, window_ready: false },
+		},
+	};
+	const bounds = { x: -1200, y: 70, width: 850, height: 600 };
+	const visible = {
+		content: [],
+		structuredContent: {
+			windows: [
+				{ pid: 99, window_id: 1, title: "other" },
+				{ pid: 42, window_id: 2, title: "ready", bounds },
+			],
+		},
+	};
+	it("refreshes only the launched process and keeps launch metadata", async () => {
+		let count = 0;
+		const { handle, calls } = setup([], () => (count++ ? visible : pending));
+		const updated = await refreshMacLaunch(handle, pending);
+		expect(updated.structuredContent).toMatchObject({
+			bundle_id: "com.example.Test",
+			launch_state: { window_ready: true },
+			windows: [{ window_id: 2 }],
+		});
+		expect(await refreshMacLaunch(handle, updated)).toBe(updated);
+		expect(calls).toEqual(["list_windows:42", "list_windows:42"]);
+	});
+	it("does not retry rejected launches or inspect other processes after a denial", async () => {
+		const { handle, calls } = setup([], () => denied);
+		expect(await refreshMacLaunch(handle, denied)).toBe(denied);
+		await expect(refreshMacLaunch(handle, pending)).rejects.toThrow("refused");
+		expect(calls).toEqual(["list_windows:42"]);
+	});
+	it("bounds a slow launch and never starts another instance", async () => {
+		const { handle, calls } = setup([], () => pending);
+		expect((await refreshMacLaunch(handle, pending)).content[0]).toMatchObject({
+			text: expect.stringContaining("Do not relaunch"),
+		});
+		expect(calls).toEqual(Array(3).fill("list_windows:42"));
+	});
+	it("uses only the matching frame and preserves negative desktop coordinates", async () => {
+		const { handle, calls } = setup([], () => visible);
+		const args = { pid: 42, window_id: 2, width: 400 };
+		await completeMacFrame(handle, args);
+		expect(args).toEqual({ pid: 42, window_id: 2, ...bounds, width: 400 });
+		await completeMacFrame(handle, args);
+		expect(calls).toEqual(["list_windows:42"]);
+		await expect(completeMacFrame(handle, { pid: 42, window_id: 1, x: 0 })).rejects.toThrow("Cannot verify");
 	});
 });

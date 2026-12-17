@@ -71,7 +71,10 @@ function computerUseRule(platform: NodeJS.Platform): string {
 					"For a website, include HTTP(S) urls in the first browser launch and verify the page before acting. Do not relaunch an empty or loading window.",
 					"On background_unavailable (e.g. Chromium or an occluded window), retry only the refused action with foreground delivery if enabled and authorized. Otherwise stop. Verify uncertain effects before repeating input.",
 				]
-			: []),
+			: [
+					"Prefer native accessibility controls, set_value for editable text replacement and invoke_menu for menu commands. Confirm focus before typing and verify web input before repeating it.",
+					"Use post_action_wait:none only before an immediate state check. Keep the default for navigation, dialogs and submissions. Use verify_state with timeout_ms for asynchronous changes.",
+				]),
 		"Inspect the intended window with `cua__get_window_state` before acting.",
 		"Prefer background `cua__click` with an `element_token` over pixels or global shortcuts.",
 		'Verify changes with `since: "latest"` or `cua__verify_state`; batch known actions with `cua__run_steps`, use `cua__run_script` for loops when available, and `cua__zoom` for dense UI.',

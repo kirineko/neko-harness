@@ -1,0 +1,401 @@
+{
+  "list_apps": {
+    "required": [],
+    "properties": {
+      "session": {"type":"string"}
+    }
+  },
+  "launch_app": {
+    "required": [],
+    "properties": {
+      "additional_arguments": {"type":"array"},
+      "bundle_id": {"type":"string"},
+      "creates_new_application_instance": {"type":"boolean"},
+      "name": {"type":"string"},
+      "session": {"type":"string"},
+      "urls": {"type":"array"},
+      "webkit_inspector_port": {"type":"integer"}
+    }
+  },
+  "list_windows": {
+    "required": [],
+    "properties": {
+      "app": {"type":"string"},
+      "on_screen_only": {"type":"boolean"},
+      "pid": {"type":"integer"},
+      "session": {"type":"string"}
+    }
+  },
+  "get_guide": {
+    "required": [],
+    "properties": {
+      "session": {"type":"string"},
+      "topic": {"type":"string"}
+    }
+  },
+  "get_window_state": {
+    "required": [
+      "pid",
+      "window_id"
+    ],
+    "properties": {
+      "capture_mode": {"type":"string","enum":["ax","vision"]},
+      "display_only": {"type":"boolean"},
+      "full_output": {"type":"boolean"},
+      "include_accessibility_tree": {"type":"boolean"},
+      "include_screenshot": {"type":"boolean"},
+      "max_depth": {"type":"integer","minimum":1},
+      "max_dimension": {"type":"integer","minimum":1},
+      "max_elements": {"type":"integer","minimum":1},
+      "max_image_dimension": {"type":"integer","minimum":0},
+      "pid": {"type":"integer"},
+      "query": {"type":"string"},
+      "screenshot_format": {"type":"string","enum":["png","jpeg"]},
+      "screenshot_out_file": {"type":"string"},
+      "screenshot_quality": {"type":"integer","minimum":1,"maximum":95},
+      "session": {"type":"string"},
+      "since": {"type":"string"},
+      "timeout_ms": {"type":"integer","minimum":100,"maximum":120000},
+      "tree_format": {"type":"string","enum":["markdown","elements","both"]},
+      "verbose": {"type":"boolean"},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "zoom": {
+    "required": [
+      "window_id",
+      "x1",
+      "y1",
+      "x2",
+      "y2"
+    ],
+    "properties": {
+      "pid": {"type":"integer"},
+      "session": {"type":"string"},
+      "window_id": {"type":"integer"},
+      "x1": {"type":"number"},
+      "x2": {"type":"number"},
+      "y1": {"type":"number"},
+      "y2": {"type":"number"}
+    }
+  },
+  "verify_state": {
+    "required": [
+      "pid",
+      "window_id",
+      "expect"
+    ],
+    "properties": {
+      "expect": {"type":"array"},
+      "include_screenshot": {"type":"boolean"},
+      "pid": {"type":"integer","minimum":1},
+      "session": {"type":"string"},
+      "stable_samples": {"type":"integer","minimum":1,"maximum":5},
+      "timeout_ms": {"type":"integer","minimum":0,"maximum":10000},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "click": {
+    "required": [],
+    "properties": {
+      "action": {"type":"string"},
+      "button": {"type":"string","enum":["left","right","middle"]},
+      "capture_id": {"type":"string"},
+      "count": {"type":"integer"},
+      "debug_image_out": {"type":"string"},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "from_zoom": {"type":"boolean"},
+      "modifier": {"type":"array"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "double_click": {
+    "required": [],
+    "properties": {
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "session": {"type":"string"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "right_click": {
+    "required": [],
+    "properties": {
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "modifier": {"type":"array"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "session": {"type":"string"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "move_cursor": {
+    "required": [
+      "x",
+      "y"
+    ],
+    "properties": {
+      "cursor_id": {"type":"string"},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "drag": {
+    "required": [
+      "from_x",
+      "from_y",
+      "to_x",
+      "to_y"
+    ],
+    "properties": {
+      "button": {"type":"string","enum":["left","right","middle"]},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "duration_ms": {"type":"integer","minimum":0,"maximum":10000},
+      "from_x": {"type":"number"},
+      "from_y": {"type":"number"},
+      "from_zoom": {"type":"boolean"},
+      "modifier": {"type":"array"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "steps": {"type":"integer","minimum":1,"maximum":200},
+      "target": {"type":"object"},
+      "to_x": {"type":"number"},
+      "to_y": {"type":"number"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "scroll": {
+    "required": [
+      "direction"
+    ],
+    "properties": {
+      "amount": {"type":"integer","minimum":1,"maximum":50},
+      "by": {"type":"string","enum":["line","page"]},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "direction": {"type":"string","enum":["up","down","left","right"]},
+      "element_token": {"type":"string"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "type_text": {
+    "required": [
+      "text"
+    ],
+    "properties": {
+      "delay_ms": {"type":"integer","minimum":0,"maximum":200},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "literal": {"type":"boolean"},
+      "locked_input": {"type":"boolean"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "text": {"type":"string"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "set_value": {
+    "required": [
+      "value"
+    ],
+    "properties": {
+      "element_token": {"type":"string"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "session": {"type":"string"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "value": {"type":"string"},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "press_key": {
+    "required": [
+      "key"
+    ],
+    "properties": {
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "key": {"type":"string"},
+      "locked_input": {"type":"boolean"},
+      "modifiers": {"type":"array"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "hotkey": {
+    "required": [
+      "keys"
+    ],
+    "properties": {
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "element_token": {"type":"string"},
+      "keys": {"type":"array"},
+      "pid": {"type":"integer"},
+      "post_action_wait": {"type":"string","enum":["default","none"]},
+      "scope": {"type":"string","enum":["window","desktop"]},
+      "session": {"type":"string"},
+      "target": {"type":"object"},
+      "ui_tree_revision": {"type":"integer","minimum":0},
+      "window_id": {"type":"integer"},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "invoke_menu": {
+    "required": [
+      "pid",
+      "window_id",
+      "path"
+    ],
+    "properties": {
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "path": {"type":"array"},
+      "pid": {"type":"integer","minimum":1},
+      "session": {"type":"string"},
+      "window_id": {"type":"integer","minimum":1}
+    }
+  },
+  "set_window_frame": {
+    "required": [
+      "pid",
+      "window_id",
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "properties": {
+      "height": {"type":"number","minimum":1},
+      "pid": {"type":"integer","minimum":1},
+      "session": {"type":"string"},
+      "width": {"type":"number","minimum":1},
+      "window_id": {"type":"integer","minimum":1},
+      "x": {"type":"number"},
+      "y": {"type":"number"}
+    }
+  },
+  "run_steps": {
+    "required": [
+      "steps"
+    ],
+    "properties": {
+      "app": {"type":"string"},
+      "delay_ms": {"type":"integer","minimum":0,"maximum":2000},
+      "delivery_mode": {"type":"string","enum":["background","foreground"]},
+      "foreground_fallback": {"type":"boolean"},
+      "observe": {"type":"object"},
+      "pid": {"type":"integer"},
+      "session": {"type":"string"},
+      "steps": {"type":"array"},
+      "window": {"type":"string"},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "run_script": {
+    "required": [
+      "script"
+    ],
+    "properties": {
+      "max_calls": {"type":"integer","minimum":1,"maximum":500},
+      "script": {"type":"string"},
+      "session": {"type":"string"},
+      "timeout_ms": {"type":"integer","minimum":100,"maximum":120000}
+    }
+  },
+  "bring_to_front": {
+    "required": [
+      "pid"
+    ],
+    "properties": {
+      "pid": {"type":"integer"},
+      "session": {"type":"string"},
+      "window_id": {"type":"integer"}
+    }
+  },
+  "clipboard_read": {
+    "required": [],
+    "properties": {
+      "include_text": {"type":"boolean"},
+      "session": {"type":"string"}
+    }
+  },
+  "clipboard_write": {
+    "required": [],
+    "properties": {
+      "file_path": {"type":"string"},
+      "image_path": {"type":"string"},
+      "session": {"type":"string"},
+      "text": {"type":"string"}
+    }
+  },
+  "start_recording": {
+    "required": [
+      "output_dir"
+    ],
+    "properties": {
+      "include_accessibility_tree": {"type":"boolean"},
+      "output_dir": {"type":"string"},
+      "record_video": {"type":"boolean"},
+      "redact_values": {"type":"array"},
+      "session": {"type":"string"},
+      "state_timeout_ms": {"type":"integer","minimum":100,"maximum":120000}
+    }
+  },
+  "stop_recording": {
+    "required": [],
+    "properties": {
+      "session": {"type":"string"}
+    }
+  },
+  "get_recording_state": {
+    "required": [],
+    "properties": {
+      "session": {"type":"string"}
+    }
+  }
+}

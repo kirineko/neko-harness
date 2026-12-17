@@ -16,8 +16,9 @@ import { createMcpOutputSaver } from "../mcp-tools.ts";
 import { blockedMcpTool } from "../plan.ts";
 import { PlanDoc } from "../plan-doc.ts";
 import { SubagentDoc } from "../subagents.ts";
+import { adaptDriverAction, completeMacFrame } from "./action-args.ts";
 import type { ComputerUseController } from "./control.ts";
-import { launchWindowsDesktop, windowsFromStructured } from "./launch-handoff.ts";
+import { launchWindowsDesktop, refreshMacLaunch, windowsFromStructured } from "./launch-handoff.ts";
 import { curatedCuaToolSpec } from "./tool-schemas.ts";
 import {
 	activeComputerUseDriverTools,
@@ -53,15 +54,20 @@ const ALLOWED_STEP_TOOLS = new Set<string>([
 	"move_cursor",
 ]);
 
-function rewriteDriverRefusalText(rawText: string, driverTool: string): string {
+function rewriteDriverRefusalText(rawText: string, driverTool: string, code: unknown): string {
+	const reason = typeof code === "string" ? `${code} ${rawText}` : rawText;
 	let text = rawText.replace(
 		/\s*Hint:\s*This session's permission rules, or the user, refused the call\.[\s\S]*$/i,
 		"",
 	);
-	if (/outside the capability manifest|bounded_resource_outside_manifest/i.test(rawText)) {
+	if (/outside the capability manifest|bounded_resource_outside_manifest/i.test(reason)) {
 		text +=
 			"\n[Neko Computer Use] The driver refused this target or capability. Stop and report the limitation. Do not relaunch or bypass it with shell commands, screenshots or other automation.";
-	} else if (/stale_element_token|stale_revision|window_id_not_found/i.test(rawText)) {
+	} else if (/target_focus_unconfirmed/i.test(reason)) {
+		text += "\n[Neko Computer Use] Inspect the intended field and confirm focus before sending any more input.";
+	} else if (/background_unavailable/i.test(reason)) {
+		text += "\n[Neko Computer Use] Retry only this action in foreground if enabled and authorized. Otherwise stop.";
+	} else if (/stale_element_token|stale_revision|window_id_not_found/i.test(reason)) {
 		text += `\n[Neko Computer Use] Element handle or window state for ${driverTool} is stale; call cua__get_window_state (or cua__list_windows) to refresh before acting.`;
 	}
 	return text;
@@ -78,11 +84,11 @@ function annotateDriverResult(
 	const effect = typeof sc?.effect === "string" ? sc.effect : null;
 	const content = (result.content ?? []).map((block) => {
 		if (block.type !== "text" || typeof block.text !== "string") return block;
-		let text = result.isError ? rewriteDriverRefusalText(block.text, driverTool) : block.text;
+		let text = result.isError ? rewriteDriverRefusalText(block.text, driverTool, sc?.code) : block.text;
 		if (!result.isError && (effect === "unverifiable" || effect === "suspected_noop")) {
 			const note =
 				effect === "suspected_noop"
-					? '[Effect suspected no-op by driver — re-read with cua__get_window_state({since:"latest"}) or retry with pixel coordinates / foreground delivery if enabled.]'
+					? '[Effect suspected no-op by driver — re-read with cua__get_window_state({since:"latest"}) before attempting any further input.]'
 					: '[Effect unverified by driver — re-read with cua__get_window_state({since:"latest"}) or cua__verify_state to confirm.]';
 			if (!text.includes("Effect unverified") && !text.includes("Effect suspected")) {
 				text = `${text}\n${note}`;
@@ -94,53 +100,6 @@ function annotateDriverResult(
 		cleaned: { ...result, content },
 		effect,
 	};
-}
-
-// Batch steps have an open schema. Apply the same Windows constraints before dispatching either form.
-export function adaptWindowsAction(tool: string, args: Record<string, unknown>): void {
-	if (tool === "move_cursor") {
-		throw new Error(
-			"Windows move_cursor only animates an overlay. Inspect the authorized window with get_window_state instead.",
-		);
-	}
-	if (tool === "scroll") {
-		if (args.by !== undefined && args.by !== "line" && args.by !== "page")
-			throw new Error("Windows scroll by must be line or page.");
-		if (
-			typeof args.direction !== "string" ||
-			!["up", "down", "left", "right"].includes(args.direction) ||
-			"delta_x" in args ||
-			"delta_y" in args
-		) {
-			throw new Error("Windows scroll requires direction (up, down, left or right) and optional amount.");
-		}
-		const amount = args.amount;
-		if (
-			amount !== undefined &&
-			(typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || amount > 50)
-		) {
-			throw new Error("Windows scroll amount must be an integer from 1 to 50.");
-		}
-	}
-	if (["scroll", "type_text"].includes(tool) && ("from_zoom" in args || "modifiers" in args || "modifier" in args)) {
-		throw new Error("Windows scroll and type_text require window coordinates or an element token without modifiers.");
-	}
-	if (tool === "type_text") {
-		if ("clear_first" in args)
-			throw new Error(
-				"Windows type_text does not clear fields. Use set_value on an editable element to replace its value.",
-			);
-		const delay = args.delay_ms;
-		if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 200)) {
-			throw new Error("Windows type_text delay_ms must be an integer from 0 to 200.");
-		}
-	}
-	if (tool === "double_click" && ("modifier" in args || "modifiers" in args))
-		throw new Error("Windows double_click ignores modifiers.");
-	if (["click", "right_click", "drag"].includes(tool) && args.modifiers !== undefined) {
-		args.modifier = args.modifiers;
-		delete args.modifiers;
-	}
 }
 
 function rejectForbiddenTargetFields(args: Record<string, unknown>, allowForeground: boolean): void {
@@ -241,7 +200,7 @@ function buildToolRegistration(
 			const args = { ...((rawArgs as Record<string, unknown> | undefined) ?? {}) };
 			const caps = controller.capabilities;
 			rejectForbiddenTargetFields(args, caps.allowForeground);
-			if (platform === "win32") adaptWindowsAction(driverTool, args);
+			adaptDriverAction(platform, driverTool, args);
 
 			// 3. Sub-capability enforcement
 			if (
@@ -383,9 +342,10 @@ function buildToolRegistration(
 					}
 					return formatCuaResult(driverTool, result, { appName, appId: normalizedId }, api, context);
 				}
-				const result = await handle.callTool("launch_app", forwardArgs, {
+				const launched = await handle.callTool("launch_app", forwardArgs, {
 					...(context.abortSignal ? { signal: context.abortSignal } : {}),
 				});
+				const result = platform === "darwin" ? await refreshMacLaunch(handle, launched, context.abortSignal) : launched;
 				const sc = result.structuredContent as Record<string, unknown> | undefined;
 				if (
 					packaged &&
@@ -535,7 +495,7 @@ function buildToolRegistration(
 						throw new Error(`steps[${idx}] uses unsupported batch tool "${subTool}".`);
 					}
 					rejectForbiddenTargetFields(subArgs, caps.allowForeground);
-					if (platform === "win32") adaptWindowsAction(subTool, subArgs);
+					adaptDriverAction(platform, subTool, subArgs);
 
 					if (typeof subArgs.app === "string" && subArgs.app.trim()) {
 						const appCandidate = subArgs.app.trim();
@@ -710,8 +670,12 @@ function buildToolRegistration(
 				delete forwardArgs.scope;
 			}
 
-			const supportsImg =
-				driverTool === "get_window_state" || driverTool === "zoom" ? await modelSupportsImages(api, context) : false;
+			if (platform === "darwin" && driverTool === "set_window_frame")
+				await completeMacFrame(handle, forwardArgs, context.abortSignal);
+			const supportsImg = ["get_window_state", "zoom", "verify_state"].includes(driverTool)
+				? await modelSupportsImages(api, context)
+				: false;
+			if (driverTool === "verify_state" && !supportsImg) forwardArgs.include_screenshot = false;
 
 			if (driverTool === "get_window_state") {
 				if (!supportsImg) {
