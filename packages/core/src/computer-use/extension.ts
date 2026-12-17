@@ -8,7 +8,7 @@ import {
 	type ToolNamespace,
 	type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { type CallToolResult, normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
+import { type CallToolResult, createMcpResultSchema, normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
 import { agentInPlanMode } from "../agent-change.ts";
 import { CODEMODE_NAME } from "../codemode-mode.ts";
 import { formatMcpCallResult } from "../mcp-result.ts";
@@ -17,7 +17,8 @@ import { blockedMcpTool } from "../plan.ts";
 import { PlanDoc } from "../plan-doc.ts";
 import { SubagentDoc } from "../subagents.ts";
 import type { ComputerUseController } from "./control.ts";
-import { CURATED_CUA_TOOL_SPECS } from "./tool-schemas.ts";
+import { launchWindowsDesktop, windowsFromStructured } from "./launch-handoff.ts";
+import { curatedCuaToolSpec } from "./tool-schemas.ts";
 import {
 	activeComputerUseDriverTools,
 	COMPUTER_USE_BASE_TOOLS,
@@ -29,6 +30,7 @@ import {
 	driverLaunchAppTarget,
 	extractLaunchAppRawId,
 	isRunScriptAllowed,
+	isWindowsAumid,
 } from "./types.ts";
 
 export type ComputerUseAuthGuard = (
@@ -56,9 +58,9 @@ function rewriteDriverRefusalText(rawText: string, driverTool: string): string {
 		/\s*Hint:\s*This session's permission rules, or the user, refused the call\.[\s\S]*$/i,
 		"",
 	);
-	if (/outside the capability manifest/i.test(rawText)) {
+	if (/outside the capability manifest|bounded_resource_outside_manifest/i.test(rawText)) {
 		text +=
-			"\n[Neko Computer Use] Target application, window, or sub-capability is not authorized in this session. Call cua__launch_app first to request user authorization (or ask the user to enable the corresponding sub-capability in /settings/computer-use).";
+			"\n[Neko Computer Use] The driver refused this target or capability. Stop and report the limitation. Do not relaunch or bypass it with shell commands, screenshots or other automation.";
 	} else if (/stale_element_token|stale_revision|window_id_not_found/i.test(rawText)) {
 		text += `\n[Neko Computer Use] Element handle or window state for ${driverTool} is stale; call cua__get_window_state (or cua__list_windows) to refresh before acting.`;
 	}
@@ -94,17 +96,6 @@ function annotateDriverResult(
 	};
 }
 
-function extractWindowIds(sc: Record<string, unknown> | undefined): number[] {
-	if (!sc || !Array.isArray(sc.windows)) return [];
-	const ids: number[] = [];
-	for (const w of sc.windows) {
-		if (w && typeof w === "object" && typeof (w as { window_id?: unknown }).window_id === "number") {
-			ids.push((w as { window_id: number }).window_id);
-		}
-	}
-	return ids;
-}
-
 function rejectForbiddenTargetFields(args: Record<string, unknown>, allowForeground: boolean): void {
 	if (args.scope === "desktop") {
 		throw new Error("Desktop-wide scope is disabled in Neko Computer Use; target an authorized application window.");
@@ -135,7 +126,7 @@ export function createComputerUseExtension(options: {
 	const namespace: ToolNamespace = {
 		name: COMPUTER_USE_NAMESPACE,
 		description:
-			"Experimental native GUI desktop automation (macOS & Windows): inspect windows, click/type/menu/drag in the background, batch steps with run_steps, or script flows with run_script inside user-authorized apps.",
+			"Experimental native GUI desktop automation: inspect windows, click/type/menu/drag in the background, batch steps with run_steps, or script flows with run_script inside user-authorized apps.",
 	};
 
 	const activeTools = activeComputerUseDriverTools(controller.capabilities);
@@ -167,7 +158,7 @@ function buildToolRegistration(
 	modelSupportsImages: (api: ToolExecutionApi, context: Context) => Promise<boolean>,
 	assertAuthorized?: ComputerUseAuthGuard,
 ): ToolRegistration {
-	const spec = CURATED_CUA_TOOL_SPECS[driverTool];
+	const spec = curatedCuaToolSpec(driverTool, controller.hostPlatform);
 	const registeredName = cuaRegisteredToolName(driverTool);
 
 	return {
@@ -175,6 +166,18 @@ function buildToolRegistration(
 		namespace,
 		description: spec.description,
 		parameters: normalizeMcpInputSchema(spec.inputSchema),
+		structuredOutputSchema:
+			driverTool === "list_apps"
+				? {
+						type: "object",
+						properties: {
+							apps: { type: "array", items: { type: "object" } },
+							totalMatched: { type: "integer" },
+							omittedCount: { type: "integer" },
+						},
+						required: ["apps", "totalMatched", "omittedCount"],
+					}
+				: createMcpResultSchema(undefined),
 		deferred: true,
 		replay: "unsafe",
 		async execute(rawArgs, api, context) {
@@ -226,7 +229,7 @@ function buildToolRegistration(
 				);
 				const lines = catalogRes.apps.map(
 					(app) =>
-						`- ${app.name} [${app.displayId}] (${app.running ? "running" : "installed"}, auth: ${app.authStatus})`,
+						`- ${app.name} [${platform === "win32" && isWindowsAumid(app.displayId) ? "aumid: " : ""}${app.displayId}] (${app.running ? "running" : "installed"}, auth: ${app.authStatus})`,
 				);
 				if (catalogRes.omittedCount > 0) {
 					lines.push(`(${catalogRes.omittedCount} more matching applications omitted; narrow with query.)`);
@@ -234,6 +237,7 @@ function buildToolRegistration(
 				const summary = lines.length > 0 ? lines.join("\n") : "No matching applications found.";
 				return {
 					output: [{ type: "text", text: summary }],
+					structuredOutput: catalogRes as unknown as JsonValue,
 					isError: false,
 					details: {
 						cua: {
@@ -242,7 +246,6 @@ function buildToolRegistration(
 							omittedCount: catalogRes.omittedCount,
 						},
 					},
-					structuredOutput: catalogRes as unknown as JsonValue,
 				};
 			}
 
@@ -253,7 +256,7 @@ function buildToolRegistration(
 					throw new Error(
 						platform === "darwin"
 							? 'cua__launch_app on macOS requires a non-empty "bundle_id" (use cua__list_apps to discover it).'
-							: 'cua__launch_app on Windows requires a non-empty "executable" path (use cua__list_apps to discover it).',
+							: 'Windows requires exactly one absolute .exe "executable" or Store "aumid" from cua__list_apps. A package family name alone is not a path.',
 					);
 				}
 				if (rawId.length > COMPUTER_USE_LIMITS.maxAppIdChars) {
@@ -284,7 +287,9 @@ function buildToolRegistration(
 				if (!authorizedApps.has(normalizedId)) {
 					throw new Error(`Application "${rawId}" is not authorized.`);
 				}
-				controller.recordAppDisplayId(normalizedId, rawId);
+				const packaged = platform === "win32" && isWindowsAumid(rawId);
+				const launchId = packaged ? await controller.preparePackage(rawId, context.abortSignal) : rawId;
+				controller.recordAppDisplayId(normalizedId, launchId);
 				const suppliedName =
 					typeof args.app_name === "string" ? args.app_name.trim().slice(0, COMPUTER_USE_LIMITS.maxAppNameChars) : "";
 				const appName =
@@ -299,7 +304,7 @@ function buildToolRegistration(
 					recordingRootDir: controller.effectiveRecordingDir,
 				});
 
-				const forwardArgs: Record<string, unknown> = driverLaunchAppTarget(platform, rawId);
+				const forwardArgs: Record<string, unknown> = driverLaunchAppTarget(platform, launchId);
 				if (Array.isArray(args.urls)) forwardArgs.urls = args.urls;
 				if (typeof args.creates_new_application_instance === "boolean") {
 					forwardArgs.creates_new_application_instance = args.creates_new_application_instance;
@@ -308,15 +313,53 @@ function buildToolRegistration(
 					forwardArgs.additional_arguments = args.additional_arguments;
 				}
 
+				if (platform === "win32" && !packaged) {
+					const { result, owners } = await launchWindowsDesktop(
+						handle,
+						controller.catalog,
+						authorizedApps,
+						rawId,
+						forwardArgs,
+						context.abortSignal,
+					);
+					for (const owner of owners) {
+						controller.registerLaunchedApp(
+							normalizedId,
+							appName,
+							owner.pid,
+							owner.windows.map((w) => w.window_id),
+						);
+					}
+					return formatCuaResult(driverTool, result, { appName, appId: normalizedId }, api, context);
+				}
 				const result = await handle.callTool("launch_app", forwardArgs, {
 					...(context.abortSignal ? { signal: context.abortSignal } : {}),
 				});
 				const sc = result.structuredContent as Record<string, unknown> | undefined;
+				if (
+					packaged &&
+					!result.isError &&
+					(typeof sc?.pid !== "number" || !Number.isSafeInteger(sc.pid) || sc.pid <= 0)
+				) {
+					throw new Error("Store activation returned no valid process. Stop; do not retry with shell automation.");
+				}
 				if (!result.isError && typeof sc?.pid === "number") {
-					if (typeof sc.bundle_id === "string" && sc.bundle_id.trim()) {
+					if (platform === "darwin" && typeof sc.bundle_id === "string" && sc.bundle_id.trim()) {
 						controller.recordAppDisplayId(normalizedId, sc.bundle_id);
 					}
-					controller.registerLaunchedApp(normalizedId, appName, sc.pid, extractWindowIds(sc));
+					const ids = windowsFromStructured(sc).map((w) => w.window_id);
+					if (packaged) {
+						if (!ids.length || sc.bundle_id !== launchId) {
+							throw new Error(
+								"No verified Store window was returned. Stop; do not relaunch or automate the shared host.",
+							);
+						}
+						result.content.push({
+							type: "text",
+							text: `Store app: use cua__get_window_state with window_id ${ids.join(", ")}. Do not enumerate the shared host PID.`,
+						});
+					}
+					controller.registerLaunchedApp(normalizedId, appName, sc.pid, ids);
 				}
 				return formatCuaResult(driverTool, result, { appName, appId: normalizedId }, api, context);
 			}
@@ -570,8 +613,12 @@ function buildToolRegistration(
 
 			const target = controller.resolveTargetOwnership(args);
 			if (target.ownershipMismatch || !target.pid || !target.appId || !authorizedApps.has(target.appId)) {
+				const hint =
+					platform === "win32"
+						? "Use the window_id returned by cua__launch_app, not a shared Store host pid."
+						: "Use the window_id from cua__launch_app or refresh with cua__list_windows for an authorized pid.";
 				throw new Error(
-					"Target window or application is not authorized in this session (or window_id does not match pid). Call cua__launch_app or cua__list_windows first.",
+					`Unknown or mismatched window_id and pid. ${hint} If already launched, do not relaunch or bypass CUA.`,
 				);
 			}
 			if (driverTool !== "list_windows" && target.windowId === undefined && typeof args.element_token !== "string") {
@@ -635,7 +682,10 @@ function buildToolRegistration(
 			const sc = result.structuredContent as Record<string, unknown> | undefined;
 			if (!result.isError) {
 				if (driverTool === "list_windows") {
-					controller.registerWindowsForPid(target.pid, extractWindowIds(sc));
+					controller.registerWindowsForPid(
+						target.pid,
+						windowsFromStructured(sc).map((w) => w.window_id),
+					);
 				} else if (
 					driverTool === "get_window_state" &&
 					typeof sc?.snapshot_id === "string" &&
@@ -686,6 +736,7 @@ async function formatCuaResult(
 	const sc = cleaned.structuredContent as Record<string, unknown> | undefined;
 	return {
 		output: formatted.output,
+		structuredOutput: formatted.structuredOutput as JsonValue,
 		isError: formatted.isError,
 		details: {
 			server: COMPUTER_USE_NAMESPACE,
@@ -702,6 +753,5 @@ async function formatCuaResult(
 			},
 			...(formatted.fullOutputPath ? { fullOutputPath: formatted.fullOutputPath } : {}),
 		},
-		structuredOutput: formatted.structuredOutput as JsonValue,
 	};
 }

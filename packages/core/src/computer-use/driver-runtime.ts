@@ -8,8 +8,12 @@ import { basename, join } from "node:path";
 import { type CallToolResult, McpClient, McpError, StdioTransport, type Tool } from "@earendil-works/pi-mcp";
 import { RUNNING_VERSION } from "../application-version.ts";
 import { spawnDriverProcess, terminateDriverProcess } from "./driver.ts";
-import { buildCatalogCapabilityManifest, buildControlCapabilityManifest } from "./manifest.ts";
-import { COMPUTER_USE_LIMITS, type ComputerUseCapabilities, driverLaunchAppTarget } from "./types.ts";
+import {
+	buildCatalogCapabilityManifest,
+	buildControlCapabilityManifest,
+	type ControlManifestInput,
+} from "./manifest.ts";
+import { COMPUTER_USE_LIMITS, driverLaunchAppTarget } from "./types.ts";
 
 export class ComputerUseBoundaryError extends Error {
 	constructor(message: string) {
@@ -49,12 +53,8 @@ type ActiveBoundedGeneration = {
 	readonly drainWaiters: Array<() => void>;
 };
 
-export type ControlRuntimeInput = {
+export type ControlRuntimeInput = ControlManifestInput & {
 	readonly executablePath: string;
-	readonly platform: "darwin" | "win32";
-	readonly capabilities: ComputerUseCapabilities;
-	readonly allowedAppIds: readonly string[];
-	readonly recordingRootDir?: string;
 };
 
 export type ActiveControlHandle = {

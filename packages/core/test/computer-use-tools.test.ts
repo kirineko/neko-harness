@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -19,7 +19,7 @@ import {
 	projectChatView,
 } from "../src/index.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
-import { createFakeCuaDriverBinary } from "./fixtures/fake-cua-driver.ts";
+import { createFakeCuaDriverBinary, readCuaCalls, STORE_CALCULATOR } from "./fixtures/fake-cua-driver.ts";
 
 const visionModel = { provider: "faux", modelId: "faux-vision" };
 const textOnlyModel = { provider: "faux", modelId: "faux-text" };
@@ -59,8 +59,10 @@ function makeFakeWinHost(exe: string, env: NodeJS.ProcessEnv): DriverHost {
 		env,
 		home: "C:\\Users\\neko",
 		now: Date.now,
-		exists: (p) => p === exe,
-		exec: async (_cmd, args) => {
+		exists: (p) => p === exe || p === `${STORE_CALCULATOR.root}\\${STORE_CALCULATOR.binary}`,
+		exec: async (_cmd, args, options) => {
+			if (options?.env?.NEKO_CUA_AUMID === STORE_CALCULATOR.aumid)
+				return { exitCode: 0, stdout: JSON.stringify(STORE_CALCULATOR), stderr: "" };
 			if (args[0] === "--version") return { exitCode: 0, stdout: "cua-driver 0.73.7\n", stderr: "" };
 			if (args[0] === "doctor") return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
 			return { exitCode: 0, stdout: "{}", stderr: "" };
@@ -85,7 +87,58 @@ async function toolResults(runtime: NekoRuntime) {
 	return entries.flatMap((e) => e.model ?? []).filter((m) => m.role === "toolResult");
 }
 
-describe.skipIf(process.platform === "win32")("Computer Use managed cua__* extension and tools", () => {
+describe("Computer Use managed cua__* extension and tools", () => {
+	it.each(["darwin", "win32"] as const)("only exposes %s desktop guidance and input fields", async (platform) => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const mac = platform === "darwin";
+		const host = mac ? makeFakeMacHost(exe) : makeFakeWinHost(exe, { ...process.env, FAKE_CUA_PLATFORM: "win32" });
+		const faux = makeDualFauxProvider();
+		const contexts: TranscriptContext[] = [];
+		faux.setResponses([
+			(ctx) => {
+				contexts.push(ctx);
+				return fauxAssistantMessage("checked");
+			},
+		]);
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: { driverPath: exe, host, socketDir: dir },
+		});
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			const agent = await runtime.conversation.agent(runtime.context);
+			const tools = agent.callable.filter((t) => t.name.startsWith("cua__"));
+			const launch = tools.find((t) => t.name === "cua__launch_app")!;
+			const click = tools.find((t) => t.name === "cua__click")!;
+			expect(launch.parameters).toHaveProperty("properties.app_name");
+			expect(click.parameters).toHaveProperty("properties.delivery_mode");
+			await runtime.waitAnswer(await runtime.submit("inspect available tools"));
+			const sections = getCurrentSystemMessage(contexts[0]!.messages)?.sections;
+			const rule = sections?.rules?.split("\n").find((line) => line.includes("cua__launch_app"));
+			expect(rule).toContain("Never retry a denial");
+			const guidance = JSON.stringify([tools.map((t) => [t.description, t.parameters]), sections?.computer_use, rule]);
+			if (mac) {
+				expect(launch.parameters).toHaveProperty("properties.bundle_id");
+				expect(launch.parameters).toHaveProperty("required", ["bundle_id"]);
+				expect(click.parameters).toHaveProperty("properties.post_action_wait");
+				expect(rule).toContain("bundle_id");
+				expect(guidance).not.toMatch(/\bWindows\b|PowerShell|aumid|executable|Store apps/);
+			} else {
+				expect(launch.parameters).toHaveProperty("properties.executable");
+				expect(launch.parameters).toHaveProperty("properties.aumid");
+				expect(rule).toContain("aumid");
+				expect(rule).toContain("PowerShell");
+				expect(guidance).not.toMatch(/macOS|bundle_id|post_action_wait/i);
+			}
+		} finally {
+			await runtime.close();
+		}
+	});
+
 	it("registers curated deferred cua__* tools via tool_search, toggles sub-capabilities, and excludes unsafe tools", async () => {
 		const dir = makeDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
@@ -155,6 +208,7 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			const sys = getCurrentSystemMessage(contexts[0]!.messages);
 			expect(sys?.sections?.rules).toContain("cua__launch_app");
 			expect(sys?.sections?.rules).toContain("cua__run_steps");
+			expect(sys?.sections?.rules).toContain("Never retry a denial or bypass CUA");
 			expect(sys?.sections?.computer_use).toContain("tool_search");
 		} finally {
 			await runtime.close();
@@ -235,6 +289,7 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			// 4b. Third click with authorized pid but unknown/mismatched window_id was rejected by interceptor
 			expect(clicks[2]!.isError).toBe(true);
 			expect(clicks[2]!.content[0]!.type === "text" && clicks[2]!.content[0]!.text).toContain("window_id");
+			expect(JSON.stringify(clicks[2]!.content)).not.toMatch(/Store host|PowerShell/);
 
 			// 5. Batch step mixing authorized app name with mismatched pid/window_id was rejected before step 1
 			const batchRes = byTool("cua__run_steps")[0]!;
@@ -245,7 +300,7 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			const recRes = byTool("cua__start_recording")[0]!;
 			expect(recRes.isError).toBe(false);
 			const recText = recRes.content[0]!.type === "text" ? recRes.content[0]!.text : "";
-			expect(recText).toContain(runtime.computerUse.recordingsRootDir);
+			expect(JSON.parse(recText).output_dir).toContain(runtime.computerUse.recordingsRootDir);
 
 			// Projection includes ChatImage and cua metadata on tool items
 			const follower = await runtime.follow();
@@ -295,6 +350,7 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			expect(scriptRes.isError).toBe(true);
 			const scriptText = scriptRes.content[0]!.type === "text" ? scriptRes.content[0]!.text : "";
 			expect(scriptText).toContain("Neko Computer Use");
+			expect(scriptText).not.toContain("PowerShell");
 			expect(scriptText).not.toContain("Do not retry it or work around it");
 		} finally {
 			await runtime.close();
@@ -377,16 +433,68 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			const launch = (await toolResults(runtime)).find((r) => r.toolName === "cua__launch_app")!;
 			expect(launch.isError).toBe(false);
 
-			const launches = readFileSync(callLog, "utf8")
-				.trim()
-				.split("\n")
-				.map((line) => JSON.parse(line) as { tool: string; args: Record<string, unknown> })
-				.filter((call) => call.tool === "launch_app");
+			const launches = readCuaCalls(callLog).filter((call) => call.tool === "launch_app");
 			expect(launches.map((call) => call.args)).toEqual([{ path: calcPath }]);
 		} finally {
 			await runtime.close();
 		}
 	}, 20_000);
+
+	it("attaches to Chrome and reads the Calculator frame in Codemode without granting its shared PID", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const callLog = join(dir, "calls.jsonl");
+		const chrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+		const host = makeFakeWinHost(exe, { ...process.env, FAKE_CUA_PLATFORM: "win32", FAKE_CUA_CALL_LOG: callLog });
+		const faux = makeDualFauxProvider();
+		const code = `
+const apps = (await tools.cua__list_apps({})).apps;
+const chrome = await tools.cua__launch_app({executable:apps.find(a=>a.name==="Google Chrome").displayId});
+const browser = await tools.cua__get_window_state({window_id:chrome.structuredContent.windows[0].window_id, include_screenshot:false});
+const calc = await tools.cua__launch_app({aumid:apps.find(a=>a.name==="Calculator").displayId});
+const {pid,windows}=calc.structuredContent;
+const state = await tools.cua__get_window_state({window_id:windows[0].window_id, include_screenshot:false});
+let rejected=0;
+try { await tools.cua__list_windows({pid}); } catch { rejected++; }
+try { await tools.cua__get_window_state({pid,window_id:123}); } catch { rejected++; }
+return JSON.stringify({chrome:browser.structuredContent.pid,calc:state.structuredContent.window_id,rejected});`;
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			codemodeSettings: { mode: "only" },
+			computerUse: { driverPath: exe, host, socketDir: dir },
+		});
+		try {
+			const c = runtime.computerUse;
+			await c.setEnabled({ enabled: true, acknowledgeRisk: true });
+			const { aumid } = STORE_CALCULATOR;
+			const descriptor = await runtime.approvals.buildDescriptor("cua__launch_app", { aumid }, dir, dir);
+			expect(descriptor).toMatchObject({ kind: "computer_app", displayId: aumid, risks: ["sensitive_app"] });
+			await expect(c.addAlwaysAllowedApp(aumid, "Calculator")).rejects.toThrow("Sensitive");
+			c.allowAppOnce(runtime.conversation.id, chrome, "Chrome");
+			c.allowAppOnce(runtime.conversation.id, aumid, "Calculator");
+			await runtime.waitAnswer(await runtime.submit("inspect browser and calculator"));
+			const cm = (await toolResults(runtime)).find((r) => r.toolName === "codemode")!;
+			expect(cm.content).toContainEqual(
+				expect.objectContaining({ text: expect.stringContaining('"chrome":4150,"calc":1116086,"rejected":2') }),
+			);
+			const calls = readCuaCalls(callLog);
+			expect(calls.filter((c) => c.tool === "launch_app").map((c) => c.args)).toEqual([{ aumid }]);
+			expect(calls.filter((c) => c.tool === "list_windows").map((c) => c.args)).toEqual([{ pid: 4150 }]);
+			c.registerLaunchedApp("Example.StoreApp_8wekyb3d8bbwe!App", "Other", 20588, [77]);
+			expect(c.resolveTargetOwnership({ pid: 20588 }).appId).toBeUndefined();
+			expect(c.resolveTargetOwnership({ window_id: 1116086 }).appId).toBe(aumid.toLowerCase());
+			expect(c.resolveTargetOwnership({ window_id: 77 }).appId).not.toBe(aumid.toLowerCase());
+		} finally {
+			await runtime.close();
+		}
+	}, 30_000);
 
 	it("rejects over-long application identifiers in cua__launch_app and in the saved allow-list", async () => {
 		const dir = makeDir();
@@ -486,6 +594,55 @@ try {
 			expect(cm.isError).toBe(false);
 			const txt = cm.content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
 			expect(txt).toContain("cua__launch_app");
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("resolves successful cua__* calls inside codemode scripts instead of rejecting them", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code: `
+try {
+  const apps = await tools.cua__list_apps({ query: "calc" });
+  const app = apps.apps[0];
+  const launch = await tools.cua__launch_app({ bundle_id: app.displayId });
+  const state = await tools.cua__get_window_state({ window_id: launch.structuredContent.windows[0].window_id, include_screenshot: false });
+  return JSON.stringify({ ok: true, app, snapshot: state.structuredContent.snapshot_id });
+} catch (err) {
+  return JSON.stringify({ ok: false, err: String(err) });
+}
+`,
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			codemodeSettings: { mode: "only" },
+			computerUse: { driverPath: exe, host: makeFakeMacHost(exe), socketDir: dir },
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.computerUse.addAlwaysAllowedApp("com.apple.calculator", "Calculator");
+			await runtime.waitAnswer(await runtime.submit("list apps from codemode"));
+			const cm = (await toolResults(runtime)).find((r) => r.toolName === "codemode")!;
+			const txt = cm.content.map((b) => (b.type === "text" ? b.text : "")).join("\n");
+			expect(txt).toContain('"ok":true');
+			expect(txt).toContain("com.apple.calculator");
+			expect(txt).toContain("s00000001");
 		} finally {
 			await runtime.close();
 		}

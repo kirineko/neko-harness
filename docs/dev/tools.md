@@ -57,7 +57,10 @@ sources:
 
 - 仅支持 macOS 与 Windows（Linux 报告 `unsupported_platform`），默认关闭，首次开启须确认风险（存于 `app.neko.computer-use`；会话级授权存于 `app.neko.computer-use-session`，分叉不继承）。全局 `neko.config.json` 可选 `computerUse.driverPath`，项目级配置忽略。
 - 底层由 `computer-use/driver-runtime.ts` 直接 `spawn` 私有 `bounded` 模式的 `cua-driver serve` 守护进程，复用 `@earendil-works/pi-mcp` 经 `cua-driver mcp --embedded --socket <endpoint>` 持久连接；每次控制运行时启动后强制越界自检（`get_desktop_state` 与未授权应用 `launch_app` 必须被驱动拒绝），自检失败即置 `boundary_check_failed`，错误信息附带驱动对探针的原始回复（截断），以便区分“驱动放行”与“驱动契约变化”。
-- 面向模型的 `cua__launch_app` 在 Windows 上仍用 `executable`，转给驱动时由 `driverLaunchAppTarget()` 换成驱动实际读取的字段（Windows 为 `path`，macOS 为 `bundle_id`）；自检探针与真实启动共用它。测试替身 `fake-cua-driver` 用 `FAKE_CUA_PLATFORM=win32` 模拟该契约，只认 `path`。
+- 工具参数和桌面控制提示按驱动所在平台生成。macOS 的 `cua__launch_app` 必须传入大小写与目录一致的 `bundle_id`，只有 macOS 的交互工具提供 `post_action_wait`。Windows 桌面程序使用绝对 `executable`，由 `driverLaunchAppTarget()` 转为驱动的 `path`，自检探针也走这条路径。商店应用使用 `aumid`（与 `executable` 二选一）。`fake-cua-driver` 用 `FAKE_CUA_PLATFORM=win32` 模拟 Windows 契约。
+- `cua__*` 的 `structuredOutput` 必须配套声明 `structuredOutputSchema`，否则 Pi 会把 Codemode 中成功的调用判为错误。脚本从 `cua__list_apps` 的 `.apps` 读取 `displayId`，其他工具沿用 MCP 结果格式，例如从启动结果的 `.structuredContent.windows` 取 `window_id`。
+- Windows 桌面程序默认先复用已授权的现有窗口，避免重复打开 Edge。`launch-handoff.ts` 用目录确定候选 PID，再经受限驱动 `list_windows` 确认；有多个同名授权路径时不按文件名猜测。指定 URL、启动参数或新实例时不跳过启动。启动返回空窗口时先复查启动 PID，避免把加载中的新窗口误认成旧实例。
+- 计算器等商店应用用 `list_apps` 返回的 `包族名!应用 ID`，按敏感应用审批。`windows-package.ts` 只用固定的 PowerShell 查询读取本机 Store 包注册信息，校验唯一的应用程序路径。清单按 AUMID 授权启动，按包内可执行文件授权窗口，不授权 `ApplicationFrameHost.exe`。多个应用可能共用宿主 PID，因此只登记启动返回的窗口，直接用 `window_id` 读取和操作，不能按宿主 PID 枚举。无法验证包身份或驱动拒绝时应停止并说明限制，不用脚本模拟键鼠或截屏绕过。
 - 模型侧经受管扩展 `neko-computer-use` 注册延迟 `cua` 命名空间（`cua__*`，最多 27 个精选工具），不写 `mcp.json`；`codemode: "off"` 时自动启用 `tool_search` 按需加载。Plan 模式移除该扩展并在退出时恢复已加载的 `cua__*` 工具，所有子 agent 均剔除。三项子开关：`allowForeground`（默认开）、`allowClipboard`（默认关）、`allowRecording`（默认关，录屏目录固定在 `<nekoDir>/computer-use/recordings/`）；为严格保障前景与桌面坐标边界，`cua__run_script` 仅在 `allowForeground` 开启且 `allowRecording` 关闭时开放。
 - 单一主会话互斥持有桌面控制权；停止运行或立即停止直接终止私有守护进程。发给模型的 `cua__*` 截图按 `max=6 / keepRecent=3` 批裁剪，不改持久会话记录。
 

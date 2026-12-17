@@ -14,7 +14,7 @@ import { parse as parseYaml } from "yaml";
  * - FAKE_CUA_ACCESSIBILITY ("0" disables macOS accessibility)
  * - FAKE_CUA_SCREEN_RECORDING ("0" disables macOS screen recording)
  * - FAKE_CUA_DOCTOR_OK ("0" fails Windows doctor)
- * - FAKE_CUA_PLATFORM ("win32" makes launch_app follow the Windows contract of cua-driver 0.73.7: it reads `path` only; default "darwin" reads `bundle_id` only. Any other argument is answered like the real bounded daemon does when it finds no usable identifier)
+ * - FAKE_CUA_PLATFORM ("win32" accepts desktop `path` or packaged `aumid`; default "darwin" reads `bundle_id`)
  * - FAKE_CUA_BYPASS_BOUNDARY ("1" disables capability manifest enforcement to trigger boundary_check_failed)
  * - FAKE_CUA_BOUNDARY_RPC_ERROR ("1" answers out-of-manifest tool calls with a JSON-RPC error whose text is not a manifest rejection)
  * - FAKE_CUA_NO_SOCKET ("1" makes serve hang without creating the socket)
@@ -92,6 +92,19 @@ const ALL_63_TOOL_NAMES = [
 	"install_extension",
 	"parse_visual_regions",
 ] as const;
+
+export const STORE_CALCULATOR = {
+	aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+	root: "C:\\Program Files\\WindowsApps\\Microsoft.WindowsCalculator_1.0.0.0_x64__8wekyb3d8bbwe",
+	binary: "CalculatorApp.exe",
+};
+
+export function readCuaCalls(path: string) {
+	return readFileSync(path, "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as { tool: string; args: Record<string, unknown> });
+}
 
 const FAKE_CATALOG_APPS = [
 	{
@@ -297,10 +310,40 @@ async function runServe(args: readonly string[]): Promise<void> {
 				return deniedResult("desktop.display is outside the capability manifest");
 			}
 			logCall({ tool: name, args: toolArgs });
-			return textResult(JSON.stringify({ apps: FAKE_CATALOG_APPS }), { apps: FAKE_CATALOG_APPS });
+			const apps =
+				launchIdField === "path"
+					? [
+							{
+								name: "Calculator",
+								kind: "uwp",
+								bundle_id: STORE_CALCULATOR.aumid.split("!")[0],
+								launch_path: `shell:appsFolder\\${STORE_CALCULATOR.aumid}`,
+								pid: 0,
+								running: false,
+							},
+							{ name: "chrome.exe", bundle_id: null, pid: 4150, running: true },
+							{
+								name: "Google Chrome",
+								bundle_id: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+								pid: 0,
+								running: false,
+							},
+						]
+					: FAKE_CATALOG_APPS;
+			return textResult(JSON.stringify({ apps }), { apps });
 		}
 
 		if (name === "launch_app") {
+			if (launchIdField === "path" && toolArgs.aumid === STORE_CALCULATOR.aumid) {
+				if (!allowedApps.some((a) => a.bundle_id === toolArgs.aumid && a.launch))
+					return deniedResult("outside the capability manifest");
+				logCall({ tool: name, args: toolArgs });
+				return textResult("Launched Calculator", {
+					bundle_id: toolArgs.aumid,
+					pid: 20588,
+					windows: [{ window_id: 1116086 }],
+				});
+			}
 			const rawLaunchId = toolArgs[launchIdField];
 			const id = typeof rawLaunchId === "string" ? rawLaunchId : "";
 			if (!bypassBoundary && permMode === "bounded" && !id) {
@@ -352,7 +395,16 @@ async function runServe(args: readonly string[]): Promise<void> {
 		if (name === "get_window_state" || name === "zoom") {
 			const pid = typeof toolArgs.pid === "number" ? toolArgs.pid : undefined;
 			const wid = typeof toolArgs.window_id === "number" ? toolArgs.window_id : 0;
-			if (!bypassBoundary && permMode === "bounded" && !authorizedAppForPid(pid)) {
+			const frameAllowed =
+				pid === 20588 &&
+				wid === 1116086 &&
+				allowedApps.some(
+					(a) =>
+						a.executable === `${STORE_CALCULATOR.root}\\${STORE_CALCULATOR.binary}` &&
+						a.windows === "all" &&
+						a.launch === false,
+				);
+			if (!bypassBoundary && permMode === "bounded" && !frameAllowed && !authorizedAppForPid(pid)) {
 				return deniedResult(`window ${wid} (pid ${String(pid)}) is outside the capability manifest`);
 			}
 			logCall({ tool: name, args: toolArgs });

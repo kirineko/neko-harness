@@ -57,8 +57,22 @@ const GENERIC_RULES = ["Be concise in your responses", "Show file paths clearly 
 const WINDOWS_SHELL_RULE =
 	"On Windows, commands run in Git Bash (not PowerShell, cmd or WSL); write paths with forward slashes, e.g. D:/code or /d/code.";
 
-const COMPUTER_USE_RULE =
-	'When operating native desktop apps via the `cua` namespace (`cua__*` tools): discover app IDs with `cua__list_apps`, request access and attach with `cua__launch_app`, observe with `cua__get_window_state`, and prefer `element_token` targeting over pixels. Keep actions in the background by default so you do not steal user focus; verify state changes with `since: "latest"` or `cua__verify_state`, batch known multi-step sequences with `cua__run_steps` (or loops/branches with `cua__run_script`), and use `cua__zoom` for dense UI regions. If the user denies access to an application, never retry it or bypass the refusal with `bash` or other tools.';
+function computerUseRule(platform: NodeJS.Platform): string {
+	const target =
+		platform === "win32"
+			? "Windows: executable for desktop apps, aumid for Store apps like Calculator"
+			: "macOS: use the exact case-sensitive bundle_id";
+	const shells = platform === "win32" ? "PowerShell, bash" : "bash";
+	return [
+		"Use `cua__*` for native desktop interaction.",
+		`Discover IDs with \`cua__list_apps\`, attach once with \`cua__launch_app\` (${target}).`,
+		"Inspect the intended window with `cua__get_window_state` before acting.",
+		"Prefer background `cua__click` with an `element_token` over pixels or global shortcuts.",
+		'Verify changes with `since: "latest"` or `cua__verify_state`; batch known actions with `cua__run_steps`, use `cua__run_script` for loops when available, and `cua__zoom` for dense UI.',
+		`Never retry a denial or bypass CUA via ${shells}, simulated input, screen capture or other tools.`,
+		"If access is refused or no authorized target is available, stop and tell the user why.",
+	].join(" ");
+}
 
 const SEARCH_TOOLS: ReadonlySet<string> = new Set(["find_files", "search_text"]);
 
@@ -103,6 +117,7 @@ export const createNekoPrompt = (
 	loadResources: (id: ConversationId, workspace: string) => Promise<PromptResources>,
 	platform: NodeJS.Platform = process.platform,
 	roles?: RoleStore,
+	computerUsePlatform: NodeJS.Platform = platform,
 ) => {
 	const built = new WeakMap<PromptInput, Promise<Record<string, string | undefined>>>();
 	const build = async (input: PromptInput, context: Context): Promise<Record<string, string | undefined>> => {
@@ -132,7 +147,7 @@ export const createNekoPrompt = (
 			);
 		const enabledToolNames = enabledTools(input.agent).map((tool) => tool.name);
 		if (!role && !agentInPlanMode(input.agent) && enabledToolNames.some(isComputerUseToolName)) {
-			extra.push(COMPUTER_USE_RULE);
+			extra.push(computerUseRule(computerUsePlatform));
 		}
 		const worktreeNotice =
 			info?.isolation === "worktree" && info.worktreeId

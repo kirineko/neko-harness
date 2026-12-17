@@ -12,7 +12,7 @@ import {
 } from "../src/computer-use/driver-runtime.ts";
 import { buildControlCapabilityManifest } from "../src/computer-use/manifest.ts";
 import { DEFAULT_COMPUTER_USE_CAPABILITIES } from "../src/computer-use/types.ts";
-import { createFakeCuaDriverBinary } from "./fixtures/fake-cua-driver.ts";
+import { createFakeCuaDriverBinary, readCuaCalls } from "./fixtures/fake-cua-driver.ts";
 
 const dirs: string[] = [];
 
@@ -114,7 +114,9 @@ describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager and Cap
 			await manager.close();
 		}
 	});
+});
 
+describe("Windows bounded launch contract", () => {
 	it("passes the boundary self-check against the Windows launch_app contract, which reads `path` only", async () => {
 		const dir = makeTempDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
@@ -141,10 +143,7 @@ describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager and Cap
 			const legacyField = await handle.callTool("launch_app", { executable: calcPath });
 			expect(legacyField.isError).toBe(true);
 
-			const calls = readFileSync(callLog, "utf8")
-				.trim()
-				.split("\n")
-				.map((line) => JSON.parse(line) as { tool: string; args: unknown });
+			const calls = readCuaCalls(callLog);
 			expect(calls.filter((call) => call.tool === "launch_app").map((call) => call.args)).toEqual([{ path: calcPath }]);
 		} finally {
 			await manager.close();
@@ -180,7 +179,9 @@ describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager and Cap
 			await manager.close();
 		}
 	});
+});
 
+describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager lifecycle", () => {
 	it("latches boundary_check_failed when the driver answers an unlisted probe with an unrelated JSON-RPC error", async () => {
 		const dir = makeTempDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));

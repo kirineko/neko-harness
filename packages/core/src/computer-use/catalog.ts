@@ -1,6 +1,6 @@
 import type { CallToolResult } from "@earendil-works/pi-mcp";
-import { classifyComputerUseApp, normalizeAppId, resolveAppAuthStatus } from "./apps.ts";
-import { COMPUTER_USE_LIMITS, type ComputerUseAppAuthStatus } from "./types.ts";
+import { classifyComputerUseApp, normalizeAppId, resolveAppAuthStatus, windowsExeBasename } from "./apps.ts";
+import { COMPUTER_USE_LIMITS, type ComputerUseAppAuthStatus, isWindowsAumid, isWindowsExecutable } from "./types.ts";
 
 export type CatalogAppEntry = {
 	readonly id: string;
@@ -20,7 +20,12 @@ type RawDriverApp = {
 	readonly name: string;
 	readonly rawId: string;
 	readonly running: boolean;
+	readonly pid: number;
 };
+
+function firstTextField(...values: unknown[]): string {
+	return values.find((v): v is string => typeof v === "string" && !!v.trim())?.trim() ?? "";
+}
 
 function parseRawAppsFromDriverResult(result: CallToolResult): RawDriverApp[] {
 	const sc = result.structuredContent as Record<string, unknown> | undefined;
@@ -45,28 +50,36 @@ function parseRawAppsFromDriverResult(result: CallToolResult): RawDriverApp[] {
 	for (const item of rawList) {
 		if (!item || typeof item !== "object") continue;
 		const rec = item as Record<string, unknown>;
-		const rawId =
-			typeof rec.bundle_id === "string" && rec.bundle_id.trim()
-				? rec.bundle_id.trim()
-				: typeof rec.executable === "string" && rec.executable.trim()
-					? rec.executable.trim()
-					: typeof rec.executable_path === "string" && rec.executable_path.trim()
-						? rec.executable_path.trim()
-						: typeof rec.id === "string" && rec.id.trim()
-							? rec.id.trim()
-							: "";
-		if (!rawId) continue;
-		const name =
-			typeof rec.name === "string" && rec.name.trim()
-				? rec.name.trim()
-				: typeof rec.app_name === "string" && rec.app_name.trim()
-					? rec.app_name.trim()
-					: rawId;
-		const running = rec.running === true || rec.is_running === true || (typeof rec.pid === "number" && rec.pid > 0);
+		let rawId = firstTextField(rec.bundle_id, rec.executable, rec.executable_path, rec.id);
+		if (rec.kind === "uwp") {
+			const aumid = firstTextField(rec.aumid, rec.launch_path).replace(/^shell:appsFolder\\/i, "");
+			if (isWindowsAumid(aumid)) rawId = aumid;
+		}
+		const name = firstTextField(rec.name, rec.app_name, rawId);
+		const pid = typeof rec.pid === "number" && Number.isSafeInteger(rec.pid) && rec.pid > 0 ? rec.pid : 0;
+		const running = rec.running === true || rec.is_running === true || (rec.running !== false && pid > 0);
 		// Intentionally discard any window titles/ids if a driver ever attached them.
-		out.push({ name, rawId, running });
+		out.push({ name, rawId, running, pid });
 	}
 	return out;
+}
+
+function runningPidsForExecutable(
+	apps: readonly RawDriverApp[],
+	executable: string,
+	authorized: Iterable<string>,
+): number[] {
+	const id = normalizeAppId(executable, "win32");
+	const name = windowsExeBasename(id);
+	const ambiguous = [...authorized].some((other) => other !== id && windowsExeBasename(other) === name);
+	const pids = new Set<number>();
+	for (const app of apps) {
+		if (!app.running || !app.pid) continue;
+		if (app.rawId ? normalizeAppId(app.rawId, "win32") === id : !ambiguous && app.name.toLowerCase() === name) {
+			pids.add(app.pid);
+		}
+	}
+	return [...pids];
 }
 
 export class ComputerUseAppCatalog {
@@ -92,6 +105,10 @@ export class ComputerUseAppCatalog {
 		this.#cachedAt = 0;
 	}
 
+	async runningPids(executable: string, authorized: Iterable<string>, signal?: AbortSignal): Promise<number[]> {
+		return runningPidsForExecutable(await this.#loadRaw(signal), executable, authorized);
+	}
+
 	async list(input: {
 		readonly platform: "darwin" | "win32";
 		readonly authorizedAppIds: ReadonlySet<string>;
@@ -110,7 +127,9 @@ export class ComputerUseAppCatalog {
 
 		const seen = new Set<string>();
 		const matched: CatalogAppEntry[] = [];
+		const images = new Set(rawApps.filter((app) => !app.rawId && app.running).map((app) => app.name.toLowerCase()));
 		for (const raw of rawApps) {
+			if (input.platform === "win32" && !isWindowsExecutable(raw.rawId) && !isWindowsAumid(raw.rawId)) continue;
 			const id = normalizeAppId(raw.rawId, input.platform);
 			if (!id || seen.has(id)) continue;
 			seen.add(id);
@@ -132,7 +151,7 @@ export class ComputerUseAppCatalog {
 				id,
 				displayId: raw.rawId,
 				name: raw.name,
-				running: raw.running,
+				running: raw.running || (input.platform === "win32" && images.has(windowsExeBasename(id))),
 				authStatus,
 			});
 		}

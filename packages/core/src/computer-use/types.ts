@@ -204,9 +204,22 @@ export function cuaDriverToolName(registeredName: string): string | null {
 	return sub.length > 0 ? sub : null;
 }
 
+export function isWindowsAumid(value: string): boolean {
+	return /^[a-z0-9.-]+_[a-z0-9]{13}![a-z0-9.-]+$/i.test(value);
+}
+
+export function isWindowsExecutable(value: string): boolean {
+	return /^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\)[^"\r\n]+\.exe$/i.test(value);
+}
+
 export function extractLaunchAppRawId(platform: "darwin" | "win32", args: Record<string, unknown>): string {
-	const raw = platform === "darwin" ? args.bundle_id : args.executable;
-	return typeof raw === "string" ? raw.trim() : "";
+	if (platform === "darwin") return typeof args.bundle_id === "string" ? args.bundle_id.trim() : "";
+	if (args.aumid !== undefined) {
+		const id = typeof args.aumid === "string" ? args.aumid.trim() : "";
+		return args.executable === undefined && isWindowsAumid(id) ? id : "";
+	}
+	const path = typeof args.executable === "string" ? args.executable.trim() : "";
+	return isWindowsExecutable(path) ? path : "";
 }
 
 /**
@@ -214,7 +227,8 @@ export function extractLaunchAppRawId(platform: "darwin" | "win32", args: Record
  * Windows: Cua Driver takes the absolute executable path as `path` and does not read `executable`.
  */
 export function driverLaunchAppTarget(platform: "darwin" | "win32", id: string): Record<string, string> {
-	return platform === "darwin" ? { bundle_id: id } : { path: id };
+	if (platform === "darwin") return { bundle_id: id };
+	return isWindowsAumid(id) ? { aumid: id } : { path: id };
 }
 
 /**

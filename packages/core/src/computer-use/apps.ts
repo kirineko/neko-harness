@@ -1,4 +1,4 @@
-import type { ComputerUseAppAuthStatus } from "./types.ts";
+import { type ComputerUseAppAuthStatus, isWindowsAumid } from "./types.ts";
 
 export type AppSecurityClass = "normal" | "sensitive" | "forbidden";
 
@@ -9,7 +9,12 @@ const FORBIDDEN_MAC_BUNDLES = new Set([
 	"com.trycua.driver.local",
 ]);
 
-const FORBIDDEN_WIN_EXES = new Set(["neko-harness.exe", "neko harness.exe", "cua-driver.exe"]);
+const FORBIDDEN_WIN_EXES = new Set([
+	"neko-harness.exe",
+	"neko harness.exe",
+	"cua-driver.exe",
+	"applicationframehost.exe",
+]);
 
 const SENSITIVE_MAC_EXACT = new Set([
 	// Terminals
@@ -117,7 +122,7 @@ export function normalizeAppId(rawId: string, platform: "darwin" | "win32"): str
 	return trimmed.replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase();
 }
 
-function windowsExeBasename(normalizedWinId: string): string {
+export function windowsExeBasename(normalizedWinId: string): string {
 	const idx = normalizedWinId.lastIndexOf("\\");
 	return idx === -1 ? normalizedWinId : normalizedWinId.slice(idx + 1);
 }
@@ -142,6 +147,8 @@ export function classifyComputerUseApp(input: {
 		return "normal";
 	}
 
+	// Package names alone cannot reliably distinguish browsers, terminals and other sensitive apps.
+	if (isWindowsAumid(norm)) return "sensitive";
 	const base = windowsExeBasename(norm);
 	const baseWithExe = base.endsWith(".exe") ? base : `${base}.exe`;
 	if (FORBIDDEN_WIN_EXES.has(base) || FORBIDDEN_WIN_EXES.has(baseWithExe)) return "forbidden";
