@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -50,6 +50,24 @@ function makeFakeMacHost(exe: string): DriverHost {
 			return { exitCode: 0, stdout: "{}", stderr: "" };
 		},
 		spawnDetached: async () => {},
+	};
+}
+
+function makeFakeWinHost(exe: string, env: NodeJS.ProcessEnv): DriverHost {
+	return {
+		platform: "win32",
+		env,
+		home: "C:\\Users\\neko",
+		now: Date.now,
+		exists: (p) => p === exe,
+		exec: async (_cmd, args) => {
+			if (args[0] === "--version") return { exitCode: 0, stdout: "cua-driver 0.73.7\n", stderr: "" };
+			if (args[0] === "doctor") return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+			return { exitCode: 0, stdout: "{}", stderr: "" };
+		},
+		spawnDetached: async () => {},
+		isWindowsInteractiveDesktop: async () => true,
+		isWindowsElevated: async () => false,
 	};
 }
 
@@ -320,6 +338,51 @@ describe.skipIf(process.platform === "win32")("Computer Use managed cua__* exten
 			expect(readRes.content.some((b) => b.type === "image")).toBe(false);
 			const zoomRes = results.find((r) => r.toolName === "cua__zoom")!;
 			expect(zoomRes.isError).toBe(true);
+		} finally {
+			await runtime.close();
+		}
+	}, 20_000);
+
+	it("sends the Windows launch target to the driver as `path` while the model-facing argument stays `executable`", async () => {
+		const dir = makeDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const callLog = join(dir, "calls.jsonl");
+		const calcPath = "C:\\Windows\\System32\\calc.exe";
+		const faux = makeDualFauxProvider();
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("tool_search", { query: "cua", limit: 30 })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("cua__launch_app", { executable: calcPath, app_name: "Calculator" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("launched"),
+		]);
+
+		const runtime = await createNekoRuntime({
+			storage: "memory",
+			providers: [faux.provider],
+			model: visionModel,
+			cwd: dir,
+			computerUse: {
+				driverPath: exe,
+				host: makeFakeWinHost(exe, { ...process.env, FAKE_CUA_PLATFORM: "win32", FAKE_CUA_CALL_LOG: callLog }),
+				socketDir: dir,
+			},
+		});
+
+		try {
+			await runtime.computerUse.setEnabled({ enabled: true, acknowledgeRisk: true });
+			await runtime.computerUse.addAlwaysAllowedApp(calcPath, "Calculator");
+
+			await runtime.waitAnswer(await runtime.submit("open calculator"));
+			const launch = (await toolResults(runtime)).find((r) => r.toolName === "cua__launch_app")!;
+			expect(launch.isError).toBe(false);
+
+			const launches = readFileSync(callLog, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { tool: string; args: Record<string, unknown> })
+				.filter((call) => call.tool === "launch_app");
+			expect(launches.map((call) => call.args)).toEqual([{ path: calcPath }]);
 		} finally {
 			await runtime.close();
 		}

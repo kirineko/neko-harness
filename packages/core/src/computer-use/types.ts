@@ -210,6 +210,14 @@ export function extractLaunchAppRawId(platform: "darwin" | "win32", args: Record
 }
 
 /**
+ * Identifier argument of the driver's own `launch_app`. It differs from the model-facing `cua__launch_app` schema on
+ * Windows: Cua Driver takes the absolute executable path as `path` and does not read `executable`.
+ */
+export function driverLaunchAppTarget(platform: "darwin" | "win32", id: string): Record<string, string> {
+	return platform === "darwin" ? { bundle_id: id } : { path: id };
+}
+
+/**
  * Exact-case application identifier written into the driver capability manifest. Unlike the normalized id, Windows
  * normalization collapses repeated separators, so the raw form can be longer and must be bounded on its own.
  */

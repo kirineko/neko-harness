@@ -56,7 +56,8 @@ sources:
 ## 实验性桌面控制（Computer Use）
 
 - 仅支持 macOS 与 Windows（Linux 报告 `unsupported_platform`），默认关闭，首次开启须确认风险（存于 `app.neko.computer-use`；会话级授权存于 `app.neko.computer-use-session`，分叉不继承）。全局 `neko.config.json` 可选 `computerUse.driverPath`，项目级配置忽略。
-- 底层由 `computer-use/driver-runtime.ts` 直接 `spawn` 私有 `bounded` 模式的 `cua-driver serve` 守护进程，复用 `@earendil-works/pi-mcp` 经 `cua-driver mcp --embedded --socket <endpoint>` 持久连接；每次控制运行时启动后强制越界自检（`get_desktop_state` 与未授权应用 `launch_app` 必须被驱动拒绝），自检失败即置 `boundary_check_failed`。
+- 底层由 `computer-use/driver-runtime.ts` 直接 `spawn` 私有 `bounded` 模式的 `cua-driver serve` 守护进程，复用 `@earendil-works/pi-mcp` 经 `cua-driver mcp --embedded --socket <endpoint>` 持久连接；每次控制运行时启动后强制越界自检（`get_desktop_state` 与未授权应用 `launch_app` 必须被驱动拒绝），自检失败即置 `boundary_check_failed`，错误信息附带驱动对探针的原始回复（截断），以便区分“驱动放行”与“驱动契约变化”。
+- 面向模型的 `cua__launch_app` 在 Windows 上仍用 `executable`，转给驱动时由 `driverLaunchAppTarget()` 换成驱动实际读取的字段（Windows 为 `path`，macOS 为 `bundle_id`）；自检探针与真实启动共用它。测试替身 `fake-cua-driver` 用 `FAKE_CUA_PLATFORM=win32` 模拟该契约，只认 `path`。
 - 模型侧经受管扩展 `neko-computer-use` 注册延迟 `cua` 命名空间（`cua__*`，最多 27 个精选工具），不写 `mcp.json`；`codemode: "off"` 时自动启用 `tool_search` 按需加载。Plan 模式移除该扩展并在退出时恢复已加载的 `cua__*` 工具，所有子 agent 均剔除。三项子开关：`allowForeground`（默认开）、`allowClipboard`（默认关）、`allowRecording`（默认关，录屏目录固定在 `<nekoDir>/computer-use/recordings/`）；为严格保障前景与桌面坐标边界，`cua__run_script` 仅在 `allowForeground` 开启且 `allowRecording` 关闭时开放。
 - 单一主会话互斥持有桌面控制权；停止运行或立即停止直接终止私有守护进程。发给模型的 `cua__*` 截图按 `max=6 / keepRecent=3` 批裁剪，不改持久会话记录。
 

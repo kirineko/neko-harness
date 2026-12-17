@@ -26,6 +26,7 @@ import {
 	COMPUTER_USE_NAMESPACE,
 	type ComputerUseDriverToolName,
 	cuaRegisteredToolName,
+	driverLaunchAppTarget,
 	extractLaunchAppRawId,
 	isRunScriptAllowed,
 } from "./types.ts";
@@ -298,8 +299,7 @@ function buildToolRegistration(
 					recordingRootDir: controller.effectiveRecordingDir,
 				});
 
-				const forwardArgs: Record<string, unknown> =
-					platform === "darwin" ? { bundle_id: rawId } : { executable: rawId };
+				const forwardArgs: Record<string, unknown> = driverLaunchAppTarget(platform, rawId);
 				if (Array.isArray(args.urls)) forwardArgs.urls = args.urls;
 				if (typeof args.creates_new_application_instance === "boolean") {
 					forwardArgs.creates_new_application_instance = args.creates_new_application_instance;

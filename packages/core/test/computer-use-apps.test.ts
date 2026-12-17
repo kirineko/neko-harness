@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { classifyComputerUseApp, normalizeAppId } from "../src/computer-use/apps.ts";
 import { ComputerUseAppCatalog } from "../src/computer-use/catalog.ts";
+import { driverLaunchAppTarget, extractLaunchAppRawId } from "../src/computer-use/types.ts";
 
 describe("computer-use app normalization, classification, and catalog", () => {
 	it("normalizes macOS bundle ids and Windows executable paths", () => {
 		expect(normalizeAppId("  com.apple.TextEdit ", "darwin")).toBe("com.apple.textedit");
 		expect(normalizeAppId("C:/Program Files//App\\MyApp.EXE ", "win32")).toBe("c:\\program files\\app\\myapp.exe");
+	});
+
+	it("maps the model-facing launch target to the argument the driver reads on each platform", () => {
+		const exe = "C:\\Windows\\System32\\calc.exe";
+		expect(extractLaunchAppRawId("win32", { executable: ` ${exe} ` })).toBe(exe);
+		expect(driverLaunchAppTarget("win32", exe)).toEqual({ path: exe });
+		expect(driverLaunchAppTarget("darwin", "com.apple.calculator")).toEqual({ bundle_id: "com.apple.calculator" });
 	});
 
 	it("classifies normal, sensitive, and forbidden apps on macOS and Windows", () => {

@@ -14,6 +14,7 @@ import { parse as parseYaml } from "yaml";
  * - FAKE_CUA_ACCESSIBILITY ("0" disables macOS accessibility)
  * - FAKE_CUA_SCREEN_RECORDING ("0" disables macOS screen recording)
  * - FAKE_CUA_DOCTOR_OK ("0" fails Windows doctor)
+ * - FAKE_CUA_PLATFORM ("win32" makes launch_app follow the Windows contract of cua-driver 0.73.7: it reads `path` only; default "darwin" reads `bundle_id` only. Any other argument is answered like the real bounded daemon does when it finds no usable identifier)
  * - FAKE_CUA_BYPASS_BOUNDARY ("1" disables capability manifest enforcement to trigger boundary_check_failed)
  * - FAKE_CUA_BOUNDARY_RPC_ERROR ("1" answers out-of-manifest tool calls with a JSON-RPC error whose text is not a manifest rejection)
  * - FAKE_CUA_NO_SOCKET ("1" makes serve hang without creating the socket)
@@ -243,6 +244,7 @@ async function runServe(args: readonly string[]): Promise<void> {
 	}
 
 	const bypassBoundary = process.env.FAKE_CUA_BYPASS_BOUNDARY === "1";
+	const launchIdField = process.env.FAKE_CUA_PLATFORM === "win32" ? "path" : "bundle_id";
 	const allowedTools = new Set(manifest?.allow?.tools ?? ALL_63_TOOL_NAMES);
 	const allowedApps = manifest?.resources?.apps ?? [];
 	const displayAllowed = manifest?.resources?.desktop?.display === true;
@@ -299,7 +301,11 @@ async function runServe(args: readonly string[]): Promise<void> {
 		}
 
 		if (name === "launch_app") {
-			const id = String(toolArgs.bundle_id ?? toolArgs.executable ?? "");
+			const rawLaunchId = toolArgs[launchIdField];
+			const id = typeof rawLaunchId === "string" ? rawLaunchId : "";
+			if (!bypassBoundary && permMode === "bounded" && !id) {
+				return deniedResult("bounded launch requires a bundle_id or an absolute application path");
+			}
 			if (process.env.FAKE_CUA_HANG_BOUNDARY_PROBE === "1" && id.includes("invalid-boundary-probe")) {
 				const readyFile = process.env.FAKE_CUA_PROBE_READY_FILE;
 				if (readyFile && !existsSync(readyFile)) {
@@ -309,7 +315,7 @@ async function runServe(args: readonly string[]): Promise<void> {
 				}
 			}
 			if (!isAppAuthorized(id)) {
-				return deniedResult(`launch_app bundle_id '${id}' is outside the capability manifest`);
+				return deniedResult(`launch_app ${launchIdField} '${id}' is outside the capability manifest`);
 			}
 			logCall({ tool: name, args: toolArgs });
 			const found = FAKE_CATALOG_APPS.find(

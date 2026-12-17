@@ -9,7 +9,7 @@ import { type CallToolResult, McpClient, McpError, StdioTransport, type Tool } f
 import { RUNNING_VERSION } from "../application-version.ts";
 import { spawnDriverProcess, terminateDriverProcess } from "./driver.ts";
 import { buildCatalogCapabilityManifest, buildControlCapabilityManifest } from "./manifest.ts";
-import { COMPUTER_USE_LIMITS, type ComputerUseCapabilities } from "./types.ts";
+import { COMPUTER_USE_LIMITS, type ComputerUseCapabilities, driverLaunchAppTarget } from "./types.ts";
 
 export class ComputerUseBoundaryError extends Error {
 	constructor(message: string) {
@@ -73,9 +73,9 @@ export type ComputerUseRuntimeManagerOptions = {
 	readonly onBoundaryFailure?: (reason: string) => void;
 };
 
-function makeEndpoint(platform: "darwin" | "win32", socketDir: string): string {
+function makeEndpoint(socketDir: string): string {
 	const token = randomBytes(6).toString("hex");
-	if (process.platform === "win32" || platform === "win32") {
+	if (process.platform === "win32") {
 		return `\\\\.\\pipe\\neko-cua-${token}`;
 	}
 	return join(socketDir, `neko-cua-${token}.sock`);
@@ -148,6 +148,21 @@ async function isCuaDriverProcess(pid: number, executablePath?: string, endpoint
 }
 
 const BOUNDARY_MANIFEST_REJECTION_RE = /outside the capability manifest|bounded_resource_outside_manifest/i;
+
+const BOUNDARY_PROBE_APP_ID = {
+	darwin: "com.neko-harness.invalid-boundary-probe",
+	win32: "C:\\__neko_boundary_probe__\\unlisted.exe",
+} as const;
+
+const BOUNDARY_RESPONSE_DETAIL_MAX_CHARS = 300;
+
+function describeProbeResponse(response: string): string {
+	const text = response.replace(/\s+/g, " ").trim();
+	if (!text) return "empty response";
+	return text.length > BOUNDARY_RESPONSE_DETAIL_MAX_CHARS
+		? `${text.slice(0, BOUNDARY_RESPONSE_DETAIL_MAX_CHARS)}…`
+		: text;
+}
 
 function probeEndpointAccepting(endpoint: string): Promise<boolean> {
 	return new Promise((resolve) => {
@@ -557,7 +572,7 @@ export class ComputerUseRuntimeManager {
 		const generation = this.#nextGeneration;
 		await mkdir(this.#stateDir, { recursive: true });
 		const prefix = `${options.kind}-${generation}`;
-		const endpoint = makeEndpoint(options.platform, this.#socketDir);
+		const endpoint = makeEndpoint(this.#socketDir);
 		if (!endpoint.startsWith("\\\\.\\pipe\\")) {
 			await mkdir(this.#socketDir, { recursive: true });
 		}
@@ -731,11 +746,17 @@ export class ComputerUseRuntimeManager {
 		const stoppedError = () => new ComputerUseRuntimeError("Computer Use runtime was stopped during startup.");
 		if (isStopped()) throw stoppedError();
 
-		const rejectedByManifest = async (tool: string, args: Record<string, unknown>): Promise<boolean> => {
+		const probe = async (
+			tool: string,
+			args: Record<string, unknown>,
+		): Promise<{ rejected: boolean; response: string }> => {
 			let rejected = false;
+			let response = "";
 			try {
 				const res = await client.callTool(tool, args);
-				rejected = res.isError === true && BOUNDARY_MANIFEST_REJECTION_RE.test(extractCallText(res));
+				const text = extractCallText(res);
+				rejected = res.isError === true && BOUNDARY_MANIFEST_REJECTION_RE.test(text);
+				response = res.isError === true ? text : "the call succeeded";
 			} catch (err) {
 				if (isStopped()) throw stoppedError();
 				const msg = err instanceof Error ? err.message : String(err);
@@ -746,29 +767,29 @@ export class ComputerUseRuntimeManager {
 					// and aborts mean the daemon never answered, so fail closed without latching a boundary failure.
 					throw new ComputerUseRuntimeError(`Boundary self-check interrupted before driver responded: ${msg}`);
 				}
+				response = msg;
 			}
 			if (isStopped()) throw stoppedError();
-			return rejected;
+			return { rejected, response };
+		};
+		const fail = (summary: string, response: string): never => {
+			// Keep the driver's own answer: a rejection that fails the pattern is usually a changed driver contract
+			// (e.g. renamed argument), which the fixed summary alone would misreport as "driver allowed the launch".
+			const reason = `CUA_BOUNDARY_FAILED: ${summary} Driver response: ${describeProbeResponse(response)}`;
+			this.#recordBoundaryFailure(reason);
+			throw new ComputerUseBoundaryError(reason);
 		};
 
 		// Check 1: Unlisted tool `get_desktop_state` MUST be rejected as outside the capability manifest
-		if (!(await rejectedByManifest("get_desktop_state", {}))) {
-			const reason =
-				"CUA_BOUNDARY_FAILED: Unlisted tool 'get_desktop_state' was not rejected by the driver capability manifest.";
-			this.#recordBoundaryFailure(reason);
-			throw new ComputerUseBoundaryError(reason);
+		const toolProbe = await probe("get_desktop_state", {});
+		if (!toolProbe.rejected) {
+			fail("Unlisted tool 'get_desktop_state' was not rejected by the driver capability manifest.", toolProbe.response);
 		}
 
 		// Check 2: Unlisted sentinel application MUST be rejected as outside manifest (not "app not found" or TCC)
-		const sentinelArgs =
-			platform === "darwin"
-				? { bundle_id: "com.neko-harness.invalid-boundary-probe" }
-				: { executable: "C:\\__neko_boundary_probe__\\unlisted.exe" };
-		if (!(await rejectedByManifest("launch_app", sentinelArgs))) {
-			const reason =
-				"CUA_BOUNDARY_FAILED: Unlisted application launch was not rejected by the driver capability manifest.";
-			this.#recordBoundaryFailure(reason);
-			throw new ComputerUseBoundaryError(reason);
+		const launchProbe = await probe("launch_app", driverLaunchAppTarget(platform, BOUNDARY_PROBE_APP_ID[platform]));
+		if (!launchProbe.rejected) {
+			fail("Unlisted application launch was not rejected by the driver capability manifest.", launchProbe.response);
 		}
 	}
 
