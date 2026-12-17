@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { classifyComputerUseApp, normalizeAppId } from "../src/computer-use/apps.ts";
 import { ComputerUseAppCatalog } from "../src/computer-use/catalog.ts";
+import { driverLaunchAppTarget, extractLaunchAppRawId } from "../src/computer-use/types.ts";
+import { resolveWindowsPackage } from "../src/computer-use/windows-package.ts";
+import { STORE_CALCULATOR } from "./fixtures/fake-cua-driver.ts";
 
 describe("computer-use app normalization, classification, and catalog", () => {
 	it("normalizes macOS bundle ids and Windows executable paths", () => {
 		expect(normalizeAppId("  com.apple.TextEdit ", "darwin")).toBe("com.apple.textedit");
 		expect(normalizeAppId("C:/Program Files//App\\MyApp.EXE ", "win32")).toBe("c:\\program files\\app\\myapp.exe");
+	});
+
+	it("maps the model-facing launch target to the argument the driver reads on each platform", () => {
+		const exe = "C:\\Windows\\System32\\calc.exe";
+		expect(extractLaunchAppRawId("win32", { executable: ` ${exe} ` })).toBe(exe);
+		expect(driverLaunchAppTarget("win32", exe)).toEqual({ path: exe });
+		expect(driverLaunchAppTarget("darwin", "com.apple.calculator")).toEqual({ bundle_id: "com.apple.calculator" });
 	});
 
 	it("classifies normal, sensitive, and forbidden apps on macOS and Windows", () => {
@@ -35,6 +45,36 @@ describe("computer-use app normalization, classification, and catalog", () => {
 		// Normal
 		expect(classifyComputerUseApp({ id: "com.apple.calculator", platform: "darwin" })).toBe("normal");
 		expect(classifyComputerUseApp({ id: "C:\\Windows\\System32\\calc.exe", platform: "win32" })).toBe("normal");
+	});
+
+	it("distinguishes a Store activation ID from an executable, bare family or shared host", () => {
+		const { aumid } = STORE_CALCULATOR;
+		expect(extractLaunchAppRawId("win32", { aumid })).toBe(aumid);
+		expect(driverLaunchAppTarget("win32", aumid)).toEqual({ aumid });
+		expect(extractLaunchAppRawId("win32", { aumid, executable: "C:\\Windows\\System32\\calc.exe" })).toBe("");
+		expect(extractLaunchAppRawId("win32", { executable: aumid.split("!")[0] })).toBe("");
+		expect(classifyComputerUseApp({ platform: "win32", id: aumid })).toBe("sensitive");
+		expect(classifyComputerUseApp({ platform: "win32", id: "C:\\Windows\\System32\\ApplicationFrameHost.exe" })).toBe(
+			"forbidden",
+		);
+	});
+
+	it.each([
+		{ aumid: "Example.StoreApp_8wekyb3d8bbwe!App" },
+		{ binary: "..\\other.exe" },
+		{ binary: "C:\\Windows\\System32\\ApplicationFrameHost.exe" },
+		{ binary: "ApplicationFrameHost.exe" },
+		{ binary: "" },
+	])("rejects unverified Store metadata %j", async (override) => {
+		const host = {
+			platform: "win32" as const,
+			home: "C:\\Users\\neko",
+			env: {},
+			exists: () => true,
+			spawnDetached: async () => {},
+			exec: async () => ({ exitCode: 0, stderr: "", stdout: JSON.stringify({ ...STORE_CALCULATOR, ...override }) }),
+		};
+		await expect(resolveWindowsPackage(host, STORE_CALCULATOR.aumid)).rejects.toThrow("Cannot verify");
 	});
 
 	it("caches catalog results for 30s, strips window info, filters by query, and enforces max limit", async () => {

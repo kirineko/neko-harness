@@ -21,6 +21,7 @@ import {
 	type InstallerScriptFetcher,
 	proxyEnvFromPlan,
 } from "./installer.ts";
+import type { ManifestApp } from "./manifest.ts";
 import {
 	applyAlwaysAllowedAppToDoc,
 	applySetComputerUseCapabilities,
@@ -38,10 +39,13 @@ import {
 	type ComputerUsePermissionAction,
 	type ComputerUseState,
 	INITIAL_COMPUTER_USE_INSTALL_STATE,
+	isWindowsAumid,
+	isWindowsExecutable,
 	MIN_CUA_DRIVER_VERSION,
 	type SessionComputerUseView,
 	sanitizeAppDisplayId,
 } from "./types.ts";
+import { resolveWindowsPackage } from "./windows-package.ts";
 
 export class ComputerUseBusyError extends Error {
 	constructor(
@@ -114,7 +118,8 @@ export class ComputerUseController {
 	readonly #pidToAppId = new Map<number, string>();
 	readonly #appNames = new Map<string, string>();
 	readonly #appDisplayIds = new Map<string, string>();
-	readonly #windowToPid = new Map<number, number>();
+	readonly #windowOwners = new Map<number, { pid: number; appId: string }>();
+	readonly #packages = new Map<string, { aumid: string; executable: string }>();
 	readonly #snapshotToWindow = new Map<string, { readonly pid: number; readonly windowId: number }>();
 
 	readonly #listeners = new Set<(state: ComputerUseState) => void>();
@@ -499,14 +504,27 @@ export class ComputerUseController {
 		if (safe) this.#appDisplayIds.set(normalizedId, safe);
 	}
 
-	/**
-	 * Resolves normalized authorized app IDs back to exact-case identifiers for Capability Manifest v3.
-	 * On macOS `cua-driver` matches `bundle_id` case-sensitively (e.g. `com.google.Chrome`, `com.apple.TextEdit`).
-	 */
-	manifestAllowedApps(authorizedAppIds: Iterable<string>): string[] {
-		const out: string[] = [];
+	async preparePackage(id: string, signal?: AbortSignal): Promise<string> {
+		const target = await resolveWindowsPackage(this.#host, id);
+		signal?.throwIfAborted();
+		this.#packages.set(normalizeAppId(id, "win32"), target);
+		return target.aumid;
+	}
+
+	manifestAllowedApps(authorizedAppIds: Iterable<string>): ManifestApp[] {
+		const out: ManifestApp[] = [];
 		for (const norm of authorizedAppIds) {
-			out.push(this.#appDisplayIds.get(norm) ?? norm);
+			const display = this.#appDisplayIds.get(norm) ?? norm;
+			if (this.#host.platform === "win32") {
+				if (isWindowsAumid(norm)) {
+					const target = this.#packages.get(norm);
+					if (target) out.push(target);
+					continue;
+				}
+				// Old grants may contain a package family name, not an executable path.
+				if (!isWindowsExecutable(display) || this.classifyApp(display).securityClass === "forbidden") continue;
+			}
+			out.push(display);
 		}
 		return out;
 	}
@@ -647,15 +665,22 @@ export class ComputerUseController {
 
 	#clearRuntimeOwnershipCache(): void {
 		this.#pidToAppId.clear();
-		this.#windowToPid.clear();
+		this.#windowOwners.clear();
+		this.#packages.clear();
 		this.#snapshotToWindow.clear();
 	}
 
 	registerLaunchedApp(appId: string, appName: string, pid: number, windowIds: readonly number[]): void {
+		// ApplicationFrameHost can own windows from several Store apps. Never grant that PID as a whole.
+		if (this.#host.platform === "win32" && isWindowsAumid(appId)) {
+			for (const wid of windowIds) this.#windowOwners.set(wid, { pid, appId });
+			this.#appNames.set(appId, appName);
+			return;
+		}
 		const previousAppId = this.#pidToAppId.get(pid);
 		if (previousAppId && previousAppId !== appId) {
-			for (const [wid, ownerPid] of this.#windowToPid) {
-				if (ownerPid === pid) this.#windowToPid.delete(wid);
+			for (const [wid, owner] of this.#windowOwners) {
+				if (owner.pid === pid) this.#windowOwners.delete(wid);
 			}
 			for (const [snapId, snap] of this.#snapshotToWindow) {
 				if (snap.pid === pid) this.#snapshotToWindow.delete(snapId);
@@ -664,24 +689,25 @@ export class ComputerUseController {
 		this.#pidToAppId.set(pid, appId);
 		this.#appNames.set(appId, appName);
 		for (const wid of windowIds) {
-			this.#windowToPid.set(wid, pid);
+			this.#windowOwners.set(wid, { pid, appId });
 		}
 	}
 
 	registerWindowsForPid(pid: number, windowIds: readonly number[]): void {
-		for (const [wid, ownerPid] of this.#windowToPid) {
-			if (ownerPid === pid && !windowIds.includes(wid)) {
-				this.#windowToPid.delete(wid);
+		const appId = this.#pidToAppId.get(pid);
+		if (!appId) return;
+		for (const [wid, owner] of this.#windowOwners) {
+			if (owner.pid === pid && !windowIds.includes(wid)) {
+				this.#windowOwners.delete(wid);
 			}
 		}
 		for (const wid of windowIds) {
-			this.#windowToPid.set(wid, pid);
+			this.#windowOwners.set(wid, { pid, appId });
 		}
 	}
 
 	registerSnapshot(snapshotId: string, pid: number, windowId: number): void {
 		this.#snapshotToWindow.set(snapshotId, { pid, windowId });
-		this.#windowToPid.set(windowId, pid);
 	}
 
 	resolveTargetOwnership(args: Record<string, unknown>): {
@@ -711,20 +737,23 @@ export class ComputerUseController {
 			}
 		}
 
+		let appId: string | undefined;
 		if (windowId !== undefined) {
-			const knownOwnerPid = this.#windowToPid.get(windowId);
-			if (knownOwnerPid === undefined) {
+			const owner = this.#windowOwners.get(windowId);
+			if (!owner) {
 				// Window was never observed via launch_app/list_windows/get_window_state for an authorized PID
 				ownershipMismatch = true;
-			} else if (pid !== undefined && pid !== knownOwnerPid) {
+			} else if (pid !== undefined && pid !== owner.pid) {
 				ownershipMismatch = true;
 			} else {
-				pid = knownOwnerPid;
+				pid = owner.pid;
+				appId = owner.appId;
 			}
+		} else if (pid !== undefined) {
+			appId = this.#pidToAppId.get(pid);
 		}
 
-		const appId = !ownershipMismatch && pid !== undefined ? this.#pidToAppId.get(pid) : undefined;
-		return { pid, windowId, appId, ownershipMismatch };
+		return { pid, windowId, appId: ownershipMismatch ? undefined : appId, ownershipMismatch };
 	}
 
 	async releaseForConversation(

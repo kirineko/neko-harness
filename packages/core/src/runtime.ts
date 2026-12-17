@@ -1055,7 +1055,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	const roles = new RoleStore(memMcpDir ?? dirname(storagePath), () => openedHarness!, context);
 	let approvals!: ToolApprovals;
 	let worktrees!: WorktreeManager;
-	registry.install(createNekoPrompt(resourceSnapshots.current, process.platform, roles));
+	registry.install(
+		createNekoPrompt(resourceSnapshots.current, process.platform, roles, options.computerUse?.host?.platform),
+	);
 	registry.install(
 		createSubagentExtension(
 			async (id, requestId, cwd) => {

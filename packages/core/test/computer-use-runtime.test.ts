@@ -12,7 +12,7 @@ import {
 } from "../src/computer-use/driver-runtime.ts";
 import { buildControlCapabilityManifest } from "../src/computer-use/manifest.ts";
 import { DEFAULT_COMPUTER_USE_CAPABILITIES } from "../src/computer-use/types.ts";
-import { createFakeCuaDriverBinary } from "./fixtures/fake-cua-driver.ts";
+import { createFakeCuaDriverBinary, readCuaCalls } from "./fixtures/fake-cua-driver.ts";
 
 const dirs: string[] = [];
 
@@ -114,7 +114,74 @@ describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager and Cap
 			await manager.close();
 		}
 	});
+});
 
+describe("Windows bounded launch contract", () => {
+	it("passes the boundary self-check against the Windows launch_app contract, which reads `path` only", async () => {
+		const dir = makeTempDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		const callLog = join(dir, "calls.jsonl");
+		const calcPath = "C:\\Windows\\System32\\calc.exe";
+		const manager = new ComputerUseRuntimeManager({
+			stateDir: join(dir, "state"),
+			socketDir: dir,
+			env: { ...process.env, FAKE_CUA_PLATFORM: "win32", FAKE_CUA_CALL_LOG: callLog },
+		});
+
+		try {
+			const handle = await manager.ensureControlRuntime({
+				executablePath: exe,
+				platform: "win32",
+				capabilities: DEFAULT_COMPUTER_USE_CAPABILITIES,
+				allowedAppIds: [calcPath],
+			});
+			expect(manager.isControlRunning).toBe(true);
+			expect(manager.boundaryFailureReason).toBeNull();
+
+			const launched = await handle.callTool("launch_app", { path: calcPath });
+			expect(launched.isError).toBeUndefined();
+			const legacyField = await handle.callTool("launch_app", { executable: calcPath });
+			expect(legacyField.isError).toBe(true);
+
+			const calls = readCuaCalls(callLog);
+			expect(calls.filter((call) => call.tool === "launch_app").map((call) => call.args)).toEqual([{ path: calcPath }]);
+		} finally {
+			await manager.close();
+		}
+	});
+
+	it("keeps the driver's answer in the boundary failure when the launch probe is not a manifest rejection", async () => {
+		const dir = makeTempDir();
+		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
+		// Fake driver follows the macOS contract (`bundle_id`) while the runtime probes as Windows (`path`): the driver
+		// answers with an argument error that is not a manifest rejection, the exact shape behind the original report.
+		const manager = new ComputerUseRuntimeManager({ stateDir: join(dir, "state"), socketDir: dir });
+
+		try {
+			const error = await manager
+				.ensureControlRuntime({
+					executablePath: exe,
+					platform: "win32",
+					capabilities: DEFAULT_COMPUTER_USE_CAPABILITIES,
+					allowedAppIds: ["C:\\Windows\\System32\\calc.exe"],
+				})
+				.then(
+					() => null,
+					(e: unknown) => e,
+				);
+			expect(error).toBeInstanceOf(ComputerUseBoundaryError);
+			expect(manager.isControlRunning).toBe(false);
+			expect(manager.boundaryFailureReason).toContain("Unlisted application launch was not rejected");
+			expect(manager.boundaryFailureReason).toContain(
+				"Driver response: Permission denied: bounded launch requires a bundle_id or an absolute application path",
+			);
+		} finally {
+			await manager.close();
+		}
+	});
+});
+
+describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager lifecycle", () => {
 	it("latches boundary_check_failed when the driver answers an unlisted probe with an unrelated JSON-RPC error", async () => {
 		const dir = makeTempDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
@@ -135,6 +202,8 @@ describe.skipIf(process.platform === "win32")("ComputerUseRuntimeManager and Cap
 			).rejects.toThrowError(ComputerUseBoundaryError);
 			expect(manager.isControlRunning).toBe(false);
 			expect(manager.boundaryFailureReason).toContain("CUA_BOUNDARY_FAILED:");
+			expect(manager.boundaryFailureReason).toContain("Driver response:");
+			expect(manager.boundaryFailureReason).toContain("unsupported request shape");
 		} finally {
 			await manager.close();
 		}

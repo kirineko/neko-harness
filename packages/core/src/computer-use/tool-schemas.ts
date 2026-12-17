@@ -16,21 +16,25 @@ const WINDOW_TARGET_PROPS = {
 	},
 } as const;
 
-const DELIVERY_PROPS = {
+const deliveryProps = (isWindows: boolean) => ({
 	delivery_mode: {
 		type: "string",
 		enum: ["background", "foreground"],
 		description:
 			"Default 'background' (preserves user focus and real pointer). Use 'foreground' only when background input is refused or ignored and foreground control is enabled.",
 	},
-	post_action_wait: {
-		type: "string",
-		enum: ["default", "none"],
-		description: "macOS only: pass 'none' to skip the post-action window watch when you immediately re-read state.",
-	},
-} as const;
+	...(isWindows
+		? {}
+		: {
+				post_action_wait: {
+					type: "string",
+					enum: ["default", "none"],
+					description: "Pass 'none' to skip the post-action window watch when you immediately re-read state.",
+				},
+			}),
+});
 
-const POINT_OR_ELEMENT_PROPS = {
+const pointOrElementProps = (isWindows: boolean) => ({
 	...WINDOW_TARGET_PROPS,
 	element_token: {
 		type: "string",
@@ -53,15 +57,40 @@ const POINT_OR_ELEMENT_PROPS = {
 	modifiers: {
 		type: "array",
 		items: { type: "string" },
-		description: "Optional modifier keys held during the action (e.g. ['shift'], ['cmd'], ['ctrl']).",
+		description: "Optional modifier keys held during the action (e.g. ['shift']).",
 	},
-	...DELIVERY_PROPS,
-} as const;
+	...deliveryProps(isWindows),
+});
 
-export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec>> = {
+const MAC_LAUNCH_TARGET = {
+	bundle_id: {
+		type: "string",
+		maxLength: COMPUTER_USE_LIMITS.maxAppIdChars,
+		description: "Exact, case-sensitive macOS bundle identifier from cua__list_apps (e.g. 'com.apple.calculator').",
+	},
+};
+
+const WINDOWS_LAUNCH_TARGET = {
+	executable: {
+		type: "string",
+		maxLength: COMPUTER_USE_LIMITS.maxAppIdChars,
+		description:
+			"Absolute Windows desktop .exe path from cua__list_apps. For Store apps such as Calculator use aumid instead of a System32 stub.",
+	},
+	aumid: {
+		type: "string",
+		maxLength: COMPUTER_USE_LIMITS.maxAppIdChars,
+		description:
+			"Windows Store application ID from cua__list_apps (PackageFamilyName!AppId). Do not combine with executable.",
+	},
+};
+
+type PlatformToolSpec = (isWindows: boolean) => CuratedCuaToolSpec;
+
+const TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, CuratedCuaToolSpec | PlatformToolSpec>> = {
 	list_apps: {
 		description:
-			"List installed and running native desktop applications with their identifier (macOS bundle_id or Windows executable path), running state, and current authorization status. Does not require app authorization and returns no window content.",
+			"List installed and running apps, launch identifiers and authorization. No window content. In Codemode read .apps and use the exact displayId.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
@@ -79,23 +108,18 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 			},
 		},
 	},
-	launch_app: {
+	launch_app: (isWindows) => ({
 		description:
-			"Request user authorization (if not yet granted) and launch or attach to a native application in the background without stealing focus. Returns its pid and top-level windows.",
+			(isWindows
+				? "Request access and attach to an existing window or launch the app. Prefer the desktop executable when both types exist. Use the returned window_id directly for Store apps, never enumerate their shared host."
+				: "Request access and launch or attach to the application using its exact bundle_id.") +
+			" In Codemode read .structuredContent.pid and .structuredContent.windows.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
+			...(isWindows ? {} : { required: ["bundle_id"] }),
 			properties: {
-				bundle_id: {
-					type: "string",
-					maxLength: COMPUTER_USE_LIMITS.maxAppIdChars,
-					description: "macOS application bundle identifier from cua__list_apps (e.g. 'com.apple.calculator').",
-				},
-				executable: {
-					type: "string",
-					maxLength: COMPUTER_USE_LIMITS.maxAppIdChars,
-					description: "Windows normalized absolute executable path from cua__list_apps.",
-				},
+				...(isWindows ? WINDOWS_LAUNCH_TARGET : MAC_LAUNCH_TARGET),
 				app_name: {
 					type: "string",
 					description: "Human-readable application name shown in the authorization prompt.",
@@ -116,7 +140,7 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				},
 			},
 		},
-	},
+	}),
 	list_windows: {
 		description:
 			"List all windows (including newly opened dialogs, alerts, and modal sheets) belonging to an already-authorized application pid.",
@@ -224,31 +248,31 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 			required: ["window_id", "expect"],
 		},
 	},
-	click: {
+	click: (isWindows) => ({
 		description: "Left-click a control by element_token (preferred) or window-local (x, y) in an authorized window.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: POINT_OR_ELEMENT_PROPS,
+			properties: pointOrElementProps(isWindows),
 		},
-	},
-	double_click: {
+	}),
+	double_click: (isWindows) => ({
 		description: "Double-click by element_token or window-local (x, y) in an authorized window.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: POINT_OR_ELEMENT_PROPS,
+			properties: pointOrElementProps(isWindows),
 		},
-	},
-	right_click: {
+	}),
+	right_click: (isWindows) => ({
 		description: "Right-click (context menu) by element_token or window-local (x, y) in an authorized window.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
-			properties: POINT_OR_ELEMENT_PROPS,
+			properties: pointOrElementProps(isWindows),
 		},
-	},
-	move_cursor: {
+	}),
+	move_cursor: (isWindows) => ({
 		description:
 			"Hover the virtual agent cursor at window-local (x, y) in an authorized window without moving the real pointer.",
 		inputSchema: {
@@ -258,12 +282,12 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				...WINDOW_TARGET_PROPS,
 				x: { type: "number", description: "Window-local X pixel coordinate." },
 				y: { type: "number", description: "Window-local Y pixel coordinate." },
-				...DELIVERY_PROPS,
+				...deliveryProps(isWindows),
 			},
 			required: ["window_id", "x", "y"],
 		},
-	},
-	drag: {
+	}),
+	drag: (isWindows) => ({
 		description: "Press-drag-release from (from_x, from_y) to (to_x, to_y) in window-local screenshot pixels.",
 		inputSchema: {
 			type: "object",
@@ -275,41 +299,41 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				to_x: { type: "number" },
 				to_y: { type: "number" },
 				modifiers: { type: "array", items: { type: "string" } },
-				...DELIVERY_PROPS,
+				...deliveryProps(isWindows),
 			},
 			required: ["window_id", "from_x", "from_y", "to_x", "to_y"],
 		},
-	},
-	scroll: {
+	}),
+	scroll: (isWindows) => ({
 		description: "Scroll an element or window coordinate in an authorized window.",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...POINT_OR_ELEMENT_PROPS,
+				...pointOrElementProps(isWindows),
 				direction: { type: "string", enum: ["up", "down", "left", "right"] },
 				amount: { type: "number", description: "Scroll amount / lines." },
 				delta_x: { type: "number" },
 				delta_y: { type: "number" },
 			},
 		},
-	},
-	type_text: {
+	}),
+	type_text: (isWindows) => ({
 		description:
-			"Type text into an authorized window by element_token (AX write) or window-local (x, y) (pixel focus-click + typing for Electron/Catalyst/canvas apps).",
+			"Type text into an authorized window by element_token (accessibility write) or window-local (x, y) (click to focus, then type).",
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
 			properties: {
-				...POINT_OR_ELEMENT_PROPS,
+				...pointOrElementProps(isWindows),
 				text: { type: "string", description: "Text to insert." },
 				clear_first: { type: "boolean", description: "Clear existing field text before typing." },
 				delay_ms: { type: "integer", minimum: 0, maximum: 500 },
 			},
 			required: ["text"],
 		},
-	},
-	set_value: {
+	}),
+	set_value: (isWindows) => ({
 		description: "Directly set an accessibility element's value (or spreadsheet cell) by element_token.",
 		inputSchema: {
 			type: "object",
@@ -318,12 +342,12 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				...WINDOW_TARGET_PROPS,
 				element_token: { type: "string", description: "Target element token '<snapshot_id>:N'." },
 				value: { type: ["string", "number", "boolean"], description: "New value to assign." },
-				...DELIVERY_PROPS,
+				...deliveryProps(isWindows),
 			},
 			required: ["element_token", "value"],
 		},
-	},
-	press_key: {
+	}),
+	press_key: (isWindows) => ({
 		description:
 			"Press and release a single key (e.g. 'return', 'escape', 'tab', 'space', 'up', 'down') on an authorized window.",
 		inputSchema: {
@@ -334,14 +358,13 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				element_token: { type: "string" },
 				key: { type: "string", description: "Key name to press." },
 				modifiers: { type: "array", items: { type: "string" } },
-				...DELIVERY_PROPS,
+				...deliveryProps(isWindows),
 			},
 			required: ["key"],
 		},
-	},
-	hotkey: {
-		description:
-			"Send a key combination (e.g. ['cmd', 's'] on macOS or ['ctrl', 's'] on Windows) to an authorized window.",
+	}),
+	hotkey: (isWindows) => ({
+		description: `Send a key combination (e.g. ['${isWindows ? "ctrl" : "cmd"}', 's']) to an authorized window.`,
 		inputSchema: {
 			type: "object",
 			additionalProperties: false,
@@ -351,13 +374,13 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 					type: "array",
 					minItems: 1,
 					items: { type: "string" },
-					description: "Ordered modifier(s) + key, e.g. ['cmd', 'z'] or ['ctrl', 'shift', 'p'].",
+					description: "Ordered modifier(s) followed by the key.",
 				},
-				...DELIVERY_PROPS,
+				...deliveryProps(isWindows),
 			},
 			required: ["keys"],
 		},
-	},
+	}),
 	invoke_menu: {
 		description:
 			"Invoke an exact native application menu bar path (e.g. ['File', 'Save'] or ['Edit', 'Paste']) on an authorized window.",
@@ -511,7 +534,7 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 				},
 				include_accessibility_tree: {
 					type: "boolean",
-					description: "Capture before/after AX state per turn (default true).",
+					description: "Capture before/after accessibility state per turn (default true).",
 				},
 				redact_values: {
 					type: "array",
@@ -538,3 +561,8 @@ export const CURATED_CUA_TOOL_SPECS: Readonly<Record<ComputerUseDriverToolName, 
 		},
 	},
 };
+
+export function curatedCuaToolSpec(name: ComputerUseDriverToolName, platform: NodeJS.Platform): CuratedCuaToolSpec {
+	const spec = TOOL_SPECS[name];
+	return typeof spec === "function" ? spec(platform === "win32") : spec;
+}

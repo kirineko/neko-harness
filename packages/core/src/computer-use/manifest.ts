@@ -1,21 +1,34 @@
 import { stringify as stringifyYaml } from "yaml";
 import { activeComputerUseDriverTools, type ComputerUseCapabilities } from "./types.ts";
 
+export type ManifestApp = string | { readonly aumid: string; readonly executable: string };
+
 export type ControlManifestInput = {
 	readonly platform: "darwin" | "win32";
 	readonly capabilities: ComputerUseCapabilities;
-	readonly allowedAppIds: readonly string[];
+	readonly allowedAppIds: readonly ManifestApp[];
 	readonly recordingRootDir?: string;
 };
 
 export function buildControlCapabilityManifest(input: ControlManifestInput): string {
 	const controlTools = activeComputerUseDriverTools(input.capabilities).filter((tool) => tool !== "list_apps");
-	const uniqueApps = [...new Set(input.allowedAppIds.map((id) => id.trim()).filter(Boolean))].sort();
-	const apps = uniqueApps.map((id) =>
-		input.platform === "darwin"
-			? { bundle_id: id, launch: true, windows: "all" }
-			: { executable: id, launch: true, windows: "all" },
-	);
+	const ids = input.allowedAppIds
+		.filter((id) => typeof id === "string")
+		.map((id) => id.trim())
+		.filter(Boolean);
+	const apps: Array<{ bundle_id?: string; executable?: string; launch: boolean; windows: string }> = [...new Set(ids)]
+		.sort()
+		.map((id) =>
+			input.platform === "darwin"
+				? { bundle_id: id, launch: true, windows: "all" }
+				: { executable: id, launch: true, windows: "all" },
+		);
+	// The activation manager checks the AUMID, but the frame resolver checks the packaged executable, not its host.
+	for (const target of input.allowedAppIds) {
+		if (typeof target === "string" || input.platform !== "win32") continue;
+		apps.push({ bundle_id: target.aumid, launch: true, windows: "all" });
+		if (!ids.includes(target.executable)) apps.push({ executable: target.executable, launch: false, windows: "all" });
+	}
 
 	const resources: Record<string, unknown> = {
 		desktop: {
