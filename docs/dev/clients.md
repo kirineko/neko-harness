@@ -41,7 +41,7 @@ sources:
 
 | 偏好 | 维护入口 | 约束 |
 | --- | --- | --- |
-| `neko.appearance` | `lib/appearance.ts`、`index.html`、`styles.css` | 首屏与运行时属性保持一致，非法值逐项回落。聊天排版只改正文与输入框，不影响代码块、工具卡或侧栏 |
+| `neko.appearance` | `lib/appearance.ts`、`index.html`、`styles.css` | 首屏与运行时属性保持一致，非法值逐项回落。包含主题、聊天视图模式（`light`「精简」默认 / `raw`「完整」，顶栏与外观设置双向同步，主会话与子智能体侧栏共用，精简模式外露关键信息与非 CUA 工具图片、折叠过程并提供防假死进行中活动卡与滑动窗口步骤时间线）与聊天排版（只改正文与输入框，不影响代码块、工具卡或侧栏） |
 | `neko.panelWidth` | `lib/layout.ts`、`lib/panel-width.ts` | 工作区、任务、子 agent 互斥且共用宽度。拖动只改内存，结束才持久化。窄屏抽屉不用该宽度 |
 | `neko.sidebarWorkspaces` | `lib/sidebar-state.ts` | 默认只展开当前工作区；切换用 `follow`，成功移除后 `forget` |
 | `neko.workspaceFilter` | `lib/workspace-filter.ts` | 先筛选再搜索，始终保留当前工作区。近 7 天边界、活跃时间与分组和排序共用 |

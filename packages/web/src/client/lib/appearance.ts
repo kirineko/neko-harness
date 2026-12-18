@@ -9,12 +9,14 @@ import { useSyncExternalStore } from "react";
 export const APPEARANCE_KEY = "neko.appearance";
 
 export const THEMES = ["light", "sakura", "dark"] as const;
+export const TRANSCRIPT_MODES = ["light", "raw"] as const;
 export const FONTS = ["sans", "serif", "mono"] as const;
 export const SIZES = ["13", "14", "16", "18"] as const;
 export const WEIGHTS = ["regular", "medium", "semibold"] as const;
 export const LEADINGS = ["compact", "normal", "relaxed"] as const;
 
 export type Theme = (typeof THEMES)[number];
+export type TranscriptMode = (typeof TRANSCRIPT_MODES)[number];
 export type ChatFont = (typeof FONTS)[number];
 export type ChatSize = (typeof SIZES)[number];
 export type ChatWeight = (typeof WEIGHTS)[number];
@@ -22,6 +24,7 @@ export type ChatLeading = (typeof LEADINGS)[number];
 
 export type Appearance = {
 	readonly theme: Theme;
+	readonly transcriptMode: TranscriptMode;
 	readonly font: ChatFont;
 	readonly size: ChatSize;
 	readonly weight: ChatWeight;
@@ -30,6 +33,7 @@ export type Appearance = {
 
 export const DEFAULT_APPEARANCE: Appearance = {
 	theme: "light",
+	transcriptMode: "light",
 	font: "sans",
 	size: "14",
 	weight: "regular",
@@ -39,6 +43,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 /** 每个偏好字段对应 <html> 上的 data-* 属性名（与 index.html 首屏脚本一致）。 */
 export const ATTRIBUTES = {
 	theme: "data-theme",
+	transcriptMode: "data-transcript-mode",
 	font: "data-chat-font",
 	size: "data-chat-size",
 	weight: "data-chat-weight",
@@ -47,6 +52,7 @@ export const ATTRIBUTES = {
 
 const VALUES: { readonly [K in keyof Appearance]: readonly Appearance[K][] } = {
 	theme: THEMES,
+	transcriptMode: TRANSCRIPT_MODES,
 	font: FONTS,
 	size: SIZES,
 	weight: WEIGHTS,
@@ -71,6 +77,7 @@ export function parseAppearance(raw: string | null | undefined): Appearance {
 	const record = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
 	return {
 		theme: pick("theme", record.theme),
+		transcriptMode: pick("transcriptMode", record.transcriptMode),
 		font: pick("font", record.font),
 		size: pick("size", record.size),
 		weight: pick("weight", record.weight),
@@ -86,9 +93,17 @@ export function isDefaultAppearance(value: Appearance): boolean {
 	return FIELDS.every((field) => value[field] === DEFAULT_APPEARANCE[field]);
 }
 
-export function readStoredAppearance(storage: Pick<Storage, "getItem"> = localStorage): Appearance {
+function defaultStorage(): Storage | undefined {
 	try {
-		return parseAppearance(storage.getItem(APPEARANCE_KEY));
+		return typeof localStorage !== "undefined" ? localStorage : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function readStoredAppearance(storage: Pick<Storage, "getItem"> | undefined = defaultStorage()): Appearance {
+	try {
+		return storage ? parseAppearance(storage.getItem(APPEARANCE_KEY)) : DEFAULT_APPEARANCE;
 	} catch {
 		return DEFAULT_APPEARANCE;
 	}
@@ -97,8 +112,9 @@ export function readStoredAppearance(storage: Pick<Storage, "getItem"> = localSt
 /** 默认值的偏好直接删除存储项，避免遗留。浏览器禁用存储时只在当前页面生效。 */
 export function writeStoredAppearance(
 	value: Appearance,
-	storage: Pick<Storage, "setItem" | "removeItem"> = localStorage,
+	storage: Pick<Storage, "setItem" | "removeItem"> | undefined = defaultStorage(),
 ): void {
+	if (!storage) return;
 	try {
 		if (isDefaultAppearance(value)) storage.removeItem(APPEARANCE_KEY);
 		else storage.setItem(APPEARANCE_KEY, serializeAppearance(value));
@@ -127,7 +143,7 @@ export function createAppearanceStore(
 		target?: Pick<EventTarget, "addEventListener" | "removeEventListener">;
 	} = {},
 ) {
-	const storage = options.storage ?? localStorage;
+	const storage = options.storage ?? defaultStorage();
 	const doc = options.doc ?? document;
 	const target = options.target ?? window;
 	let current = readStoredAppearance(storage);

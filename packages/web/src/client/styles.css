@@ -810,6 +810,217 @@ body.is-resizing-panel * {
 	}
 }
 
+/* ---- 精简模式过程胶囊与进行中防假死活动卡（复用三套主题 tokens，无字面量硬编码色） ---- */
+
+@keyframes process-aurora {
+	from {
+		background-position: 0% 0;
+	}
+	to {
+		background-position: -240% 0;
+	}
+}
+
+@keyframes process-radar {
+	0% {
+		transform: scale(0.95);
+		opacity: 0.65;
+	}
+	70% {
+		transform: scale(2.15);
+		opacity: 0;
+	}
+	100% {
+		transform: scale(2.15);
+		opacity: 0;
+	}
+}
+
+@keyframes process-shimmer {
+	0% {
+		background-position: 100% 0;
+	}
+	100% {
+		background-position: -100% 0;
+	}
+}
+
+@keyframes process-step-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+@keyframes process-dot-pulse {
+	0%,
+	100% {
+		transform: scale(1);
+		opacity: 1;
+	}
+	50% {
+		transform: scale(1.22);
+		opacity: 0.72;
+	}
+}
+
+.process-card {
+	position: relative;
+	overflow: hidden;
+	border-radius: var(--radius-card);
+	border: 1px solid var(--color-ink-200);
+	background: var(--color-surface);
+	box-shadow: var(--shadow-soft);
+	transition:
+		border-color 0.24s ease,
+		box-shadow 0.24s ease,
+		background-color 0.24s ease;
+}
+
+.process-card-live {
+	border-color: var(--color-sakura-300);
+	background: color-mix(in oklab, var(--color-surface) 94%, var(--color-sakura-50));
+}
+
+.process-card-live[data-phase="tool"] {
+	border-color: var(--color-tianyi-300);
+	background: color-mix(in oklab, var(--color-surface) 94%, var(--color-tianyi-50));
+}
+
+.process-card-live[data-phase="waiting"] {
+	border-color: var(--color-sakura-300);
+	background: color-mix(in oklab, var(--color-surface) 96%, var(--color-sakura-50));
+}
+
+.process-card-live::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto;
+	height: 2.5px;
+	background-image: linear-gradient(
+		90deg,
+		var(--color-sakura-400),
+		var(--color-tianyi-400),
+		var(--color-sakura-300),
+		var(--color-tianyi-400),
+		var(--color-sakura-400)
+	);
+	background-size: 240% 100%;
+	animation: process-aurora 2.2s linear infinite;
+}
+
+.process-card-live[data-phase="tool"]::before {
+	background-image: linear-gradient(
+		90deg,
+		var(--color-tianyi-400),
+		var(--color-sakura-400),
+		var(--color-tianyi-300),
+		var(--color-sakura-400),
+		var(--color-tianyi-400)
+	);
+}
+
+.process-card-live[data-phase="waiting"]::before {
+	opacity: 0.45;
+	animation-duration: 6s;
+}
+
+.process-pulse {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 10px;
+	height: 10px;
+	flex-shrink: 0;
+}
+
+.process-pulse::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 9999px;
+	background: var(--color-sakura-500);
+}
+
+.process-pulse::after {
+	content: "";
+	position: absolute;
+	inset: 1px;
+	border-radius: 9999px;
+	background: var(--color-sakura-400);
+	animation: process-radar 1.8s ease-out infinite;
+}
+
+.process-card-live[data-phase="tool"] .process-pulse::before {
+	background: var(--color-tianyi-500);
+}
+
+.process-card-live[data-phase="tool"] .process-pulse::after {
+	background: var(--color-tianyi-400);
+}
+
+.process-card-live[data-phase="waiting"] .process-pulse::before {
+	background: var(--color-sakura-600);
+}
+
+.process-card-live[data-phase="waiting"] .process-pulse::after {
+	animation-duration: 3.4s;
+	opacity: 0.35;
+}
+
+.process-shimmer-text {
+	background-image: linear-gradient(
+		105deg,
+		var(--color-ink-800) 0%,
+		var(--color-ink-800) 36%,
+		var(--color-sakura-600) 50%,
+		var(--color-ink-800) 64%,
+		var(--color-ink-800) 100%
+	);
+	background-size: 260% 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	animation: process-shimmer 2.6s ease-in-out infinite;
+}
+
+.process-card-live[data-phase="tool"] .process-shimmer-text {
+	background-image: linear-gradient(
+		105deg,
+		var(--color-ink-800) 0%,
+		var(--color-ink-800) 36%,
+		var(--color-tianyi-600) 50%,
+		var(--color-ink-800) 64%,
+		var(--color-ink-800) 100%
+	);
+}
+
+.process-card-live[data-phase="waiting"] .process-shimmer-text {
+	animation: none;
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	color: var(--color-sakura-800);
+}
+
+.process-ticker-item {
+	animation: process-step-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
+}
+
+.process-thinking-preview {
+	mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%);
+	-webkit-mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%);
+}
+
+.process-dot-active {
+	animation: process-dot-pulse 1.5s ease-in-out infinite;
+}
+
 /* ---- 输入卡片：附件/输入框/工具行同一浮动容器；焦点环与边框上移到卡片 ---- */
 
 .composer-card {
@@ -1606,8 +1817,25 @@ body.is-resizing-panel * {
 		transition: none;
 	}
 
-	.composer-card.is-busy::before {
+	.composer-card.is-busy::before,
+	.process-card-live::before,
+	.process-pulse::after,
+	.process-ticker-item,
+	.process-dot-active {
 		animation: none;
+	}
+
+	.process-shimmer-text,
+	.process-card-live[data-phase="tool"] .process-shimmer-text {
+		animation: none;
+		background-image: none;
+		-webkit-background-clip: border-box;
+		background-clip: border-box;
+		color: var(--color-ink-800);
+	}
+
+	.process-card {
+		transition: none;
 	}
 
 	.btn-lift:hover,
@@ -1721,6 +1949,61 @@ body.is-resizing-panel * {
 		font-size: 10px;
 		line-height: 15px;
 		text-align: center;
+	}
+	.topbar-mode-switch {
+		display: inline-flex;
+		align-items: center;
+		margin: 0;
+		padding: 2px;
+		gap: 2px;
+		border-radius: 999px;
+		border: 1px solid var(--color-sakura-200);
+		background: var(--color-surface);
+		flex-shrink: 0;
+	}
+	.topbar-mode-option {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 999px;
+		font-size: var(--text-xs);
+		font-weight: 500;
+		color: var(--color-ink-600);
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
+	}
+	.topbar-mode-option:hover {
+		color: var(--color-ink-900);
+	}
+	.topbar-mode-option[aria-pressed="true"] {
+		background: var(--color-sakura-100);
+		color: var(--color-sakura-800);
+		font-weight: 600;
+	}
+	.topbar-mode-compact {
+		display: none;
+		height: 26px;
+		padding: 0 8px;
+		gap: 4px;
+		align-items: center;
+		border-radius: 999px;
+		border: 1px solid var(--color-sakura-200);
+		background: var(--color-surface);
+		color: var(--color-sakura-800);
+		font-size: var(--text-xs);
+		font-weight: 600;
+		flex-shrink: 0;
+	}
+	@media (max-width: 48rem) {
+		.topbar-mode-switch {
+			display: none;
+		}
+		.topbar-mode-compact {
+			display: inline-flex;
+		}
 	}
 	.export-btn {
 		width: auto;

@@ -1,4 +1,5 @@
 import { sessionName } from "@neko-harness/core/session-display";
+import { appearanceStore, type TranscriptMode, useAppearance } from "../lib/appearance.ts";
 import { getDesktopPlatform } from "../lib/desktop-bridge.ts";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
 import type { ConnPhase } from "../lib/store";
@@ -31,6 +32,9 @@ export function TopBar(props: {
 	const t = useT();
 	const mobile = useMobile();
 	const { workspaceRoot, currentSessionId, operating, sessions, view } = useNekoState();
+	const { transcriptMode } = useAppearance();
+	const setTranscriptMode = (mode: TranscriptMode) => appearanceStore().set({ transcriptMode: mode });
+	const modeLabel = t(transcriptMode === "light" ? "appearance.transcript.light" : "appearance.transcript.raw");
 	// `jobs` is absent on a gateway without background jobs, so the entry stays hidden there.
 	const jobs = view?.jobs;
 	const running = jobs?.filter((job) => job.status === "running").length ?? 0;
@@ -113,6 +117,37 @@ export function TopBar(props: {
 							})}
 						</button>
 					)}
+					<fieldset className="topbar-mode-switch" aria-label={t("topbar.transcriptGroup")}>
+						<button
+							type="button"
+							className="focus-neko topbar-mode-option"
+							data-transcript-mode-btn="light"
+							aria-pressed={transcriptMode === "light"}
+							onClick={() => setTranscriptMode("light")}
+						>
+							{t("appearance.transcript.light")}
+						</button>
+						<button
+							type="button"
+							className="focus-neko topbar-mode-option"
+							data-transcript-mode-btn="raw"
+							aria-pressed={transcriptMode === "raw"}
+							onClick={() => setTranscriptMode("raw")}
+						>
+							{t("appearance.transcript.raw")}
+						</button>
+					</fieldset>
+					<button
+						type="button"
+						className="focus-neko topbar-mode-compact"
+						data-transcript-mode-compact
+						aria-label={t("topbar.transcriptSwitch", { mode: modeLabel })}
+						title={t("topbar.transcriptSwitch", { mode: modeLabel })}
+						onClick={() => setTranscriptMode(transcriptMode === "light" ? "raw" : "light")}
+					>
+						<Icon name="layers" size={13} />
+						<span>{modeLabel}</span>
+					</button>
 					<span className="topbar-divider" aria-hidden="true" />
 					<OpenWorkspaceMenu ready={props.conn === "ready" && !operating} />
 					{props.workspace && (

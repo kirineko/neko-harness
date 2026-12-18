@@ -9,6 +9,7 @@ import {
 	type ChatWeight,
 	isDefaultAppearance,
 	type Theme,
+	type TranscriptMode,
 	useAppearance,
 } from "../lib/appearance";
 import { type PlainKey, type Translate, useT } from "../lib/i18n/index.ts";
@@ -18,6 +19,11 @@ const THEME_OPTIONS: readonly { id: Theme; label: PlainKey; blurb: PlainKey }[] 
 	{ id: "light", label: "appearance.theme.light", blurb: "appearance.theme.lightBlurb" },
 	{ id: "sakura", label: "appearance.theme.sakura", blurb: "appearance.theme.sakuraBlurb" },
 	{ id: "dark", label: "appearance.theme.dark", blurb: "appearance.theme.darkBlurb" },
+];
+
+const TRANSCRIPT_MODE_OPTIONS: readonly { id: TranscriptMode; label: PlainKey }[] = [
+	{ id: "light", label: "appearance.transcript.light" },
+	{ id: "raw", label: "appearance.transcript.raw" },
 ];
 
 const FONT_OPTIONS: readonly { id: ChatFont; label: PlainKey }[] = [
@@ -78,6 +84,7 @@ function Section(props: { id: string; title: string; blurb?: string; children: R
 function ChipGroup<T extends string>(props: {
 	name: string;
 	label: string;
+	hideLegend?: boolean;
 	hint?: string;
 	options: readonly { id: T; label: PlainKey }[];
 	value: T;
@@ -86,8 +93,8 @@ function ChipGroup<T extends string>(props: {
 	const t = useT();
 	return (
 		<fieldset className="m-0 min-w-0 border-0 p-0">
-			<legend className="text-sm font-semibold text-ink-900">{props.label}</legend>
-			<div className="mt-2 flex flex-wrap gap-1.5">
+			<legend className={props.hideLegend ? "sr-only" : "text-sm font-semibold text-ink-900"}>{props.label}</legend>
+			<div className={props.hideLegend ? "flex flex-wrap gap-1.5" : "mt-2 flex flex-wrap gap-1.5"}>
 				{props.options.map((option) => (
 					<label
 						key={option.id}
@@ -179,6 +186,16 @@ export function AppearancePanel({ store = appearanceStore() }: { store?: Appeara
 		<div className="flex flex-col gap-4">
 			<Section id="theme" title={t("appearance.theme")}>
 				<ThemePicker value={appearance.theme} onPick={(theme) => store.set({ theme })} />
+			</Section>
+			<Section id="transcript" title={t("appearance.transcript")} blurb={t("appearance.transcriptBlurb")}>
+				<ChipGroup
+					name="appearance-transcript"
+					label={t("appearance.transcript")}
+					hideLegend
+					options={TRANSCRIPT_MODE_OPTIONS}
+					value={appearance.transcriptMode}
+					onPick={(transcriptMode) => store.set({ transcriptMode })}
+				/>
 			</Section>
 			<Section id="typography" title={t("appearance.typography")} blurb={t("appearance.typographyBlurb")}>
 				<div className="flex flex-col gap-4">

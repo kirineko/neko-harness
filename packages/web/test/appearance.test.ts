@@ -23,18 +23,30 @@ it("falls back to defaults for missing, broken or unknown values, item by item",
 	expect(parseAppearance(null)).toEqual(DEFAULT_APPEARANCE);
 	expect(parseAppearance("{not json")).toEqual(DEFAULT_APPEARANCE);
 	expect(parseAppearance("[]")).toEqual(DEFAULT_APPEARANCE);
-	expect(parseAppearance(JSON.stringify({ theme: "neon", size: "99", font: "serif", weight: "medium" }))).toEqual({
+	expect(
+		parseAppearance(
+			JSON.stringify({ theme: "neon", transcriptMode: "verbose", size: "99", font: "serif", weight: "medium" }),
+		),
+	).toEqual({
 		...DEFAULT_APPEARANCE,
 		font: "serif",
 		weight: "medium",
 	});
 });
 
-it("round-trips a valid appearance", () => {
-	const value: Appearance = { theme: "dark", font: "mono", size: "18", weight: "semibold", leading: "relaxed" };
+it("round-trips a valid appearance including transcriptMode", () => {
+	const value: Appearance = {
+		theme: "dark",
+		transcriptMode: "raw",
+		font: "mono",
+		size: "18",
+		weight: "semibold",
+		leading: "relaxed",
+	};
 	expect(parseAppearance(serializeAppearance(value))).toEqual(value);
 	expect(isDefaultAppearance(value)).toBe(false);
 	expect(isDefaultAppearance(DEFAULT_APPEARANCE)).toBe(true);
+	expect(DEFAULT_APPEARANCE.transcriptMode).toBe("light");
 });
 
 it("writes data attributes only for non-default values and updates meta color-scheme", () => {
@@ -78,10 +90,15 @@ it("syncs from storage events of other tabs", () => {
 		target: dom.window,
 	});
 	store.start();
-	dom.window.localStorage.setItem(APPEARANCE_KEY, serializeAppearance({ ...DEFAULT_APPEARANCE, theme: "dark" }));
+	dom.window.localStorage.setItem(
+		APPEARANCE_KEY,
+		serializeAppearance({ ...DEFAULT_APPEARANCE, theme: "dark", transcriptMode: "raw" }),
+	);
 	dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: APPEARANCE_KEY }));
 	expect(store.get().theme).toBe("dark");
+	expect(store.get().transcriptMode).toBe("raw");
 	expect(dom.window.document.documentElement.getAttribute("data-theme")).toBe("dark");
+	expect(dom.window.document.documentElement.getAttribute("data-transcript-mode")).toBe("raw");
 	dom.window.localStorage.clear();
 	dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: null }));
 	expect(store.get()).toEqual(DEFAULT_APPEARANCE);

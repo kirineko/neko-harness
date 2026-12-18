@@ -106,7 +106,7 @@ it("applies width caps and word-wrapping classes to committed, streaming and exp
 		},
 	};
 
-	const { host, unmount } = await mount(<MessageList view={view} busy={true} />);
+	const { host, unmount } = await mount(<MessageList view={view} busy={true} transcriptMode="raw" />);
 	try {
 		const assistantBubbles = [...host.querySelectorAll<HTMLElement>(".bubble-assistant")];
 		expect(assistantBubbles).toHaveLength(2);

@@ -6,10 +6,12 @@ import type { PlanRecord, QuestionSummary } from "@neko-harness/core/interaction
 import type { SkillInvocation } from "@neko-harness/core/skill-invocation";
 import { WHALE_GRID } from "@neko-harness/core/whale-art";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type TranscriptMode, useAppearance } from "../lib/appearance.ts";
 import { localizeCoreText } from "../lib/i18n/core-text.ts";
 import { type Translate, useT } from "../lib/i18n/index.ts";
 import { questionUi } from "../lib/question-ui";
 import { getState } from "../lib/store";
+import { buildLightTranscript, type ProcessEntry } from "../lib/transcript-view.ts";
 import { AskUserRow } from "./ask-user-row";
 import { ToolOrCodemodeCard } from "./codemode-card";
 import { CopyButton } from "./copy-button";
@@ -19,11 +21,13 @@ import { JobReportCard } from "./job-report-card";
 import { Markdown } from "./markdown";
 import { PlanRow } from "./plan-row";
 import { Icon } from "./primitives";
+import { ProcessGroupCard } from "./process-group-card";
 import { SkillInvocationCard } from "./skill-card";
 import { SubagentCallCard, SubagentReportCard } from "./subagent-cards";
 import { ThinkingBlock } from "./thinking";
 
 const BOTTOM_THRESHOLD = 48;
+const EMPTY_EXPANDED: ReadonlySet<string> = new Set();
 
 type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -225,18 +229,27 @@ function AssistantBody({ thinking, text, streaming }: { thinking: string; text: 
 	);
 }
 
-function AssistantRow({ item, fork }: { item: Extract<ChatItem, { type: "assistant" }>; fork?: ReactNode }) {
+function AssistantRow({
+	item,
+	fork,
+	stripThinking = false,
+}: {
+	item: Extract<ChatItem, { type: "assistant" }>;
+	fork?: ReactNode;
+	stripThinking?: boolean;
+}) {
 	const t = useT();
+	const visibleThinking = stripThinking ? "" : item.thinking;
 	// 只有工具调用、没有文本/thinking/提示时不渲染气泡（工具卡片独立成行）；
 	// 流式期间文本从无到有，出现时再渲染，不会闪烁。
-	const bare = item.text.trim() === "" && item.thinking.trim() === "" && item.note === null;
+	const bare = item.text.trim() === "" && visibleThinking.trim() === "" && item.note === null;
 	// 没有正文的最终回答仍是合法的分叉点（锚点不要求有文字），所以分叉入口单独成行。
 	if (bare && !fork) return null;
 	return (
 		<div className="chat-row anim-other flex flex-col items-start">
 			{!bare && (
 				<div className="bubble-assistant min-w-0 max-w-full space-y-1.5 px-4 py-2.5">
-					<AssistantBody thinking={item.thinking} text={item.text} />
+					<AssistantBody thinking={visibleThinking} text={item.text} />
 					{item.note !== null && (
 						<div className="break-words text-xs text-sakura-800 italic">⚠ {localizeCoreText(item.note, t)}</div>
 					)}
@@ -300,10 +313,12 @@ function ToolRow({
 	item,
 	pending,
 	plan,
+	hideNonCuaImages = false,
 }: {
 	item: Extract<ChatItem, { type: "tool" }>;
 	pending?: readonly QuestionSummary[];
 	plan?: PlanRecord | null;
+	hideNonCuaImages?: boolean;
 }) {
 	const interaction = item.interaction;
 	if (interaction?.kind === "ask_user") {
@@ -352,7 +367,9 @@ function ToolRow({
 				diffRemoved={item.diffRemoved}
 				diffTruncated={item.diffTruncated}
 			/>
-			{!isCua && item.images && item.images.length > 0 && <ImageGallery images={item.images} className="mt-2" />}
+			{!isCua && !hideNonCuaImages && item.images && item.images.length > 0 && (
+				<ImageGallery images={item.images} className="mt-2" />
+			)}
 		</div>
 	);
 }
@@ -399,6 +416,7 @@ export function MessageList({
 	onLoadEarlier,
 	focusEntry,
 	fork,
+	transcriptMode,
 }: {
 	view: ChatView | null;
 	sessionId?: string | null;
@@ -409,13 +427,32 @@ export function MessageList({
 	onLoadEarlier?: () => Promise<void>;
 	/** 只有主会话传入；子 agent 的只读历史不能分叉。 */
 	fork?: { onFork: (anchor: ForkAnchor) => void; disabled: boolean };
+	/** 可选显式覆写；缺省读取全局外观偏好，使主会话与子智能体侧栏保持一致。 */
+	transcriptMode?: TranscriptMode;
 }) {
 	const t = useT();
+	const appearance = useAppearance();
+	const mode: TranscriptMode = transcriptMode ?? appearance.transcriptMode;
 	const containerRef = useRef<HTMLDivElement>(null);
 	const focusedEntry = useRef("");
 	const stickRef = useRef(true);
 	const loadingEarlier = useRef(false);
 	const [showJump, setShowJump] = useState(false);
+	const [expandedState, setExpandedState] = useState<{
+		sessionId: string | null | undefined;
+		keys: ReadonlySet<string>;
+	}>(() => ({ sessionId, keys: EMPTY_EXPANDED }));
+	const expandedGroups = expandedState.sessionId === sessionId ? expandedState.keys : EMPTY_EXPANDED;
+
+	const toggleGroup = (key: string): void => {
+		setExpandedState((prev) => {
+			const base = prev.sessionId === sessionId ? prev.keys : EMPTY_EXPANDED;
+			const next = new Set(base);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			return { sessionId, keys: next };
+		});
+	};
 
 	const items = view?.items ?? [];
 	const streaming = view?.streaming ?? null;
@@ -477,12 +514,134 @@ export function MessageList({
 		}
 	};
 
+	const renderToolItem = (item: Extract<ChatItem, { type: "tool" }>, hideNonCuaImages = false): ReactNode => {
+		const child = view?.subagents?.find((d) => d.callId === item.callId);
+		return child && onSubagent ? (
+			<SubagentCallCard key={item.key} round={child} onOpen={() => onSubagent(child.taskId)} />
+		) : (
+			<div key={item.key}>
+				<ToolRow
+					item={item}
+					pending={view?.questions?.pending}
+					plan={view?.plan?.current}
+					hideNonCuaImages={hideNonCuaImages}
+				/>
+				{view?.approvals
+					?.filter((a) => a.callId === item.callId && a.status !== "pending")
+					.map((a) => (
+						<p key={a.id} className="chat-row text-xs text-ink-500">
+							{t("message.approvalLine", {
+								status: t(`approval.status.${a.status as "allowed" | "denied" | "cancelled"}`),
+							})}
+						</p>
+					))}
+			</div>
+		);
+	};
+
+	const renderChatItem = (item: ChatItem, stripThinking = false): ReactNode => {
+		switch (item.type) {
+			case "user": {
+				const round = view?.rounds?.find((r) => r.inputEntryId === item.id || r.taskId === item.subagentRoundId);
+				return (
+					<div key={item.key} data-entry-id={item.id}>
+						{round && (
+							<details className="chat-row border-t border-sakura-200 pt-2 text-xs text-ink-500">
+								<summary className="cursor-pointer">
+									{t("message.round", {
+										round: round.round ?? "",
+										title: round.title,
+										status: taskStatus(t, round.status),
+									})}
+								</summary>
+								<p className="pt-1">
+									{round.roundUsage
+										? t("message.roundUsage", {
+												input: round.roundUsage.input,
+												output: round.roundUsage.output,
+												cacheRead: round.roundUsage.cacheRead,
+												cacheWrite: round.roundUsage.cacheWrite,
+												cost: round.roundUsage.cost.toFixed(4),
+											})
+										: t("message.roundUsageMissing")}
+								</p>
+							</details>
+						)}
+						<UserRow
+							text={item.text}
+							copy={copyText(item)}
+							images={item.images}
+							skill={item.skill}
+							defaultImagePrompt={item.defaultImagePrompt}
+							fork={forkButton(item)}
+						/>
+					</div>
+				);
+			}
+			case "assistant":
+				return <AssistantRow key={item.key} item={item} fork={forkButton(item)} stripThinking={stripThinking} />;
+			case "tool":
+				return renderToolItem(item);
+			case "system":
+				if (item.compactionSummary?.trim())
+					return <CompactionCard key={`${sessionId}:${item.key}`} summary={item.compactionSummary} />;
+				if (item.subagentReport?.length)
+					return <SubagentReportCard key={item.key} reports={item.subagentReport} onOpen={onSubagent} />;
+				return item.jobId !== undefined ? (
+					<JobReportCard key={item.key} text={item.text} jobId={item.jobId} jobIds={item.jobIds} jobs={view?.jobs} />
+				) : (
+					<SystemRow key={item.key} text={item.text} decision={item.planDecision !== undefined} />
+				);
+			default:
+				return null;
+		}
+	};
+
+	const renderProcessEntry = (entry: ProcessEntry): ReactNode => {
+		switch (entry.kind) {
+			case "thinking":
+			case "streaming-thinking":
+				return <ThinkingBlock key={entry.key} text={entry.text} />;
+			case "preamble":
+				return <AssistantRow key={entry.key} item={entry.item} stripThinking />;
+			case "streaming-preamble":
+				return (
+					<div key={entry.key} className="chat-row flex justify-start">
+						<div className="bubble-assistant min-w-0 max-w-full px-3.5 py-2 text-sm">
+							<Markdown text={entry.text} streaming />
+						</div>
+					</div>
+				);
+			case "tool":
+				return renderToolItem(entry.item, true);
+			case "streaming-tool":
+				return (
+					<div key={entry.key} className="chat-row">
+						<ToolOrCodemodeCard
+							codemode={entry.call.codemode}
+							name={entry.call.name}
+							summary={entry.call.summary}
+							detail={entry.call.detail}
+							phase={entry.call.phase}
+							output={entry.call.output}
+							diff={entry.call.diff}
+							diffAdded={entry.call.diffAdded}
+							diffRemoved={entry.call.diffRemoved}
+							diffTruncated={entry.call.diffTruncated}
+						/>
+					</div>
+				);
+		}
+	};
+
+	const lightSegments = mode === "light" ? buildLightTranscript({ items, streaming, busy, view }) : null;
+	const isEmpty = lightSegments !== null ? lightSegments.length === 0 : items.length === 0 && streaming === null;
+
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
+		<div className="flex min-h-0 flex-1 flex-col" data-transcript-mode={mode}>
 			<div ref={containerRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
 				<div className="chat-column flex flex-col gap-3 px-4 py-5">
-					{items.length === 0 &&
-						streaming === null &&
+					{isEmpty &&
 						(emptyLabel ? (
 							<p className="p-4 text-sm text-ink-500">{emptyLabel}</p>
 						) : (
@@ -494,89 +653,47 @@ export function MessageList({
 								<p className="max-w-sm text-sm text-ink-600">{t("message.welcome")}</p>
 							</div>
 						))}
-					{items.map((item) => {
-						switch (item.type) {
-							case "user": {
-								const round = view?.rounds?.find(
-									(r) => r.inputEntryId === item.id || r.taskId === item.subagentRoundId,
-								);
-								return (
-									<div key={item.key} data-entry-id={item.id}>
-										{round && (
-											<details className="chat-row border-t border-sakura-200 pt-2 text-xs text-ink-500">
-												<summary className="cursor-pointer">
-													{t("message.round", {
-														round: round.round ?? "",
-														title: round.title,
-														status: taskStatus(t, round.status),
-													})}
-												</summary>
-												<p className="pt-1">
-													{round.roundUsage
-														? t("message.roundUsage", {
-																input: round.roundUsage.input,
-																output: round.roundUsage.output,
-																cacheRead: round.roundUsage.cacheRead,
-																cacheWrite: round.roundUsage.cacheWrite,
-																cost: round.roundUsage.cost.toFixed(4),
-															})
-														: t("message.roundUsageMissing")}
-												</p>
-											</details>
-										)}
-										<UserRow
-											text={item.text}
-											copy={copyText(item)}
-											images={item.images}
-											skill={item.skill}
-											defaultImagePrompt={item.defaultImagePrompt}
-											fork={forkButton(item)}
-										/>
-									</div>
-								);
+					{lightSegments !== null ? (
+						lightSegments.map((segment) => {
+							switch (segment.kind) {
+								case "item":
+									return renderChatItem(segment.item, segment.stripThinking);
+								case "process":
+									return (
+										<ProcessGroupCard
+											key={segment.key}
+											segment={segment}
+											expanded={expandedGroups.has(segment.key)}
+											onToggle={() => toggleGroup(segment.key)}
+										>
+											{segment.entries.map(renderProcessEntry)}
+										</ProcessGroupCard>
+									);
+								case "tool-images":
+									return (
+										<div key={segment.key} className="chat-row anim-other" data-surfaced-tool-images>
+											<ImageGallery images={segment.images} />
+										</div>
+									);
+								case "streaming-answer":
+									return (
+										<div key={segment.key} className="chat-row stream-block flex justify-start">
+											<div className="bubble-assistant min-w-0 max-w-full space-y-1.5 px-4 py-2.5">
+												<Markdown text={segment.text} streaming />
+												{busy && <span className="stream-caret" aria-hidden />}
+											</div>
+										</div>
+									);
+								default:
+									return null;
 							}
-							case "assistant":
-								return <AssistantRow key={item.key} item={item} fork={forkButton(item)} />;
-							case "tool": {
-								const child = view?.subagents?.find((d) => d.callId === item.callId);
-								return child && onSubagent ? (
-									<SubagentCallCard key={item.key} round={child} onOpen={() => onSubagent(child.taskId)} />
-								) : (
-									<div key={item.key}>
-										<ToolRow item={item} pending={view?.questions?.pending} plan={view?.plan?.current} />
-										{view?.approvals
-											?.filter((a) => a.callId === item.callId && a.status !== "pending")
-											.map((a) => (
-												<p key={a.id} className="chat-row text-xs text-ink-500">
-													{t("message.approvalLine", {
-														status: t(`approval.status.${a.status as "allowed" | "denied" | "cancelled"}`),
-													})}
-												</p>
-											))}
-									</div>
-								);
-							}
-							case "system":
-								if (item.compactionSummary?.trim())
-									return <CompactionCard key={`${sessionId}:${item.key}`} summary={item.compactionSummary} />;
-								if (item.subagentReport?.length)
-									return <SubagentReportCard key={item.key} reports={item.subagentReport} onOpen={onSubagent} />;
-								return item.jobId !== undefined ? (
-									<JobReportCard
-										key={item.key}
-										text={item.text}
-										jobId={item.jobId}
-										jobIds={item.jobIds}
-										jobs={view?.jobs}
-									/>
-								) : (
-									<SystemRow key={item.key} text={item.text} decision={item.planDecision !== undefined} />
-								);
-							default:
-								return null;
-						}
-					})}
-					{streaming !== null && <StreamingRow streaming={streaming} busy={busy} />}
+						})
+					) : (
+						<>
+							{items.map((item) => renderChatItem(item))}
+							{streaming !== null && <StreamingRow streaming={streaming} busy={busy} />}
+						</>
+					)}
 				</div>
 			</div>
 			{showJump && (
