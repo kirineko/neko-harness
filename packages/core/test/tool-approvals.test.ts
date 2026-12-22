@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Context } from "@earendil-works/chord/context";
@@ -678,15 +678,11 @@ it("blocks file:// path bypasses, dangling symlinks, .git/config in auto-edit, w
 		},
 	});
 	try {
-		// A leading @ is part of the name, so this stays under the workspace as a literal "@" folder.
-		const atOutside = await runtime.approvals.buildDescriptor(
-			"write",
-			{ path: `@${join(outside, "at.txt")}`, content: "x" },
-			dir,
-			dir,
-		);
+		// A literal @ keeps the path relative, including the drive letter on Windows.
+		const atPath = `@${join(outside, "at.txt")}`;
+		const atOutside = await runtime.approvals.buildDescriptor("write", { path: atPath, content: "x" }, dir, dir);
 		expect(atOutside?.kind === "write" && atOutside.insideWorkspace).toBe(true);
-		expect(atOutside?.kind === "write" && atOutside.relativePath).toMatch(/^@\//);
+		expect(atOutside?.kind === "write" && atOutside.relativePath).toBe(atPath.split(sep).join("/"));
 
 		const fileUrlOutside = await runtime.approvals.buildDescriptor(
 			"write",
