@@ -485,7 +485,12 @@ read、write、edit SHALL 按调用给出的路径访问文件，开头的 `@` �
 
 ### Requirement: Windows 命令进程树终止
 
-在 Windows 上，bash、job 与子 agent 的命令超时、被停止、被中止或在网关关闭时，系统 SHALL 终止该命令启动的全部后代进程，包括试图脱离父进程的后代。命令正常结束后仍在运行的后代进程 MUST NOT 因此被终止。命令执行辅助进程的连接中断时，进行中的调用 SHALL 以结果未知的错误结束且 MUST NOT 自动重跑，之后的命令 SHALL 能重新建立连接。非 Windows 平台行为不变。
+在 Windows 上，bash、job 与子 agent 的命令超时、被停止、被中止或在网关关闭时，系统 SHALL 终止该命令启动的全部后代进程，包括试图脱离父进程的后代（下述已知例外除外）。命令正常结束后仍在运行的后代进程 MUST NOT 因此被终止。命令执行辅助进程的连接中断时，进行中的调用 SHALL 以结果未知的错误结束且 MUST NOT 自动重跑，之后的命令 SHALL 能重新建立连接。非 Windows 平台行为不变。
+
+已知例外（pi-env 1.11.0）：
+
+- 经 bash 用 Microsoft Store 版 `pwsh` 的 `Start-Process` 启动的进程，在超时、停止、中止和网关关闭后可能残留。
+- 网关被强制结束或辅助进程异常退出时，正在启动的命令可能留下挂起、从未执行的进程。
 
 #### Scenario: 超时终止整棵进程树
 

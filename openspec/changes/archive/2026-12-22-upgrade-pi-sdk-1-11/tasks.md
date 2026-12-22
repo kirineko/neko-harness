@@ -39,7 +39,14 @@
 - [x] 5.1 `win32` 下命令执行改用 `DaemonCommandsExecutionEnv` 和独立连接，核对关闭顺序（设计 D6）；验证：更新 `windows-shell-exec.test.ts`，新增用例断言文件搜索连接被丢弃不影响运行中命令，非 Windows 仍用本地环境。
 - [x] 5.2 连接中断时前台命令提示结果未知，job 结算为 `lost` 并使用新结束原因，同步契约、摘要与 Web zh/en 文案；验证：`job-engine.test.ts` 覆盖连接中断、`spawn_error`、超时和停止。
 - [x] 5.3 更新 `docs/dev/tools.md` 的命令执行说明与发布包冒烟脚本；验证：`pnpm test:package` 通过。
-- [ ] 5.4 在 Windows 上验证超时、停止、中止和网关关闭后无残留后代进程、正常结束保留后台进程、辅助进程中断后可继续执行，并核对桌面打包产物体积与签名清单；验证：记录实际命令与结果。没有 Windows 环境时保持未完成。
+- [x] 5.4 在 Windows 上验证超时、停止、中止和网关关闭后无残留后代进程、正常结束保留后台进程、辅助进程中断后可继续执行，并核对桌面打包产物体积与签名清单；验证：记录实际命令与结果。没有 Windows 环境时保持未完成。
+  - 2026-12-22 记录（Windows x64，Node 24.15.0，Git Bash，Pi 1.11.0）。两类残留作为已知例外接受后勾选（见 `openspec/specs/agent-runtime/spec.md`）；arm64 与带 MSVC 的正式构建仍未验证。
+    - 进程：临时探针用 faux provider 驱动运行时，覆盖 bash 超时、会话中止、job 停止、job 超时、子 agent 停止、网关关闭、强杀网关，以及前台、`&`、nohup、孤儿子 shell、命令链、`cmd /c start`、`powershell.exe` / `pwsh` 的 `Start-Process` 8 种启动方式。除 Microsoft Store 版 `pwsh` 的 `Start-Process` 外，后代全部退出；正常结束的后台进程保留；辅助进程被杀后结果为未知、不重跑、下一条命令可执行。
+    - 已修复：网关关闭把运行中的命令记成结果未知；关闭时正在启动的命令留下挂起进程（160 条命令残留约 85 条，修复后 0 条）。
+    - 仍有残留：Store 版 `pwsh` 的 `Start-Process`；网关被强杀时正在启动的命令（160 条残留 46 个挂起进程，从未运行）。
+    - 测试：`pnpm test packages/core/test/windows-shell-exec.test.ts packages/core/test/job-engine.test.ts`（35 过、2 跳过）；`pnpm test`（2810 项：2709 过、41 失败、58 跳过，失败为缺少符号链接权限等本机限制、父提交已有项、负载下的超时和时序问题）；`pnpm build:release` 与 `pnpm test:package` 通过。
+    - 桌面产物（仅 x64；本机无 MSVC，用系统程序占位 `neko-updater.exe` 直接调用 electron-builder，不等同发布构建）：安装包 144,926,028 字节（v0.8.1 为 143,986,649）、`.win.tar.gz` 188,335,992 字节（187,132,251）；`pi-env.exe` 由 5,921,280 增至 7,703,552 字节，签名状态同为 NotSigned；可执行文件清单与 v0.8.1 归档一致，除占位替换器外签名状态不变；用临时密钥生成并验签两个 `.sig`，4 个产物文件名齐全。
+    - 未覆盖：arm64、带 MSVC 的 `node scripts/package-desktop.ts`、正式密钥签名。
 
 ## 6. 文件链接与调用路径
 

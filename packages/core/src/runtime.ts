@@ -1557,12 +1557,17 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				gitDebounceTimers.clear();
 				pruner.close();
 				jobs.shutdown();
-				await workspaceFiles.close();
+				await workspaceFiles.closeFiles();
 				await metadata.close();
 			})();
 		return closing;
 	};
-	void harness.closed.then(cleanup).catch((error) => options.onReport?.(error));
+	void harness.closed
+		.then(async () => {
+			await cleanup();
+			await workspaceFiles.close();
+		})
+		.catch((error) => options.onReport?.(error));
 	harness.resume();
 
 	// Serialize admission and configuration; preprocessing must use the admitted model.
@@ -2772,7 +2777,12 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			if (memMcpDir) await rm(memMcpDir, { recursive: true, force: true }).catch(() => {});
 			await codemode.close();
 			await cleanup();
-			return harness.close(context);
+			// Closing the Harness aborts the running commands; their connection must outlive it.
+			try {
+				await harness.close(context);
+			} finally {
+				await workspaceFiles.close();
+			}
 		},
 	};
 }

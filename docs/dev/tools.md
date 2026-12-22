@@ -43,7 +43,9 @@ sources:
 ## 命令执行
 
 - `bash`、`job`、子 agent 和 git 都经 `WorkspaceFiles.env(cwd)` 的 `exec` 运行。`win32` 上它是 `DaemonCommandsExecutionEnv`，命令由 pi-env 辅助进程放进各自的 job object，超时、停止、中止、`cleanup` 和关闭会结束整棵进程树（`taskkill /T` 漏掉父进程已退出的后代）；正常结束后仍在运行的后代保留。其他平台仍由 Node 直接启动。
+- 已知例外（Windows 实测，pi-env 1.11.0）：经 bash 用 Microsoft Store 版 `pwsh` 的 `Start-Process` 启动的进程，在超时、停止、中止和网关关闭后仍会残留。`powershell.exe` 的 `Start-Process` 和前台 `pwsh` 子进程能正常结束；非 Store 版 `pwsh` 未测。
 - 命令与文件搜索各用一个 `Connection`。文件搜索在启动超时或协议不支持时会丢弃自己的连接，共用会连带结束运行中的命令。
+- 网关关闭时，命令连接要等 `harness.close` 中止并收完运行中的命令后才关闭；提前关闭会把它们记成结果未知。关闭连接前还会中止其余未返回的命令（如 git）并等应答：辅助进程正在创建进程时断开，会留下永远挂起、从未运行的进程。网关被强杀或辅助进程异常退出时无法避免这种残留（Windows 实测强杀网关可复现）。
 - 辅助进程连接中断时，进行中的命令以 `CommandResultUnknownError`（结果未知）结束且不重跑，job 结算为 `lost`、原因 `connection-lost`；下一条命令会重建连接。辅助进程启动失败仍是 `spawn_error`。
 
 ## Plan 模式

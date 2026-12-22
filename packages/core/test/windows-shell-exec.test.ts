@@ -1,6 +1,8 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
@@ -116,8 +118,73 @@ it("ends the whole process tree of running commands when closed", async () => {
 	await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
 });
 
+it.runIf(process.platform === "win32")(
+	"leaves no suspended process behind when closed while commands are starting",
+	{ timeout: 30_000 },
+	async () => {
+		const marker = `neko.close-test=${process.pid}`;
+		for (let delay = 0; delay < 16; delay += 2) {
+			const files = new WorkspaceFiles(undefined, undefined, "win32");
+			const env = files.env(process.cwd());
+			await env.exec(["git", "--version"], undefined, BACKGROUND_CONTEXT);
+			const starting = Array.from({ length: 4 }, () =>
+				env.exec(["git", "-c", marker, "--version"], undefined, BACKGROUND_CONTEXT),
+			);
+			await sleep(delay);
+			await files.close();
+			await Promise.all(starting);
+		}
+		const left = execFileSync(
+			"powershell.exe",
+			[
+				"-NoProfile",
+				"-Command",
+				`Get-CimInstance Win32_Process -Filter "Name='git.exe'" | Where-Object CommandLine -like '*${marker} *' | ForEach-Object ProcessId`,
+			],
+			{ encoding: "utf8" },
+		)
+			.split(/\s+/)
+			.filter(Boolean)
+			.map(Number);
+		for (const pid of left) process.kill(pid);
+		expect(left).toEqual([]);
+	},
+);
+
 const toolCall = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
 	fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+
+it("closes with commands running without reporting their results as unknown", { timeout: 30_000 }, async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-shell-close-"));
+	const open = async (responses: ReturnType<typeof fauxAssistantMessage>[]) => {
+		const faux = fauxProvider();
+		faux.setResponses(responses);
+		return createNekoRuntime({
+			storagePath: join(dir, "db.sqlite"),
+			cwd: dir,
+			credentials: new InMemoryCredentialStore(),
+			providers: [faux.provider],
+			model: { provider: "faux", modelId: "faux-1" },
+		});
+	};
+	let runtime = await open([
+		toolCall("job", { action: "start", command: "echo job-up; sleep 60", title: "t" }),
+		toolCall("bash", { command: "echo up > fg-started; sleep 60" }),
+	]);
+	try {
+		await runtime.submit("go");
+		await vi.waitFor(() => readFile(join(dir, "fg-started")), { timeout: 15_000 });
+		await runtime.close();
+
+		runtime = await open([fauxAssistantMessage([fauxText("a")]), fauxAssistantMessage([fauxText("b")])]);
+		await vi.waitFor(async () => expect((await toolResults(runtime)).join()).toContain('"toolName":"bash"'));
+		expect((await toolResults(runtime)).join()).not.toContain("Command result unknown");
+		expect((await runtime.root.jobOutput("job-1")).output.text).toBe("job-up\n");
+	} finally {
+		await runtime.close();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
 
 async function openWithoutShell(dir: string, responses: ReturnType<typeof fauxAssistantMessage>[]) {
 	const faux = fauxProvider();

@@ -129,6 +129,8 @@ type WorkspaceWatch = {
 export class WorkspaceFiles {
 	#connection?: Connection;
 	#commands?: Connection;
+	#running = new Set<Promise<unknown>>();
+	#stopCommands = new AbortController();
 	#starting?: Promise<Connection>;
 	#session?: number;
 	#cache = new Map<string, Cached>();
@@ -260,6 +262,17 @@ export class WorkspaceFiles {
 		return this.#commands;
 	}
 
+	#trackCommands(env: LocalExecutionEnv) {
+		const exec = env.exec.bind(env);
+		env.exec = (command, options, context) => {
+			const result = exec(command, options, withAbortSignal(this.#stopCommands.signal, context));
+			this.#running.add(result);
+			const done = () => this.#running.delete(result);
+			void result.then(done, done);
+			return result;
+		};
+	}
+
 	/** Environment for tools and git. On Windows the helper runs commands, so it can end their whole process tree. */
 	env(cwd: string): LocalExecutionEnv {
 		const shell = this.#shell?.status();
@@ -273,6 +286,7 @@ export class WorkspaceFiles {
 		if (this.#platform === "win32") {
 			env = new DaemonCommandsExecutionEnv({ ...options, connection: this.#commandConnection() });
 			reportUnknownResults(env);
+			this.#trackCommands(env);
 		} else env = new LocalExecutionEnv({ ...options, connection: this.#open() });
 		if (shell !== undefined && shell.kind !== "found") requireShell(env, windowsShellMessage(shell));
 		return env;
@@ -652,7 +666,11 @@ export class WorkspaceFiles {
 		for (const [key, item] of this.#cache) if (item.root === root) this.#drop(key, item);
 	}
 
-	close() {
+	/**
+	 * Stops file discovery and hands out no more environments. Running commands keep their connection: closing it under
+	 * them would report their results as unknown, so abort them first and then call `close`.
+	 */
+	closeFiles() {
 		this.#closing ??= (async () => {
 			this.#closed = true;
 			clearInterval(this.#timer);
@@ -661,9 +679,18 @@ export class WorkspaceFiles {
 			if (this.#connection) this.#discardConnection(this.#connection);
 			await Promise.allSettled(pending);
 			await Promise.allSettled([...this.#disposing]);
-			await this.#commands?.close().catch(() => {});
 		})();
 		return this.#closing;
+	}
+
+	/** Ends the commands still running as well. */
+	async close() {
+		await this.closeFiles();
+		// A connection closed while the helper is starting a process leaves it suspended forever, so abort first and wait
+		// for the helper to answer.
+		this.#stopCommands.abort();
+		await Promise.allSettled([...this.#running]);
+		await this.#commands?.close().catch(() => {});
 	}
 }
 
