@@ -14,7 +14,6 @@ import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
-import { SANDBOX_BUSY } from "../src/codemode.ts";
 import type { CodemodeMode } from "../src/codemode-mode.ts";
 import { McpManager, type McpTransportFactory } from "../src/mcp-manager.ts";
 import { createMcpExtension } from "../src/mcp-tools.ts";
@@ -794,7 +793,7 @@ it.each(["coder", "explore", "plan"] as const)("filters pending namespaces for %
 	}
 });
 
-it("frees the only worker when a pending MCP call is aborted", async () => {
+it("does not hold the only worker while a pending MCP call is parked", async () => {
 	const faux = fauxProvider();
 	const gate = connectionGate();
 	const calls: Array<{ tool: string; args: Record<string, unknown> }> = [];
@@ -813,13 +812,10 @@ it("frees the only worker when a pending MCP call is aborted", async () => {
 			await other.waitAnswer(await other.submit("run"));
 			return (await toolResults(runtime, other.id)).at(-1)!;
 		};
-		const busy = await runOther();
-		expect(busy.isError).toBe(true);
-		expect(resultText(busy)).toContain(SANDBOX_BUSY);
+		const parked = await runOther();
+		expect(parked.isError).toBe(false);
+		expect(resultText(parked)).toContain("worker available");
 		await runtime.abort();
-		const resumed = await runOther();
-		expect(resumed.isError).toBe(false);
-		expect(resultText(resumed)).toContain("worker available");
 		expect(calls).toEqual([]);
 	} finally {
 		gate.start.resolve();

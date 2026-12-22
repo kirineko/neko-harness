@@ -13,6 +13,8 @@ import { jobLogsDirForStorage } from "../src/job-logs.ts";
 import { JOB_LIMITS } from "../src/jobs.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import { listDelegations } from "../src/subagents.ts";
+import type { WindowsShellResolver } from "../src/windows-shell.ts";
+import { WorkspaceFiles } from "../src/workspace-files.ts";
 
 const alive = (pid: number) => {
 	try {
@@ -797,3 +799,125 @@ it("pins filtered disk output to the byte offset captured before concurrent appe
 		expect(result).not.toContain("later");
 		expect((await manager.readOutput(io, id, jobId, initial.length)).output.text).toBe("later\n");
 	}));
+
+/** Run the session's commands through the daemon, as on Windows. */
+async function withHelperCommands(fn: (dir: string) => Promise<void>, shell?: WindowsShellResolver) {
+	const helper = new WorkspaceFiles(undefined, shell, "win32");
+	const env = WorkspaceFiles.prototype.env;
+	const spy = vi.spyOn(WorkspaceFiles.prototype, "env").mockImplementation((cwd) => env.call(helper, cwd));
+	try {
+		await withDir(fn);
+	} finally {
+		spy.mockRestore();
+		await helper.close();
+	}
+}
+
+// `$PPID` of the job's shell is the daemon only for a native bash; on Windows it is an MSYS pid.
+it.skipIf(process.platform === "win32")(
+	"settles a job as lost when the command helper goes away, reports it once and does not run it again",
+	() =>
+		withHelperCommands(async (dir) => {
+			const runtime = await open(dir, [
+				call({ action: "start", command: "echo run >> marker; echo $PPID; sleep 5" }),
+				answer("running"),
+				answer("noted"),
+				call({ action: "start", command: "echo again" }),
+				answer("done"),
+			]);
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				await until(async () => (await runtime.root.jobOutput("job-1")).output.text.includes("\n"));
+				process.kill(Number.parseInt((await runtime.root.jobOutput("job-1")).output.text, 10), "SIGKILL");
+
+				await until(async () => (await reports(runtime)).length === 1);
+				const [job] = await runtime.root.jobs();
+				expect(job).toMatchObject({ status: "lost", reason: "connection-lost" });
+				expect((await runtime.root.jobOutput("job-1")).output.text).toContain("Command result unknown");
+				await until(async () => (await entries(runtime)).some((e) => JSON.stringify(e.model).includes("noted")));
+
+				await runtime.waitAnswer(await runtime.submit("again"));
+				expect((await runtime.root.jobs()).find((j) => j.jobId === "job-2")).toMatchObject({ status: "exited" });
+				expect(await readFile(join(dir, "marker"), "utf8")).toBe("run\n");
+				expect(await reports(runtime)).toHaveLength(1);
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+	"tells the model a foreground command's result is unknown when the helper goes away, then runs the next one",
+	() =>
+		withHelperCommands(async (dir) => {
+			const bash = (command: string) =>
+				fauxAssistantMessage([fauxToolCall("bash", { command })], { stopReason: "toolUse" });
+			const runtime = await open(dir, [
+				bash("echo run >> marker; echo $PPID > pid; sleep 5"),
+				bash("echo next-command"),
+				answer("done"),
+			]);
+			try {
+				const submitted = await runtime.submit("go");
+				const pid = async () => Number.parseInt(await readFile(join(dir, "pid"), "utf8").catch(() => ""), 10);
+				await until(async () => (await pid()) > 0);
+				process.kill(await pid(), "SIGKILL");
+
+				expect(await runtime.waitAnswer(submitted)).toEqual({ status: "done", text: "done" });
+				const [next, lost] = await toolTexts(runtime);
+				expect(lost).toContain("Command result unknown");
+				expect(next).toContain("next-command");
+				expect(await readFile(join(dir, "marker"), "utf8")).toBe("run\n");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it(
+	"keeps timeout and stop outcomes for commands run by the helper",
+	() =>
+		withHelperCommands(async (dir) => {
+			const runtime = await open(dir, [
+				call({ action: "start", command: "sleep 30", timeout: 1 }, { action: "start", command: hangingTreeCommand() }),
+				answer("running"),
+				answer("noted"),
+				answer("noted"),
+			]);
+			let child = 0;
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				const jobs = async () => new Map((await runtime.root.jobs()).map((j) => [j.command === "sleep 30", j]));
+				// Both start in one turn, so which of them becomes job-1 is not fixed.
+				const tree = (await jobs()).get(false)!.jobId;
+				await until(async () => (await runtime.root.jobOutput(tree)).output.text.includes("\n"));
+				child = Number.parseInt((await runtime.root.jobOutput(tree)).output.text.trim(), 10);
+				await until(async () => (await jobs()).get(true)?.status === "failed");
+				expect((await jobs()).get(true)).toMatchObject({ reason: "timeout" });
+
+				expect((await runtime.root.stopJob((await jobs()).get(false)!.jobId)).status).toBe("stopped");
+				await until(() => !alive(child));
+				expect((await jobs()).get(false)).toMatchObject({ status: "stopped", reason: "aborted" });
+			} finally {
+				if (child && alive(child)) process.kill(child, "SIGKILL");
+				await runtime.close();
+			}
+		}),
+	30_000,
+);
+
+it("reports a shell that cannot start through the helper as could not start", () =>
+	withHelperCommands(
+		async (dir) => {
+			const runtime = await open(dir, [call({ action: "start", command: "echo x" }), answer("done")]);
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				expect((await runtime.root.jobs())[0]).toMatchObject({ status: "failed", reason: "spawn-error" });
+			} finally {
+				await runtime.close();
+			}
+		},
+		{ status: () => ({ kind: "found", path: "/nonexistent/bash", source: "config" }) },
+	));

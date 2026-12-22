@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { FileLinkContext, isLocalFileHref } from "../lib/file-link.ts";
 import { type DiagramSlot, parseMarkdownSegments } from "../lib/markdown-html";
 import { MermaidBlock } from "./mermaid-block";
 import { SvgBlock } from "./svg-block";
@@ -54,16 +55,38 @@ function HtmlSegment({ html, slots, streaming }: { html: string; slots: readonly
 /** Markdown 渲染：marked 解析（含代码块语法高亮、公式、Mermaid 与 SVG 图表）+ DOMPurify 消毒（spec：模型输出必须消毒）。 */
 export function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
 	const segments = useMemo(() => parseMarkdownSegments(text), [text]);
+	const openFileLink = useContext(FileLinkContext);
+	// A local path is not a page of this app: following it would only reach "not found".
+	const onLinkClick = (event: MouseEvent) => {
+		const href = (event.target as Element).closest("a[href]")?.getAttribute("href");
+		if (!href || !isLocalFileHref(href)) return;
+		event.preventDefault();
+		openFileLink?.(href);
+	};
+	const onLinkAuxClick = (event: MouseEvent) => {
+		if (event.button === 1) onLinkClick(event);
+	};
 	const single = segments.length === 1 ? segments[0] : undefined;
 	if (single?.type === "html" && single.slots.length === 0) {
-		// biome-ignore lint/security/noDangerouslySetInnerHtml: Markdown 已经过 DOMPurify.sanitize 消毒（无脚本/事件属性），公式经 KaTeX（trust:false）渲染并单独消毒。
-		return <div className="md" dangerouslySetInnerHTML={{ __html: single.html }} />;
+		return (
+			// biome-ignore lint/a11y/noStaticElementInteractions: Delegates the clicks of the links inside; keyboard activation of a link fires click too.
+			// biome-ignore lint/a11y/useKeyWithClickEvents: Same as above.
+			<div
+				className="md"
+				onClick={onLinkClick}
+				onAuxClick={onLinkAuxClick}
+				// biome-ignore lint/security/noDangerouslySetInnerHtml: Markdown 已经过 DOMPurify.sanitize 消毒（无脚本/事件属性），公式经 KaTeX（trust:false）渲染并单独消毒。
+				dangerouslySetInnerHTML={{ __html: single.html }}
+			/>
+		);
 	}
 	let htmlIndex = 0;
 	let mermaidIndex = 0;
 	let svgIndex = 0;
 	return (
-		<div className="md">
+		// biome-ignore lint/a11y/noStaticElementInteractions: Delegates the clicks of the links inside; keyboard activation of a link fires click too.
+		// biome-ignore lint/a11y/useKeyWithClickEvents: Same as above.
+		<div className="md" onClick={onLinkClick} onAuxClick={onLinkAuxClick}>
 			{segments.map((segment) => {
 				if (segment.type === "mermaid") {
 					const key = `m-${mermaidIndex++}`;

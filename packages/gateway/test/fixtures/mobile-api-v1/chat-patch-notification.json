@@ -9,6 +9,29 @@
 			"upserts": [
 				{ "key": "e1031", "type": "system", "text": "[context compacted]" },
 				{
+					"key": "t-call_9",
+					"type": "tool",
+					"tool": {
+						"callId": "call_9",
+						"name": "codemode",
+						"summary": "const readme = await tools.read(…)",
+						"status": "done",
+						"codemode": {
+							"calls": [
+								{
+									"id": 1,
+									"name": "read",
+									"args": "{\"path\":\"README.md\"}",
+									"status": "ok",
+									"durationMs": 12,
+									"path": "README.md"
+								}
+							],
+							"omitted": 0
+						}
+					}
+				},
+				{
 					"key": "t-call_10",
 					"type": "tool",
 					"tool": {

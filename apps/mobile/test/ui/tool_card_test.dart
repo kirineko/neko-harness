@@ -276,6 +276,44 @@ void main() {
     expect(find.textContaining('tools.read'), findsOneWidget);
   });
 
+  testWidgets('codemode 嵌套调用显示文件路径，长路径在窄屏换行不溢出', (tester) async {
+    final long = 'src/${'deeply-nested-folder/' * 12}file.ts';
+    final transcript = Transcript()
+      ..applySnapshot(
+        snapshotOf(<Map<String, dynamic>>[
+          codemodeItem(
+            codemode: <String, dynamic>{
+              'calls': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 1,
+                  'name': 'read',
+                  'args': '{}',
+                  'status': 'ok',
+                  'path': long,
+                },
+                <String, dynamic>{
+                  'id': 2,
+                  'name': 'bash',
+                  'args': 'ls',
+                  'status': 'ok',
+                },
+              ],
+              'omitted': 0,
+            },
+          ),
+        ]),
+      );
+    await tester.binding.setSurfaceSize(const Size(320, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _pump(tester, transcript, _Actions(transcript));
+    await tester.tap(find.text('codemode'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(long), findsOneWidget);
+    expect(tester.getSize(find.text(long)).width, lessThan(320));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('缺少 codemode 字段时按普通工具项显示', (tester) async {
     final transcript = Transcript()
       ..applySnapshot(snapshotOf(<Map<String, dynamic>>[codemodeItem()]));

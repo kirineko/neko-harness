@@ -54,6 +54,17 @@ Object.assign(globalThis, {
 const submits: unknown[][] = [];
 const responds: unknown[][] = [];
 const decisions: unknown[] = [];
+const openedFiles: string[] = [];
+
+const folderEntries: Record<string, [string, "directory" | "file"][]> = {
+	"": [
+		["docs", "directory"],
+		["src", "directory"],
+	],
+	docs: [["guide.md", "file"]],
+	src: [["app.ts", "file"]],
+};
+
 let records = new Map<number, QuestionRecord>();
 
 const approval = {
@@ -111,6 +122,28 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 		addWorkspace: async () => {},
 		archiveSession: async () => {},
 		configure: async () => {},
+		workspace: () => ({
+			supported: true,
+			gitSupported: false,
+			summary: () => undefined,
+			gitSummary: () => undefined,
+			dir: async (path: string) => ({
+				path,
+				entries: (folderEntries[path] ?? []).map(([name, kind]) => ({
+					name,
+					path: path === "" ? name : `${path}/${name}`,
+					kind,
+				})),
+				limited: false,
+				incomplete: false,
+			}),
+			file: async (path: string) => {
+				if (path in folderEntries) throw new Error("Not a file.");
+				openedFiles.push(path);
+				return { path, size: 10, mtimeMs: 1, kind: "text", content: `body of ${path}`, truncated: false };
+			},
+			changes: async () => ({ revision: 0, truncated: false, files: [] }),
+		}),
 	},
 	reportError: () => {},
 }));
@@ -187,6 +220,7 @@ beforeEach(() => {
 	responds.length = 0;
 	decisions.length = 0;
 	notifications.length = 0;
+	openedFiles.length = 0;
 	viewportWidth = 1440;
 	questionUi.reset();
 	records = new Map();
@@ -586,4 +620,48 @@ it("prefixes the tab title for a waiting plan only while hidden, and restores it
 	await act(async () => storeActions.setView(chatView({ busy: false })));
 	expect(document.title).toBe("neko.harness");
 	Reflect.deleteProperty(document, "hidden");
+});
+
+it("opens the local links of an answer in the workspace panel instead of navigating", async () => {
+	connect({
+		busy: false,
+		changes: { revision: 0, files: 0 } as never,
+		items: [
+			{
+				type: "assistant",
+				key: "e1",
+				id: 1,
+				thinking: "",
+				text: "[code](src/app.ts:2) [notes](/w/my%20dir/notes.md) [outside](/etc/hosts) [site](https://example.com) [folder](docs/) [bare](src)",
+				stopReason: "stop",
+				errorMessage: null,
+				note: null,
+			},
+		] as never,
+	});
+	const host = await mount();
+	const follow = async (label: string, type = "click", button = 0) => {
+		const link = [...host.querySelectorAll("a")].find((a) => a.textContent === label)!;
+		const event = new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button });
+		await act(async () => void link.dispatchEvent(event));
+		await flush();
+		return event.defaultPrevented;
+	};
+	const panel = () => host.querySelector("[data-workspace-panel]")!;
+	expect(await follow("code")).toBe(true);
+	expect(openedFiles).toEqual(["src/app.ts"]);
+	expect(panel().textContent).toContain("body of src/app.ts");
+	expect(await follow("notes", "auxclick", 1)).toBe(true);
+	expect(openedFiles.at(-1)).toBe("my dir/notes.md");
+	expect(await follow("outside")).toBe(true);
+	expect(host.querySelector('[role="alert"]')!.textContent).toContain("无法在工作区中打开：/etc/hosts");
+	expect(openedFiles).toHaveLength(2);
+	expect(await follow("site")).toBe(false);
+	const rows = () => [...panel().querySelectorAll<HTMLElement>("[role=treeitem]")].map((row) => row.dataset.path);
+	await follow("folder");
+	expect(rows()).toContain("docs/guide.md");
+	await follow("bare");
+	expect(rows()).toContain("src/app.ts");
+	expect(panel().querySelector('[data-testid="file-viewer"]')).toBeNull();
+	act(() => storeActions.clearNotice());
 });

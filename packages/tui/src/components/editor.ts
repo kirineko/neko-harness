@@ -27,16 +27,24 @@ export class BoundedEditor extends Editor {
 			getSuggestions: provider.getSuggestions.bind(provider),
 			applyCompletion: (...args) => {
 				const result = provider.applyCompletion(...args);
-				if (args[4].startsWith("@") && args[3].label.endsWith("/")) {
+				const [, line, col, item, prefix] = args;
+				if (prefix.startsWith("@") && item.label.endsWith("/")) {
 					const epoch = this.#completionEpoch;
+					// The editor drops the item's trigger from the applied text after this returns.
+					const start = col - prefix.length;
+					const dropped = item.trigger && item.value.startsWith(item.trigger) ? item.trigger.length : 0;
+					const lines = result.lines.with(
+						line,
+						result.lines[line]!.slice(0, start) + result.lines[line]!.slice(start + dropped),
+					);
 					// Pi closes the current list after applying. Resume via its public Tab path.
 					queueMicrotask(() => {
 						const cursor = this.getCursor();
 						if (
 							epoch === this.#completionEpoch &&
-							this.getText() === result.lines.join("\n") &&
+							this.getText() === lines.join("\n") &&
 							cursor.line === result.cursorLine &&
-							cursor.col === result.cursorCol
+							cursor.col === result.cursorCol - dropped
 						)
 							super.handleInput("\t");
 					});
@@ -57,6 +65,17 @@ export class BoundedEditor extends Editor {
 		this.resetEscapeSequence();
 		super.setText(text);
 		this.#flushHistory();
+	}
+
+	/**
+	 * Replaces `[start, end)` of `getText()`. `setText` drops Pi's registry of large pastes, so the text around the
+	 * range has to carry their contents; Pi keeps that expansion private, and the version is pinned.
+	 */
+	replaceRange(start: number, end: number, insert: string): void {
+		const raw = this.getText();
+		// biome-ignore lint/complexity/useLiteralKeys: pi-tui 将 expandPasteMarkers 声明为 private，只能用括号访问
+		const expand = (part: string): string => this["expandPasteMarkers"](part);
+		this.setText(expand(raw.slice(0, start)) + insert + expand(raw.slice(end)));
 	}
 
 	/**

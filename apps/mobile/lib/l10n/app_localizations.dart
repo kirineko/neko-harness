@@ -206,6 +206,24 @@ abstract class AppLocalizations {
   /// **'未执行：回答被中断'**
   String get toolNoteNotRun;
 
+  /// No description provided for @answerNoteStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止'**
+  String get answerNoteStopped;
+
+  /// No description provided for @answerNoteTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答被截断，没有生成完整'**
+  String get answerNoteTruncated;
+
+  /// No description provided for @answerNoteError.
+  ///
+  /// In zh, this message translates to:
+  /// **'出错：{message}'**
+  String answerNoteError(String message);
+
   /// No description provided for @errorProviderDisabled.
   ///
   /// In zh, this message translates to:
@@ -997,6 +1015,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'图片未恢复，请重新添加'**
   String get chatNoticeImagesNotRestored;
+
+  /// No description provided for @chatNoticeStopOmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'有 {count} 条排队消息过长，未能取回'**
+  String chatNoticeStopOmitted(int count);
 
   /// No description provided for @chatNoticeAlreadySentWithdraw.
   ///

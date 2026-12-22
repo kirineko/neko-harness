@@ -1,8 +1,17 @@
 import "./support/lang-en.ts";
-import { Container, ScrollView, stripTerminalSequences, Text, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	Container,
+	ScrollView,
+	stripTerminalSequences,
+	type Terminal,
+	Text,
+	TuiAltScreen,
+	visibleWidth,
+} from "@earendil-works/pi-tui";
 import { renderLayoutFrame } from "@earendil-works/pi-tui/dist/layout.js";
 import type { WireQueuedInput } from "@neko-harness/gateway/contract";
 import { expect, it } from "vitest";
+import { BoundedEditor } from "../src/components/editor.ts";
 import { StatusFooter } from "../src/components/footer.ts";
 import { PickerPanel } from "../src/components/picker.ts";
 import { createAppLayout } from "../src/layout.ts";
@@ -10,11 +19,12 @@ import {
 	QUEUE_BLOCK_LINES,
 	QueueRow,
 	queueKeyAction,
+	restoreStopped,
 	restoreText,
 	steerNotice,
 	withdrawNotice,
 } from "../src/queue-ui.ts";
-import { setActiveTheme } from "../src/theme/index.ts";
+import { getEditorTheme, setActiveTheme } from "../src/theme/index.ts";
 
 setActiveTheme("light");
 
@@ -158,4 +168,57 @@ it("restores withdrawn text without losing what was typed and reports outcomes i
 	expect(steerNotice({ result: "steered" }).message).toContain("steer the current run");
 	expect(steerNotice({ result: "withdrawn" })).toMatchObject({ level: "warning" });
 	expect(steerNotice({ result: "placed" }).message).toContain("already sent");
+});
+
+const drafts = (sessionId: string, editor: string) => {
+	let text = editor;
+	return {
+		sessionId,
+		editor: {
+			getText: () => text,
+			getExpandedText: () => text,
+			setText: (next: string) => {
+				text = next;
+			},
+		},
+		texts: new Map<string, string>(),
+	};
+};
+
+it("appends what a stop withdrew after the typed draft, in order", () => {
+	const store = drafts("s1", "typed");
+	const notice = restoreStopped(store, "s1", [
+		{ text: "one", images: 0 },
+		{ text: "/skill:pdf summarize", images: 0 },
+	]);
+	expect(store.editor.getText()).toBe("typed\none\n/skill:pdf summarize");
+	expect(store.texts.get("s1")).toBe(store.editor.getText());
+	expect(notice).toEqual({ message: "Stopped. Queued messages are back in the editor.", level: "info" });
+	expect(restoreStopped(store, "s1", [])).toBeUndefined();
+	expect(store.editor.getText()).toBe("typed\none\n/skill:pdf summarize");
+});
+
+it("warns that images are not restored and leaves the draft alone for an image-only message", () => {
+	const store = drafts("s1", "typed");
+	const notice = restoreStopped(store, "s1", [{ text: "", images: 1 }]);
+	expect(store.editor.getText()).toBe("typed");
+	expect(notice?.level).toBe("warning");
+	expect(notice?.message).toContain("not restored");
+});
+
+it("writes to the draft of the session the stop was started in after switching away", () => {
+	const store = drafts("s2", "other session");
+	store.texts.set("s1", "earlier");
+	expect(restoreStopped(store, "s1", [{ text: "queued", images: 1 }])).toBeUndefined();
+	expect(store.editor.getText()).toBe("other session");
+	expect(store.texts.get("s1")).toBe("earlier\nqueued");
+});
+
+it("keeps the contents of a large paste in the draft a stop restores into", () => {
+	const editor = new BoundedEditor(new TuiAltScreen({ columns: 80, rows: 24 } as Terminal), getEditorTheme());
+	const pasted = "line\n".repeat(15);
+	editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+	expect(editor.getText()).toContain("[paste #1");
+	restoreStopped({ sessionId: "s1", editor, texts: new Map() }, "s1", [{ text: "queued", images: 0 }]);
+	expect(editor.getExpandedText()).toBe(`${pasted}\nqueued`);
 });

@@ -12,9 +12,16 @@ export class UserMessageComponent extends Container {
 	#skill?: SkillInvocation;
 	#defaultImagePrompt?: DefaultImagePrompt;
 	#expanded = false;
+	readonly #linkCwd: (() => string | undefined) | undefined;
 
-	constructor(text: string, skill?: SkillInvocation, defaultImagePrompt?: DefaultImagePrompt) {
+	constructor(
+		text: string,
+		skill?: SkillInvocation,
+		defaultImagePrompt?: DefaultImagePrompt,
+		linkCwd?: () => string | undefined,
+	) {
 		super();
+		this.#linkCwd = linkCwd;
 		this.#text = text;
 		this.#skill = skill;
 		this.#defaultImagePrompt = defaultImagePrompt;
@@ -80,7 +87,7 @@ export class UserMessageComponent extends Container {
 				this.#text,
 				1,
 				0,
-				getMarkdownTheme(),
+				getMarkdownTheme(undefined, this.#linkCwd),
 				{
 					color: theme.userText,
 					bgColor: theme.userBg,

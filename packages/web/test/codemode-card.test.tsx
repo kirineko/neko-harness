@@ -115,3 +115,16 @@ it("shows running calls while the script runs and falls back to the plain card w
 	expect(plain.host.textContent).toContain("codemode");
 	await plain.unmount();
 });
+
+it("shows the file a call acted on, wrapping long paths, and nothing for calls without one", async () => {
+	const long = `src/${"deeply-nested/".repeat(20)}file.ts`;
+	const view = await mount({
+		...base,
+		codemode: { calls: [call(1, { path: long }), call(2, { name: "bash" })], omitted: 0, fullOutputPath: null },
+	});
+	await act(async () => view.host.querySelector("button")!.click());
+	const paths = [...view.host.querySelectorAll<HTMLElement>("[data-call-path]")];
+	expect(paths.map((path) => path.textContent)).toEqual([long]);
+	expect(paths[0]!.className).toContain("break-all");
+	await view.unmount();
+});

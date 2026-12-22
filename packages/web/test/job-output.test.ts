@@ -27,6 +27,9 @@ it("maps statuses to Chinese labels with elapsed time, exit code or reason", () 
 	);
 	expect(jobStatusText({ ...base, status: "stopped", endedAt: 6000 }, 9000)).toBe("已停止 · 5s");
 	expect(jobStatusText({ ...base, status: "lost", reason: "restart", endedAt: 2000 }, 9000)).toBe("已丢失 · 网关重启");
+	expect(jobStatusText({ ...base, status: "lost", reason: "connection-lost", endedAt: 2000 }, 9000)).toBe(
+		"已丢失 · 命令辅助进程连接中断，结果未知",
+	);
 });
 
 it("strips terminal escapes and control characters from output", () => {

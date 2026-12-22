@@ -151,7 +151,7 @@ import { createNekoPrompt } from "./prompt/prompt.ts";
 import { createResourceLoader, scanSkillsByLevel } from "./prompt/resources.ts";
 import type { SkillLevel } from "./prompt/skills.ts";
 import { createResourceSnapshots } from "./prompt/snapshots.ts";
-import { queuedUserInput } from "./queued.ts";
+import { type NekoWithdrawnInput, queuedUserInput, stoppedInputs } from "./queued.ts";
 import { CONTINUE_BUSY, CONTINUE_UNAVAILABLE } from "./run-failure.ts";
 import {
 	DEFAULT_SEARCH_PROVIDER,
@@ -395,8 +395,8 @@ export type NekoSession = {
 	watch(): Promise<ConversationWatch>;
 	/** Token and cost totals of this conversation's `pi.usage`. */
 	usage(): Promise<UsageState>;
-	/** Withdraw queued inputs and abort the current run. */
-	abort(): Promise<void>;
+	/** Withdraw queued inputs and abort the current run; returns the withdrawn user inputs for their drafts. */
+	abort(): Promise<NekoWithdrawnInput[]>;
 	/**
 	 * Start a run on the context as it is, without a new user message, after a run that ended without an answer.
 	 * Rejects with `CONTINUE_BUSY` while running and `CONTINUE_UNAVAILABLE` when there is no such failure.
@@ -714,8 +714,8 @@ export type NekoRuntime = {
 	watch(id?: ConversationId): Promise<ConversationWatch>;
 	/** Token and cost totals of a conversation's `pi.usage` (default: root). */
 	usage(id?: ConversationId): Promise<UsageState>;
-	/** Withdraw queued inputs and abort the current run (default: root). */
-	abort(id?: ConversationId): Promise<void>;
+	/** Withdraw queued inputs and abort the current run (default: root); returns the withdrawn user inputs. */
+	abort(id?: ConversationId): Promise<NekoWithdrawnInput[]>;
 	compact(instructions?: string, id?: ConversationId): Promise<void>;
 
 	/** Every conversation of this storage, root included, with its soft-delete state. */
@@ -2085,11 +2085,12 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		async abort() {
 			await computerUse.releaseForConversation(target.id, { terminateDaemon: true });
 			await stopBackground(harness, target.id, context);
-			await target.abort(context);
+			const { withdrawn } = await target.abort(context);
 			await stopBackground(harness, target.id, context);
 			await questions.reconcile(target.id, context);
 			await approvals.reconcile(target.id, context);
 			await plans.cancelPending(target.id);
+			return stoppedInputs(withdrawn, target.id);
 		},
 		continueRun() {
 			return admit(target.id, async () => {
@@ -2384,9 +2385,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		await touchConversation(child.id);
 		return { session: makeSession(child), ...(restored ? { restored } : {}) };
 	};
-	computerUse.setStopConversationRun(async (id) => {
-		await (await sessionFor(id)).abort();
-	});
+	computerUse.setStopConversationRun(async (id) => (await sessionFor(id)).abort());
 	return {
 		roles,
 		context,
@@ -2456,7 +2455,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			return (await sessionFor(id)).usage();
 		},
 		async abort(id?: ConversationId) {
-			await (await sessionFor(id)).abort();
+			return (await sessionFor(id)).abort();
 		},
 		async listConversations(listOptions) {
 			// The directory hides archived conversations (soft-deleted).

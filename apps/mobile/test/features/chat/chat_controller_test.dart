@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neko_mobile/l10n/l10n.dart';
 import 'package:neko_mobile/core/api/models.dart';
@@ -260,5 +261,68 @@ void main() {
       ),
     );
     expect(chat.transcript.expanded('u-1', 'text'), text);
+  });
+
+  test('停止后撤回原文按顺序追加到草稿，图片与未返回项给出提示', () async {
+    await attached();
+    api.on(
+      'chat.abort',
+      (_) => fixtureMessage('chat-abort-result.json')['result'],
+    );
+    chat.input.text = '原有草稿';
+    await chat.abort();
+    expect(chat.input.text, '原有草稿\n顺便更新 README');
+    final l10n = lookupAppLocalizations(const Locale('zh'));
+    expect(chat.notice!(l10n), l10n.chatNoticeStopOmitted(1));
+
+    api.on(
+      'chat.abort',
+      (_) => <String, dynamic>{
+        'accepted': true,
+        'withdrawn': <Object>[
+          <String, dynamic>{'text': '第一条', 'images': 0},
+          <String, dynamic>{'text': '', 'images': 1},
+          <String, dynamic>{'text': '第二条', 'images': 0},
+        ],
+      },
+    );
+    chat.input.clear();
+    chat.clearNotice();
+    await chat.abort();
+    expect(chat.input.text, '第一条\n第二条');
+    expect(chat.notice!(l10n), l10n.chatNoticeImagesNotRestored);
+  });
+
+  test('没有撤回项时停止不改草稿、不提示', () async {
+    await attached();
+    api.on('chat.abort', (_) => <String, dynamic>{'accepted': true});
+    chat.input.text = '原有草稿';
+    await chat.abort();
+    expect(chat.input.text, '原有草稿');
+    expect(chat.notice, isNull);
+    expect(chat.error, isNull);
+  });
+
+  test('停止结果返回前切换会话，原文写回发起停止的会话草稿', () async {
+    await attached();
+    final gate = Completer<void>();
+    api.on('chat.abort', (_) async {
+      await gate.future;
+      return <String, dynamic>{
+        'accepted': true,
+        'withdrawn': <Object>[
+          <String, dynamic>{'text': '排队消息', 'images': 0},
+        ],
+      };
+    });
+    chat.input.text = '会话七草稿';
+    final stopping = chat.abort();
+    await chat.attach('8');
+    chat.input.text = '会话八草稿';
+    gate.complete();
+    await stopping;
+    expect(chat.input.text, '会话八草稿');
+    await chat.attach('7');
+    expect(chat.input.text, '会话七草稿\n排队消息');
   });
 }

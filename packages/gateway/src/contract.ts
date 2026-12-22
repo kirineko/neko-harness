@@ -192,6 +192,7 @@ export const CodemodeViewSchema = obj(
 					status: oneOf(["running", "ok", "error", "cancelled"]),
 					durationMs: union([number, nil]),
 					error: nullableString,
+					path: opt(text),
 				},
 				{ open: true },
 			),
@@ -288,7 +289,7 @@ export const JobSummarySchema = obj(
 		startedAt: number,
 		endedAt: union([number, nil]),
 		exitCode: union([number, nil]),
-		reason: opt(oneOf(["timeout", "spawn-error", "restart", "aborted"])),
+		reason: opt(oneOf(["timeout", "spawn-error", "restart", "aborted", "connection-lost"])),
 		timeoutSeconds: opt(number),
 		outputBytes: integer,
 	},
@@ -315,6 +316,15 @@ export const QueuedInputSchema = obj(
 		preview: text,
 		images: integer,
 		skill: opt(obj({ name: text, args: text }, { open: true })),
+	},
+	{ open: true },
+);
+
+/** Queued user inputs a stop withdrew, in acceptance order; only the caller receives them. */
+export const WithdrawnInputsSchema = obj(
+	{
+		conversationId: text,
+		items: arr(obj({ text, images: integer }, { open: true })),
 	},
 	{ open: true },
 );
@@ -1183,7 +1193,7 @@ export const NekoChat = remote("neko.chat", {
 			}),
 			nil,
 		),
-		abort: method(),
+		abort: method(undefined, WithdrawnInputsSchema),
 		/** Run again on the context as it is after a run that ended without an answer. */
 		continueRun: method(),
 		withdraw: method(obj({ id: integer }), WithdrawResultSchema),
@@ -1665,17 +1675,22 @@ export const ComputerUseControlHolderSchema = obj(
 	{ open: true },
 );
 
-export const ComputerUseStateSchema = obj(
-	{
-		revision: integer,
-		enabled: boolean,
-		riskAcknowledged: boolean,
-		capabilities: ComputerUseCapabilitiesSchema,
-		allowedApps: arr(ComputerUseAllowedAppSchema, { maxItems: COMPUTER_USE_LIMITS.maxAllowedApps }),
-		driver: ComputerUseDriverInfoSchema,
-		install: ComputerUseInstallStateSchema,
-		activeControl: union([ComputerUseControlHolderSchema, nil]),
-	},
+const computerUseStateProperties = {
+	revision: integer,
+	enabled: boolean,
+	riskAcknowledged: boolean,
+	capabilities: ComputerUseCapabilitiesSchema,
+	allowedApps: arr(ComputerUseAllowedAppSchema, { maxItems: COMPUTER_USE_LIMITS.maxAllowedApps }),
+	driver: ComputerUseDriverInfoSchema,
+	install: ComputerUseInstallStateSchema,
+	activeControl: union([ComputerUseControlHolderSchema, nil]),
+};
+
+export const ComputerUseStateSchema = obj(computerUseStateProperties, { open: true });
+
+/** The state after stopping control, plus what the stop withdrew from the holder's queue; never published as state. */
+export const ComputerUseStopResultSchema = obj(
+	{ ...computerUseStateProperties, withdrawn: opt(WithdrawnInputsSchema) },
 	{ open: true },
 );
 
@@ -1712,7 +1727,7 @@ export const NekoComputerUse = remote("neko.computer-use", {
 			obj({ id: str({ minLength: 1, maxLength: COMPUTER_USE_LIMITS.maxAppIdChars }) }),
 			ComputerUseStateSchema,
 		),
-		stopControl: method(obj({}), ComputerUseStateSchema),
+		stopControl: method(obj({}), ComputerUseStopResultSchema),
 	},
 });
 
@@ -2154,6 +2169,7 @@ export type WireJobSummary = Static<typeof JobSummarySchema>;
 export type WireJobOutput = Static<typeof JobOutputSchema>;
 export type WireQueuedInput = Static<typeof QueuedInputSchema>;
 export type WireWithdrawResult = Static<typeof WithdrawResultSchema>;
+export type NekoWithdrawnInputs = Static<typeof WithdrawnInputsSchema>;
 export type WireSteerResult = Static<typeof SteerResultSchema>;
 export type WireTodoList = Static<typeof TodoListSchema>;
 export type WireTodoItem = Static<typeof TodoItemSchema>;
@@ -2195,6 +2211,7 @@ export type NekoPermissions = ClientRef<typeof NekoPermissions>;
 export type NekoPermissionSettingsState = Static<typeof PermissionSettingsStateSchema>;
 export type NekoComputerUse = ClientRef<typeof NekoComputerUse>;
 export type NekoComputerUseState = Static<typeof ComputerUseStateSchema>;
+export type NekoComputerUseStopResult = Static<typeof ComputerUseStopResultSchema>;
 export type WireComputerUsePermissionActionResult = Static<typeof ComputerUsePermissionActionResultSchema>;
 export type WireSessionPermissionView = Static<typeof SessionPermissionViewSchema>;
 export type WireApprovalDecisionResult = Static<typeof ApprovalDecisionResultSchema>;

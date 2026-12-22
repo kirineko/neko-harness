@@ -3,6 +3,8 @@
  * Exported as `@neko-harness/core/computer-use` for shared use across core, gateway and Web/Desktop.
  */
 
+import type { NekoWithdrawnInput } from "../queued.ts";
+
 export const COMPUTER_USE_EXTENSION_NAME = "neko-computer-use";
 
 export const COMPUTER_USE_NAMESPACE = "cua";
@@ -176,6 +178,11 @@ export type ComputerUseState = {
 	readonly driver: ComputerUseDriverInfo;
 	readonly install: ComputerUseInstallState;
 	readonly activeControl: ComputerUseControlHolder | null;
+};
+
+/** The result of stopping control; `withdrawn` goes only to the caller and is never part of the published state. */
+export type ComputerUseStopResult = ComputerUseState & {
+	readonly withdrawn?: { readonly conversationId: string; readonly items: readonly NekoWithdrawnInput[] };
 };
 
 export type SessionComputerUseView = {

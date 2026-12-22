@@ -1,7 +1,12 @@
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { WireSteerResult, WireWithdrawResult } from "../src/client/lib/contract.ts";
+import type {
+	NekoComputerUseState,
+	NekoWithdrawnInputs,
+	WireSteerResult,
+	WireWithdrawResult,
+} from "../src/client/lib/contract.ts";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
 
@@ -20,6 +25,8 @@ const submits: unknown[][] = [];
 let withdrawResult: WireWithdrawResult = { result: "withdrawn", text: "full original text" };
 let steerResult: WireSteerResult = { result: "steered", id: 99 };
 const steers: unknown[][] = [];
+let stopped: NekoWithdrawnInputs | undefined;
+let controlStopped: NekoWithdrawnInputs | undefined;
 
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
@@ -29,7 +36,8 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 			steers.push(args);
 			return steerResult;
 		},
-		abort: () => {},
+		abort: async () => stopped,
+		stopComputerUseControl: async () => ({ ...(controlStopped ? { withdrawn: controlStopped } : {}) }),
 		compact: async () => {},
 		searchFiles: async () => ({ items: [] }),
 		listSkills: async () => [],
@@ -38,10 +46,15 @@ vi.doMock("../src/client/lib/bootstrap", () => ({
 	},
 }));
 
+vi.doMock("../src/client/components/settings-shell", () => ({
+	SettingsShell: (props: { children: React.ReactNode }) => props.children,
+}));
+
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const { Composer } = await import("../src/client/components/composer.tsx");
-const { storeActions } = await import("../src/client/lib/store.ts");
+const { getState, storeActions } = await import("../src/client/lib/store.ts");
+const { SettingsComputerUsePage } = await import("../src/client/pages/settings-computer-use-page.tsx");
 
 type Queued = NonNullable<import("@neko-harness/core").ChatView["queued"]>;
 
@@ -92,6 +105,9 @@ beforeEach(() => {
 	steers.length = 0;
 	steerResult = { result: "steered", id: 99 };
 	withdrawResult = { result: "withdrawn", text: "full original text" };
+	stopped = undefined;
+	controlStopped = undefined;
+	storeActions.setComputerUse(null);
 	document.body.innerHTML = "";
 	// Each test uses a fresh session id so drafts do not leak between tests.
 });
@@ -167,5 +183,73 @@ it("keeps the draft and says so when the message was already sent or images cann
 	withdrawResult = { result: "withdrawn", text: "photo", images: 1 };
 	await click(button(host, "撤回引导消息：photo"));
 	expect(host.textContent).toContain("图片未恢复");
+	await act(async () => root.unmount());
+});
+
+const items = (...texts: string[]) => texts.map((text) => ({ text, images: 0 }));
+
+it("appends the messages a stop withdrew below the typed draft, in order", async () => {
+	const { host, root } = await mount(true, []);
+	await type(host, "keep");
+	stopped = { conversationId: "s1", items: items("first queued", "second queued") };
+	await click(button(host, "停止"));
+	expect(host.querySelector("textarea")!.value).toBe("keep\nfirst queued\nsecond queued");
+	stopped = { conversationId: "s1", items: [{ text: "", images: 1 }] };
+	await click(button(host, "停止"));
+	expect(host.querySelector("textarea")!.value).toBe("keep\nfirst queued\nsecond queued");
+	expect(getState().notice?.text).toContain("图片未恢复");
+	await act(async () => root.unmount());
+});
+
+it("writes to the session the run was stopped in, not the shown one", async () => {
+	const { host, root } = await mount(true, []);
+	await type(host, "shown draft");
+	stopped = { conversationId: "other", items: items("belongs elsewhere") };
+	await click(button(host, "停止"));
+	expect(host.querySelector("textarea")!.value).toBe("shown draft");
+	await act(async () => root.unmount());
+	storeActions.setSession("other");
+	storeActions.setView(view(false));
+	const next = document.createElement("div");
+	document.body.append(next);
+	const nextRoot = createRoot(next);
+	await act(async () => nextRoot.render(React.createElement(Composer, { busy: false, status: null })));
+	expect(next.querySelector("textarea")!.value).toBe("belongs elsewhere");
+	await act(async () => nextRoot.unmount());
+});
+
+it("restores queued messages stopped from the desktop control bar and the settings page", async () => {
+	const holding = { ...view(true), computerUse: { available: true, holdingControl: true, appName: "Calc" } };
+	const { host, root } = await mount(true, []);
+	await act(async () => storeActions.setView(holding as unknown as import("@neko-harness/core").ChatView));
+	await type(host, "");
+	controlStopped = { conversationId: "s1", items: items("from the bar") };
+	await click(host.querySelector("[data-computer-use-bar] button")!);
+	expect(host.querySelector("textarea")!.value).toBe("from the bar");
+
+	storeActions.setComputerUse({
+		enabled: true,
+		riskAcknowledged: true,
+		capabilities: { allowForeground: false, allowClipboard: false, allowRecording: false },
+		allowedApps: [],
+		driver: {
+			platform: "darwin",
+			status: "ready",
+			version: "0.73.7",
+			minVersion: "0.73.7",
+			macPermissions: null,
+			winPermissions: null,
+		},
+		install: { status: "idle", logTail: "", error: null, updatedAt: null },
+		activeControl: { sessionId: "s1", appId: null, appName: "Calc", recordingActive: false, recordingDir: null },
+	} as unknown as NekoComputerUseState);
+	const page = document.createElement("div");
+	document.body.append(page);
+	const pageRoot = createRoot(page);
+	await act(async () => pageRoot.render(React.createElement(SettingsComputerUsePage)));
+	controlStopped = { conversationId: "s1", items: items("from settings") };
+	await click(button(page, "立即停止"));
+	expect(host.querySelector("textarea")!.value).toBe("from the bar\nfrom settings");
+	await act(async () => pageRoot.unmount());
 	await act(async () => root.unmount());
 });

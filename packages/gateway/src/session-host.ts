@@ -623,8 +623,8 @@ export function registerSessionServices(
 				return null;
 			},
 			abort: async () => {
-				await handle.value.session.abort();
-				return null;
+				const { session } = handle.value;
+				return { conversationId: String(session.id), items: await session.abort() };
 			},
 			continueRun: async () => {
 				try {

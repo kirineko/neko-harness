@@ -19,6 +19,7 @@ export function jobStatusText(job: JobLike, now: number): string {
 	if (job.reason === "spawn-error") return `${status} · ${t("job.reason.spawnError")}`;
 	if (job.exitCode !== null) return `${status} · ${t("job.reason.exitCode", { code: job.exitCode })}`;
 	if (job.reason === "restart") return `${status} · ${t("job.reason.restart")}`;
+	if (job.reason === "connection-lost") return `${status} · ${t("job.reason.connectionLost")}`;
 	return `${status} · ${formatDuration((job.endedAt ?? now) - job.startedAt)}`;
 }
 

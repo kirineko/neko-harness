@@ -13,7 +13,13 @@ import type {
 } from "../contract.ts";
 import { type SubagentClient, subagentClient } from "../subagent-client.ts";
 import { safeValue, subscribeState, waitForLive } from "../watch.ts";
-import { MobileChatProjection, ProjectionError, type ProjectionNotice, type ProjectionSource } from "./projection.ts";
+import {
+	jsonBytes,
+	MobileChatProjection,
+	ProjectionError,
+	type ProjectionNotice,
+	type ProjectionSource,
+} from "./projection.ts";
 import {
 	asJsonRpcRequest,
 	buildHelloResult,
@@ -131,6 +137,20 @@ function rawDataToBuffer(data: RawData): Buffer {
 	if (Buffer.isBuffer(data)) return data;
 	if (Array.isArray(data)) return Buffer.concat(data);
 	return Buffer.from(data);
+}
+
+/** Whole messages only, in acceptance order, within one response payload; the ones that do not fit are counted. */
+function withdrawnWithinBudget(items: readonly { text: string; images: number }[]) {
+	const withdrawn: { text: string; images: number }[] = [];
+	let bytes = 1024;
+	for (const { text, images } of items) {
+		const size = jsonBytes({ text, images }) + 1;
+		if (bytes + size > MOBILE_LIMITS.maxPayloadBytes) continue;
+		bytes += size;
+		withdrawn.push({ text, images });
+	}
+	const omitted = items.length - withdrawn.length;
+	return { ...(withdrawn.length ? { withdrawn } : {}), ...(omitted ? { omitted } : {}) };
 }
 
 function baseName(path: string): string {
@@ -646,8 +666,8 @@ export class MobileAdapter {
 	private async chatAbort(params: { subscriptionId: string }): Promise<unknown> {
 		const state = this.requireChat(params);
 		this.assertAuthorized();
-		await remote(() => state.chat.abort());
-		return { accepted: true };
+		const { items } = await remote(() => state.chat.abort());
+		return { accepted: true, ...withdrawnWithinBudget(items) };
 	}
 
 	// ——— approvals ———

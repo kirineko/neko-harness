@@ -314,6 +314,7 @@ const script = (extra: Partial<Extract<ChatItem, { type: "tool" }>> = {}) =>
 			calls: [
 				{ id: 1, name: "read", args: '{"path":"a"}', status: "ok", durationMs: 12, error: null },
 				{ id: 2, name: "edit", args: '{"path":"<b>"}', status: "error", durationMs: null, error: "no match" },
+				{ id: 3, name: "write", args: "{}", status: "ok", durationMs: 1, error: null, path: "out/<w>.md" },
 			],
 			omitted: 3,
 			fullOutputPath: "/tmp/full.txt",
@@ -327,19 +328,22 @@ it("exports a codemode call as a script block, a call list and its output", asyn
 	expect(markdown).toContain("```javascript\nconst a = await tools.read({ path: 'a' });\ntext(a);\n```");
 	expect(markdown).toContain('read {"path":"a"} · ok · 12ms');
 	expect(markdown).toContain('edit {"path":"<b>"} · error · no match');
+	expect(markdown).toContain("write out/<w>.md {} · ok · 1ms");
 	expect(markdown).toContain("… 3 more calls not listed");
 	expect(markdown).toContain("Script completed\nOutput:\nhello");
 	expect(markdown).not.toContain("/tmp/full.txt");
 
 	const html = (await exportConversation("html", source([user("go"), script()]), { includeThinking: false })).content;
 	expect(html).toContain("<pre>read {&quot;path&quot;:&quot;a&quot;} · ok · 12ms");
+	expect(html).toContain("write out/&lt;w&gt;.md {} · ok · 1ms");
 	expect(html).toContain("&lt;b&gt;");
 	expect(html).not.toContain('<b>"}');
 
 	const json = JSON.parse(
 		(await exportConversation("json", source([user("go"), script()]), { includeThinking: false })).content,
 	);
-	expect(json.items[1].codemode.calls).toHaveLength(2);
+	expect(json.items[1].codemode.calls).toHaveLength(3);
+	expect(json.items[1].codemode.calls[2].path).toBe("out/<w>.md");
 	expect(json.items[1].codemode.omitted).toBe(3);
 });
 

@@ -689,8 +689,13 @@ export async function createNekoServerServices<
 						return toWireComputerUse(next, computerUseHub.value.revision);
 					}),
 				stopControl: async () => {
-					const next = await runtime.computerUse.stopControl().catch(toComputerUseError);
-					return toWireComputerUse(next, computerUseHub.value.revision);
+					const { withdrawn, ...next } = await runtime.computerUse.stopControl().catch(toComputerUseError);
+					return {
+						...toWireComputerUse(next, computerUseHub.value.revision),
+						...(withdrawn
+							? { withdrawn: { conversationId: withdrawn.conversationId, items: [...withdrawn.items] } }
+							: {}),
+					};
 				},
 			};
 		});

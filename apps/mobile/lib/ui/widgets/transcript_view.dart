@@ -700,6 +700,11 @@ Widget _codemodeCalls(BuildContext context, CodemodeInfo info) {
                 ),
             ],
           ),
+          if (call.path != null)
+            Padding(
+              padding: const EdgeInsets.only(left: NekoSpace.lg),
+              child: Text(call.path!, style: context.small(tokens.primary)),
+            ),
           if (call.error != null)
             Padding(
               padding: const EdgeInsets.only(left: NekoSpace.lg),

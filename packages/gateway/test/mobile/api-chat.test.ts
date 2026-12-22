@@ -6,7 +6,12 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { WebSocket } from "ws";
 import { MobileAdapter } from "../../src/mobile/adapter.ts";
-import { checkSchema, MOBILE_API_V1_METHODS, MOBILE_API_V1_NOTIFICATIONS } from "../../src/mobile/protocol.ts";
+import {
+	checkSchema,
+	MOBILE_API_V1_METHODS,
+	MOBILE_API_V1_NOTIFICATIONS,
+	MOBILE_LIMITS,
+} from "../../src/mobile/protocol.ts";
 import { IS_WINDOWS } from "../helpers.ts";
 import { eventually, type MobileHarness, rpcError, startMobileHarness } from "./harness.ts";
 
@@ -197,6 +202,45 @@ describe("mobile chat api", () => {
 			"one",
 			"keep me",
 		]);
+	}, 30_000);
+
+	it("returns the stopped queued messages that fit one response and counts the rest", async () => {
+		harness = await startMobileHarness();
+		const hold = gate();
+		harness.faux.setResponses([
+			async (_context, options) => {
+				await Promise.race([
+					hold.promise,
+					new Promise<void>((resolve) => options?.signal?.addEventListener("abort", () => resolve(), { once: true })),
+				]);
+				return fauxAssistantMessage("first answer");
+			},
+		]);
+		const phone = await harness.connect(await harness.pair());
+		const sessionId = String(harness.gateway.runtime.root.id);
+		const { subscriptionId } = await phone.call<Attached>("chat.attach", { sessionId });
+		const idle = await phone.call<unknown>("chat.abort", { subscriptionId });
+		expect(idle).toEqual({ accepted: true });
+
+		await phone.call("chat.submit", { subscriptionId, requestId: "s-1", text: "one" });
+		await phone.notification("chat.patch", (params) => (params as Patch).status?.busy === true);
+		const desktop = await (await harness.desktop()).attach(sessionId);
+		await desktop.submit({ content: "first queued" });
+		await desktop.submit({ content: "x".repeat(MOBILE_LIMITS.maxPayloadBytes) });
+		await desktop.submit({ content: "last queued" });
+		await eventually(() => desktop.view.value?.queued?.length === 3, "queued");
+		const stopped = await phone.call<unknown>("chat.abort", { subscriptionId });
+		resultOk("chat.abort", stopped);
+		expect(stopped).toEqual({
+			accepted: true,
+			withdrawn: [
+				{ text: "first queued", images: 0 },
+				{ text: "last queued", images: 0 },
+			],
+			omitted: 1,
+		});
+		await eventually(() => desktop.view.value?.queued?.length === 0, "stopped");
+		hold.release();
 	}, 30_000);
 
 	it("invalidates the old subscription on re-attach and returns gone for archived sessions", async () => {

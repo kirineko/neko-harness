@@ -394,6 +394,8 @@ export const en: Record<MessageKey, string> = {
 	"queue.steered": "Message will steer the current run.",
 	"queue.steerWithdrawn": "Could not steer; the message was withdrawn into the editor.",
 	"queue.gone": "That message is no longer queued.",
+	"queue.stopRestored": "Stopped. Queued messages are back in the editor.",
+	"queue.stopImages": "Stopped. Images in queued messages are not restored; attach them again.",
 	"queue.steerSettled": "That message was already sent and cannot be steered.",
 	"queue.withdrawnImages": "Message withdrawn into the editor. Images are not restored; attach them again.",
 	"queue.withdrawn": "Message withdrawn into the editor.",
@@ -802,6 +804,9 @@ export const en: Record<MessageKey, string> = {
 	"core.system.compacted": "[context compacted]",
 	"core.system.newContext": "[new context]",
 	"core.note.notRun": "Not run: response interrupted.",
+	"core.note.stopped": "Stopped.",
+	"core.note.truncated": "Response truncated before completion.",
+	"core.note.error": "Error: {message}",
 	"core.unsupported.jobs": "This gateway does not support background jobs. Restart the gateway to enable them.",
 	"core.unsupported.queue":
 		"This gateway does not support queued message controls. Restart the gateway to enable them.",

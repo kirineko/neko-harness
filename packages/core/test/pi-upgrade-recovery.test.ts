@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +213,103 @@ it.each(["allow_once", "deny"] as const)(
 	20000,
 );
 
+// Generated with 1.10.0 in /private/tmp/neko-pi110, empty promptHome, ask mode and faux/compact (codemode on).
+// Four sessions wait on an approval: bash "node -p 2"; a script that ran "node -p 1" and asks for "node -p 3";
+// write "@notes.txt", which 1.10.0 resolved to notes.txt; and write "kept.txt". The built-in skills checkout
+// prefix is replaced by an equal-length placeholder.
+const parkedOn110 = {
+	bash: { session: 1, submission: 13, id: 18, version: "ab0428ac-5c6d-4985-80f2-5b3d9c8b6b39" },
+	codemode: { session: 19, submission: 29, id: 44, version: "b905bd97-4126-46df-bb31-2b077ea8bae3" },
+	atPath: { session: 45, submission: 55, id: 60, version: "bbed7d66-c1a0-4dfa-86f1-5bf991bab42d" },
+	kept: { session: 61, submission: 71, id: 76, version: "bf5cff33-aa21-484d-befc-b4da628cb4cb" },
+} as const;
+
+// Same relocation as above. Approvals bind the physical cwd or target into their digest, checked before replacing;
+// the "@notes.txt" one moves too, so that only the changed path semantics can refuse it.
+function relocate110(storagePath: string, cwd: string) {
+	const original = "/private/tmp/neko-pi110";
+	const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+	const bash = (command: string, path: string) => sha256(JSON.stringify(["bash", command, path, null]));
+	const write = (target: string) => sha256(JSON.stringify(["write", target, sha256("from 1.10")]));
+	const db = new DatabaseSync(storagePath);
+	try {
+		const update = db.prepare(
+			"UPDATE document_revisions SET content = replace(content, ?, ?) WHERE instr(content, ?) > 0",
+		);
+		const replace = (from: string, to: string) =>
+			update.run(JSON.stringify(from), JSON.stringify(to), JSON.stringify(from)).changes;
+		expect(replace(original, cwd)).toBeGreaterThan(0);
+		for (const command of ["node -p 2", "node -p 3"])
+			expect(replace(bash(command, original), bash(command, cwd))).toBe(1);
+		for (const name of ["notes.txt", "kept.txt"])
+			expect(replace(write(`${original}/${name}`), write(join(cwd, name)))).toBe(1);
+	} finally {
+		db.close();
+	}
+}
+
+it("decides approvals parked by Pi 1.10.0 once, and refuses one whose path now means another file", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-110-"));
+	const cwd = await realpath(dir);
+	const storagePath = join(dir, "state.sqlite");
+	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });
+	faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("resumed")));
+	const commands: string[] = [];
+	const open = () =>
+		createNekoRuntime({
+			storagePath,
+			cwd,
+			promptHome: cwd,
+			credentials: new InMemoryCredentialStore(),
+			providers: [faux.provider],
+			extensions: [executionProbe(commands)],
+			model: { provider: "faux", modelId: "compact" },
+			// The mode the fixture was made in; it is configuration, so the database does not carry it.
+			permissionSettings: { defaultMode: "ask" },
+		});
+	try {
+		await writeFile(
+			storagePath,
+			gunzipSync(await readFile(new URL("fixtures/pi-1.10.0-approvals.sqlite.gz", import.meta.url))),
+		);
+		relocate110(storagePath, cwd);
+		let runtime = await open();
+		try {
+			for (const { session, id, version } of Object.values(parkedOn110)) {
+				const target = (await runtime.getConversation(session as ConversationId))!;
+				expect(await target.approvals()).toContainEqual(expect.objectContaining({ id, version, status: "pending" }));
+			}
+			await runtime.close();
+			expect(commands).toEqual([]);
+			runtime = await open();
+			const results: Record<string, string> = {};
+			for (const [name, { session, submission, id, version }] of Object.entries(parkedOn110)) {
+				const target = (await runtime.getConversation(session as ConversationId))!;
+				await target.decideApproval({ id, version, decision: "allow_once" });
+				await target.waitAnswer((await runtime.harness.submission(submission as SubmissionId, runtime.context))!);
+				const entries = await target.conversation.entries({}, 100, undefined, runtime.context);
+				results[name] = JSON.stringify(
+					entries.items.flatMap((entry) => entry.model ?? []).filter((message) => message.role === "toolResult"),
+				);
+			}
+			// "node -p 1" ran under 1.10.0 and must come from the journal.
+			expect(commands).toEqual(["node -p 2", "node -p 3"]);
+			expect(results.codemode).toContain("Script completed");
+			expect(results.atPath).toContain("Approval operation changed");
+			expect(existsSync(join(cwd, "notes.txt"))).toBe(false);
+			expect(existsSync(join(cwd, "@notes.txt"))).toBe(false);
+			expect(await readFile(join(cwd, "kept.txt"), "utf8")).toBe("from 1.10");
+		} finally {
+			await runtime.close();
+		}
+		runtime = await open();
+		await runtime.close();
+		expect(commands).toEqual(["node -p 2", "node -p 3"]);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30_000);
+
 function executionProbe(commands: string[]) {
 	return defineExtension({
 		name: "execution-probe",
@@ -220,7 +318,10 @@ function executionProbe(commands: string[]) {
 				...inner,
 				execute: async (args) => {
 					commands.push(args.command);
-					return { output: [{ type: "text", text: "ok" }] };
+					return {
+						output: [{ type: "text", text: "ok" }],
+						structuredOutput: { output: "ok", truncated: false, exitCode: 0 },
+					};
 				},
 			})),
 		],

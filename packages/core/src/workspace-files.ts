@@ -9,7 +9,7 @@ import {
 	getOrThrow,
 	type ShellExecResult,
 } from "@earendil-works/pi-durable/env";
-import { Connection, LocalExecutionEnv, localDaemon } from "@earendil-works/pi-env";
+import { Connection, DaemonCommandsExecutionEnv, LocalExecutionEnv, localDaemon } from "@earendil-works/pi-env";
 import type { FileCandidates } from "./file-mentions.ts";
 import { type WindowsShellResolver, type WindowsShellStatus, windowsShellMessage } from "./windows-shell.ts";
 
@@ -88,23 +88,33 @@ type Cached = {
 };
 
 /** Without a usable Git Bash on Windows, shell strings fail with a guiding error; argv commands and files still work. */
-class ShellUnavailableEnv extends LocalExecutionEnv {
-	readonly #message: string;
+function requireShell(env: LocalExecutionEnv, message: string) {
+	const exec = env.exec.bind(env);
+	env.exec = async (command, options, context) =>
+		typeof command === "string"
+			? err<ShellExecResult, ExecutionError>(new ExecutionError("shell_unavailable", message))
+			: exec(command, options, context);
+}
 
-	constructor(options: ConstructorParameters<typeof LocalExecutionEnv>[0], message: string) {
-		super(options);
-		this.#message = message;
+/** A command whose outcome cannot be known, e.g. because the helper running it went away. It is never re-run. */
+export class CommandResultUnknownError extends ExecutionError {
+	constructor(cause: ExecutionError) {
+		super(
+			"unknown",
+			`Command result unknown: ${cause.message}. It may have partly or fully run; check its effects before running it again.`,
+			cause,
+		);
+		if (cause.spillPath !== undefined) this.spillPath = cause.spillPath;
 	}
+}
 
-	override async exec(
-		command: string | readonly string[],
-		options: Parameters<LocalExecutionEnv["exec"]>[1],
-		context: Parameters<LocalExecutionEnv["exec"]>[2],
-	) {
-		if (typeof command === "string")
-			return err<ShellExecResult, ExecutionError>(new ExecutionError("shell_unavailable", this.#message));
-		return super.exec(command, options, context);
-	}
+function reportUnknownResults(env: LocalExecutionEnv) {
+	const exec = env.exec.bind(env);
+	env.exec = async (command, options, context) => {
+		const result = await exec(command, options, context);
+		if (result.ok || result.error.code !== "unknown") return result;
+		return err<ShellExecResult, ExecutionError>(new CommandResultUnknownError(result.error));
+	};
 }
 
 type WorkspaceWatch = {
@@ -118,6 +128,7 @@ type WorkspaceWatch = {
 /** One local helper and bounded directory snapshots, shared across all frontend queries. */
 export class WorkspaceFiles {
 	#connection?: Connection;
+	#commands?: Connection;
 	#starting?: Promise<Connection>;
 	#session?: number;
 	#cache = new Map<string, Cached>();
@@ -132,10 +143,12 @@ export class WorkspaceFiles {
 	#timer: ReturnType<typeof setInterval>;
 	private limits: typeof FILE_CACHE_LIMITS;
 	readonly #shell: WindowsShellResolver | undefined;
+	readonly #platform: NodeJS.Platform;
 
-	constructor(limits = FILE_CACHE_LIMITS, shell?: WindowsShellResolver) {
+	constructor(limits = FILE_CACHE_LIMITS, shell?: WindowsShellResolver, platform = process.platform) {
 		this.limits = limits;
 		this.#shell = shell;
+		this.#platform = platform;
 		this.#timer = setInterval(
 			() => {
 				for (const [key, item] of this.#cache)
@@ -183,7 +196,7 @@ export class WorkspaceFiles {
 				return;
 			}
 			if (released || this.#closed) return;
-			const watch = this.#ensureWatch(resolvedRoot, this.env(resolvedRoot));
+			const watch = this.#ensureWatch(resolvedRoot, this.#fileEnv(resolvedRoot));
 			watch.holders.add(token);
 			attachedRoot = resolvedRoot;
 			attachedWatch = watch;
@@ -235,17 +248,34 @@ export class WorkspaceFiles {
 		void closing.then(() => this.#disposing.delete(closing));
 	}
 
-	env(cwd: string) {
-		const options = {
-			connection: this.#open(),
-			cwd,
-			...(process.platform === "win32" ? { shellEnv: { PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } } : {}),
-		};
+	/** Listing and watching run on the connection that file discovery may discard. */
+	#fileEnv(cwd: string) {
+		return new LocalExecutionEnv({ connection: this.#open(), cwd });
+	}
+
+	// Commands need their own connection: discarding the file discovery one would kill the commands running on it.
+	#commandConnection(): Connection {
+		if (this.#closed) throw new Error("File environment closed");
+		this.#commands ??= new Connection({ command: [localDaemon()] });
+		return this.#commands;
+	}
+
+	/** Environment for tools and git. On Windows the helper runs commands, so it can end their whole process tree. */
+	env(cwd: string): LocalExecutionEnv {
 		const shell = this.#shell?.status();
-		if (shell === undefined) return new LocalExecutionEnv(options);
-		// An explicit shellPath also stops the upstream env from falling back to `where bash.exe` (which finds WSL).
-		if (shell.kind === "found") return new LocalExecutionEnv({ ...options, shellPath: shell.path });
-		return new ShellUnavailableEnv(options, windowsShellMessage(shell));
+		const options = {
+			cwd,
+			...(this.#platform === "win32" ? { shellEnv: { PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" } } : {}),
+			// An explicit shellPath also stops the upstream env from falling back to `where bash.exe` (which finds WSL).
+			...(shell?.kind === "found" ? { shellPath: shell.path } : {}),
+		};
+		let env: LocalExecutionEnv;
+		if (this.#platform === "win32") {
+			env = new DaemonCommandsExecutionEnv({ ...options, connection: this.#commandConnection() });
+			reportUnknownResults(env);
+		} else env = new LocalExecutionEnv({ ...options, connection: this.#open() });
+		if (shell !== undefined && shell.kind !== "found") requireShell(env, windowsShellMessage(shell));
+		return env;
 	}
 
 	async #ready() {
@@ -425,7 +455,7 @@ export class WorkspaceFiles {
 			const connection = await this.#ready();
 			controller.signal.throwIfAborted();
 			if (this.#connection !== connection) throw new Error("File discovery connection closed. Retry.");
-			const env = this.env(item.base);
+			const env = this.#fileEnv(item.base);
 			if (!item.watch) await this.#watch(item, env);
 			if (this.#connection !== connection) throw new Error("File discovery connection closed. Retry.");
 			const generation = item.generation;
@@ -579,7 +609,7 @@ export class WorkspaceFiles {
 		signal: AbortSignal,
 		use: (listing: FileListing) => Promise<T>,
 	): Promise<T> {
-		const key = `${this.env(base).id}\0git-hidden\0${root}\0${base}`;
+		const key = `${this.#fileEnv(base).id}\0git-hidden\0${root}\0${base}`;
 		let item = this.#cache.get(key);
 		if (!item) {
 			item = { base, root, generation: 0, used: Date.now(), loaded: 0, bytes: 0, waiters: 1 };
@@ -631,6 +661,7 @@ export class WorkspaceFiles {
 			if (this.#connection) this.#discardConnection(this.#connection);
 			await Promise.allSettled(pending);
 			await Promise.allSettled([...this.#disposing]);
+			await this.#commands?.close().catch(() => {});
 		})();
 		return this.#closing;
 	}

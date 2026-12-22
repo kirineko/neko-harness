@@ -21,6 +21,9 @@
   "systemContextCompacted": "[Context compacted]",
   "systemNewContext": "[New context]",
   "toolNoteNotRun": "Not run: response interrupted",
+  "answerNoteStopped": "Stopped",
+  "answerNoteTruncated": "Response truncated before completion",
+  "answerNoteError": "Error: {message}",
   "errorProviderDisabled": "PROVIDER_DISABLED: {provider} is not enabled. Enable it in /login or Web settings, or switch model",
   "errorProviderKeyRequired": "PROVIDER_KEY_REQUIRED: Configure a {provider} API key in /login or Web settings",
   "errorProviderLoginRequired": "PROVIDER_KEY_REQUIRED: Sign in or select an API key for {provider} in /login or Web settings",
@@ -161,6 +164,8 @@
   "chatNoticeNotQueued": "The message is no longer in the queue",
   "chatNoticeAlreadySentSteer": "The message was already sent and cannot be steered",
   "chatNoticeImagesNotRestored": "Images were not restored, add them again",
+  "chatNoticeStopOmitted": "{count, plural, =1{1 queued message was too large to return} other{{count} queued messages were too large to return}}",
+  "@chatNoticeStopOmitted": { "placeholders": { "count": { "type": "int" } } },
   "chatNoticeAlreadySentWithdraw": "The message was already sent and cannot be withdrawn",
 
   "interactionsNoReceiptAnswer": "No receipt from the computer: your answer may or may not have been delivered. After the connection recovers, check the question status before deciding to submit again",

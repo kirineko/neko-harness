@@ -1,5 +1,10 @@
 import { type Component, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import type { WireQueuedInput, WireSteerResult, WireWithdrawResult } from "@neko-harness/gateway/contract";
+import type {
+	NekoWithdrawnInputs,
+	WireQueuedInput,
+	WireSteerResult,
+	WireWithdrawResult,
+} from "@neko-harness/gateway/contract";
 import { shortcutHints } from "./components/shortcut-hints.ts";
 import { t } from "./i18n/index.ts";
 import { theme } from "./theme/index.ts";
@@ -102,6 +107,38 @@ export function queueKeyAction(row: QueueRow, data: string, autocompleteOpen: bo
 /** A withdrawn message returns to the editor; below existing text it goes on a new line so nothing typed is lost. */
 export function restoreText(existing: string, text: string): string {
 	return existing.trim() ? `${existing}\n${text}` : text;
+}
+
+/** The editor and the per-session draft cache of the sessions not shown. */
+export type DraftStore = {
+	readonly sessionId: string;
+	/** Read expanded: `setText` drops the registry of large pastes, so a marker written back stays literal. */
+	readonly editor: { getExpandedText(): string; setText(text: string): void };
+	readonly texts: Map<string, string>;
+};
+
+/**
+ * Appends what a stop withdrew to the draft of the session it was started in, shown or not. Images are not
+ * restored. Returns the notice to show, only while that session is the shown one.
+ */
+export function restoreStopped(
+	drafts: DraftStore,
+	session: string,
+	items: NekoWithdrawnInputs["items"],
+): { message: string; level: "info" | "warning" } | undefined {
+	if (items.length === 0) return undefined;
+	const shown = session === drafts.sessionId;
+	const text = items.flatMap((item) => (item.text ? [item.text] : [])).join("\n");
+	if (text) {
+		const next = restoreText(shown ? drafts.editor.getExpandedText() : (drafts.texts.get(session) ?? ""), text);
+		// Also cached for the shown session: a switch still attaching replaces the editor from the cache.
+		drafts.texts.set(session, next);
+		if (shown) drafts.editor.setText(next);
+	}
+	if (!shown) return undefined;
+	return items.some((item) => item.images > 0)
+		? { message: t("queue.stopImages"), level: "warning" }
+		: { message: t("queue.stopRestored"), level: "info" };
 }
 
 export function steerNotice(outcome: { result: WireSteerResult["result"] }): {

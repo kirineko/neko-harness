@@ -48,6 +48,11 @@ function CallRow({ call }: { call: CodemodeCallView }) {
 					<span className="shrink-0 text-ink-400">{(call.durationMs / 1000).toFixed(1)}s</span>
 				)}
 			</div>
+			{call.path !== undefined && (
+				<div className="break-all pl-5 font-mono text-tianyi-700" data-call-path>
+					{call.path}
+				</div>
+			)}
 			{call.error !== null && <div className="pl-5 text-sakura-800">{call.error}</div>}
 		</li>
 	);

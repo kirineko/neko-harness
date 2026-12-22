@@ -294,6 +294,7 @@ it("lists the nested calls of a running script from pi.live.nestedTools", () => 
 		name,
 		status,
 		arguments: { path: "x".repeat(500) },
+		...(key === "c4" ? { arguments: { path: "y".repeat(1025) } } : {}),
 		...(summary === undefined ? {} : { summary }),
 	});
 	const docs = {
@@ -320,6 +321,8 @@ it("lists the nested calls of a running script from pi.live.nestedTools", () => 
 	]);
 	expect(item?.codemode?.calls[0]?.args.length).toBe(200);
 	expect(item?.codemode?.calls[1]?.error?.length).toBe(200);
+	// Only file tools name a file, and an over-long path is left out rather than cut.
+	expect(item?.codemode?.calls.map((c) => c.path)).toEqual(["x".repeat(500), "x".repeat(500), undefined, undefined]);
 
 	const streaming = projectChatView(
 		makeView([], {
@@ -351,6 +354,23 @@ it("uses the persisted details for a finished script, bounded to 100 calls", () 
 	expect(item?.codemode).toMatchObject({ omitted: 30, fullOutputPath: "/tmp/out.txt" });
 	expect(item?.codemode?.calls[0]).toMatchObject({ id: 1, status: "cancelled", error: null });
 	expect(item?.codemode?.calls[1]).toMatchObject({ status: "error", error: "boom" });
+});
+
+it("takes a finished call's file path from its subject, leaving older and over-long ones out", () => {
+	const call = (id: number, subject?: unknown) => ({
+		id,
+		name: "read",
+		args: '{"path":"ignored"}',
+		status: "ok",
+		durationMs: 1,
+		...(subject === undefined ? {} : { subject }),
+	});
+	const calls = [call(1, { path: "src/a.ts" }), call(2), call(3, { path: "z".repeat(1025) }), call(4, { path: 1 })];
+	const [item] = toolItems([
+		assistantWithToolCall(1, "cm6", "codemode", CODEMODE_ARGS),
+		toolResult(2, "cm6", "codemode", { calls }),
+	]);
+	expect(item?.codemode?.calls.map((c) => c.path)).toEqual(["src/a.ts", undefined, undefined, undefined]);
 });
 
 it("leaves codemode absent without usable details", () => {

@@ -26,6 +26,7 @@ sources:
 - 全局模式按保存值 > 配置 > `off` 解析。创建会话时固化到 `app.neko.codemode`；修改只影响新会话，子 agent 继承父会话模式。
 - 嵌套 `edit` / `write` 没有独立 toolCall，`nestedChangeWraps` 记录成功调用供 `ChangeTracker` 合并。`CodemodeView` 限制调用数和预览长度，导出保留脚本与调用列表。
 - `MAIN_ONLY_TOOLS` 在子 agent 创建和启动修复时生效，执行端仍须校验角色。脚本调用不跳过权限检查。`only` 模式的子 agent 额外保留 `report_progress`，与主 agent 的 `codemode`、`todo` 同样属于不经脚本的工具。
+- 嵌套调用等待审批时整段脚本停放（`ToolPark`），不占 worker 名额。`WorkerLimiter` 只让新脚本最多排队 `waitMs`（60 秒）；被唤醒的脚本无超时排队、可停止，因为已执行的嵌套调用已经生效，报“未运行”会误导模型。停放期间 `// @options: {"timeout_ms": …}` 期限仍生效，到期后结束脚本并取消关联审批。
 - 脚本内的 `Date.now()` 不前进，忙等永远不会结束。`CODEMODE_LIMITS.spinMs`（30 秒，`runtime.ts` 的 `codemodeLimits.spinMs` 可调）是空转看门狗：脚本连续计算这么久既不调用工具也不等待时终止，并提示改用带 `waitSeconds` 的 job `output`。
 
 ## 工具状态与结算
@@ -39,6 +40,12 @@ sources:
 
 `todo` / `ask_user` 仅允许模型直接调用，整轮串行。问题与选项按纯文本显示；推荐不预选，多选按选项顺序规范化，跳过不代表同意。排队输入等问题结算后才放入。
 
+## 命令执行
+
+- `bash`、`job`、子 agent 和 git 都经 `WorkspaceFiles.env(cwd)` 的 `exec` 运行。`win32` 上它是 `DaemonCommandsExecutionEnv`，命令由 pi-env 辅助进程放进各自的 job object，超时、停止、中止、`cleanup` 和关闭会结束整棵进程树（`taskkill /T` 漏掉父进程已退出的后代）；正常结束后仍在运行的后代保留。其他平台仍由 Node 直接启动。
+- 命令与文件搜索各用一个 `Connection`。文件搜索在启动超时或协议不支持时会丢弃自己的连接，共用会连带结束运行中的命令。
+- 辅助进程连接中断时，进行中的命令以 `CommandResultUnknownError`（结果未知）结束且不重跑，job 结算为 `lost`、原因 `connection-lost`；下一条命令会重建连接。辅助进程启动失败仍是 `spawn_error`。
+
 ## Plan 模式
 
 - `app.neko.plan` 是状态依据。切换与决定只在空闲时经 `admit` 串行受理，按版本首次结算。`PlanService.decideWith` 将决定、配置和 `conversation.admit(tx, …)` 放在同一提交；禁止拆成先批准再发消息。
@@ -50,7 +57,7 @@ sources:
 
 - **范围**：主会话、嵌套调用和子 agent。全局默认按 UI 保存值 > 全局配置 > `yolo` 解析。忽略项目级 `permissions`，不插值。会话覆盖与临时规则按锚点分叉。启用独立副本隔离的子 agent 审批边界取子会话自身 `effectiveCwd`（非父工作区），副本内写入遵循父档位，指向父工作区的越界写入触发 `outside_workspace` 高危拦截。
 - **顺序**：Plan 限制 → 桌面控制应用授权护栏（仅 `cua__launch_app`，全档位含 `yolo` 生效）→ 全局显式 deny → yolo → 内置只读白名单 → 全局或会话 allow → auto-edit 工作区内非保护文件 → 停放审批。deny 在所有档位生效，bash 拒绝规则也覆盖 job。
-- **复核**：`tool-approvals.ts` 停放后仍须在执行端复核参数与规范化 cwd。保留受保护路径、符号链接越界和高危命令检查。MCP 透传 destructive 标注。
+- **复核**：`tool-approvals.ts` 停放后仍须在执行端复核参数与规范化 cwd。`read` / `write` / `edit` 的目标按 `tool-paths.ts` 解析（与 Pi 实际读写的文件一致），审批、复核、基线哈希和文件锁共用结果；升级 Pi 时对照上游 `tools/path-utils`。保留受保护路径、符号链接越界和高危命令检查。MCP 透传 destructive 标注。
 - **决定**：`allow_once`、`allow_session`、`allow_always`、`deny`。记忆规则时在同一提交内按完整命令重评同会话待批，先读再批量投信号。越界、保护路径、破坏性命令或标记为破坏性的 MCP 调用不得建议或记忆规则；带 `sensitive_app` 标记的桌面应用授权禁止 `allow_always`。移动端不支持桌面控制，不投射应用授权条目且拒绝移动端决定。
 
 ## 实验性桌面控制（Computer Use）

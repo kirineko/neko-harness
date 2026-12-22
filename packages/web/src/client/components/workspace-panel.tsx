@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import { appActions } from "../lib/bootstrap";
+import type { FileLinkTarget } from "../lib/file-link.ts";
 import { useT } from "../lib/i18n/index.ts";
 import { usePanelWidth } from "../lib/panel-width.ts";
 import { useResource } from "../lib/use-resource.ts";
@@ -36,12 +37,17 @@ export function WorkspacePanel({
 	onClose,
 	changes,
 	gitChanges,
+	reveal,
+	onRevealed,
 }: {
 	sessionId: string;
 	open: boolean;
 	onClose: () => void;
 	changes: WireChangeSummary | undefined;
 	gitChanges?: WireGitSummary | undefined;
+	/** A file or folder to show, taken once: `onRevealed` clears it. */
+	reveal?: FileLinkTarget | undefined;
+	onRevealed?: () => void;
 }) {
 	const t = useT();
 	const panelWidth = usePanelWidth();
@@ -157,6 +163,19 @@ export function WorkspacePanel({
 		setOpenFile(path);
 		setTab("files");
 	};
+	const showFolder = (path: string) => {
+		const folders = path === "" ? [] : [...ancestorDirs(path), path];
+		setExpanded((previous) => new Set([...previous, ...folders]));
+		setOpenFile(null);
+		setTab("files");
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Only a new request moves the panel.
+	useEffect(() => {
+		if (!reveal) return;
+		if (reveal.directory) showFolder(reveal.path);
+		else viewCurrent(reveal.path);
+		onRevealed?.();
+	}, [reveal]);
 	const selectTab = (next: Tab) => {
 		setTab(next);
 		document.getElementById(tabId(next))?.focus();
@@ -297,6 +316,7 @@ export function WorkspacePanel({
 						active={viewerVisible}
 						changes={list.data}
 						backLabel={t("wspanel.backToTree")}
+						onDirectory={() => showFolder(openFile)}
 						onBack={() => {
 							restoreFocus.current = openFile;
 							setOpenFile(null);

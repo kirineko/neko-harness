@@ -30,7 +30,7 @@ afterAll(async () => {
 	await rm(fixtureRoot, { recursive: true, force: true });
 });
 
-import { fileCompletion } from "../src/file-completion.ts";
+import { fileCompletion, withImageReferences } from "../src/file-completion.ts";
 
 async function waitForAutocomplete(editor: BoundedEditor) {
 	for (let attempt = 0; attempt < 400 && !editor.isShowingAutocomplete(); attempt++) await sleep(10);
@@ -77,20 +77,20 @@ for (const key of ["\t", "\r"]) {
 		await waitForAutocomplete(editor);
 		editor.handleInput(key);
 		await waitForAutocomplete(editor);
-		expect(editor.getText()).toBe('read @"space dir/" afterwards');
+		expect(editor.getText()).toBe('read "space dir/" afterwards');
 		expect(queries).toEqual(["", "space dir/"]);
 		editor.handleInput(key);
 		await waitForAutocomplete(editor);
-		expect(editor.getText()).toBe('read @"space dir/nested/" afterwards');
+		expect(editor.getText()).toBe('read "space dir/nested/" afterwards');
 		expect(queries).toEqual(["", "space dir/", "space dir/nested/"]);
 		editor.handleInput(key);
-		expect(editor.getText()).toBe('read @"space dir/nested/a.ts"  afterwards');
+		expect(editor.getText()).toBe('read "space dir/nested/a.ts"  afterwards');
 		expect(editor.isShowingAutocomplete()).toBe(false);
 		expect(submitted).toBe(false);
 		editor.handleInput("\x1f");
-		expect(editor.getText()).toBe('read @"space dir/nested/" afterwards');
+		expect(editor.getText()).toBe('read "space dir/nested/" afterwards');
 		editor.handleInput("\x1f");
-		expect(editor.getText()).toBe('read @"space dir/" afterwards');
+		expect(editor.getText()).toBe('read "space dir/" afterwards');
 	});
 }
 
@@ -132,7 +132,7 @@ for (const cancel of ["escape", "switch draft"]) {
 		});
 		await sleep(30);
 		expect(editor.isShowingAutocomplete()).toBe(false);
-		expect(editor.getText()).toBe(cancel === "escape" ? "@src/" : "another session");
+		expect(editor.getText()).toBe(cancel === "escape" ? "src/" : "another session");
 	});
 }
 
@@ -157,7 +157,7 @@ it("cancels scheduled directory continuation before it starts", async () => {
 	await sleep(30);
 	expect(queries).toEqual([""]);
 	expect(editor.isShowingAutocomplete()).toBe(false);
-	expect(editor.getText()).toBe("@src/");
+	expect(editor.getText()).toBe("src/");
 });
 
 it("uses Pi for file and directory completion without submitting", async () => {
@@ -169,8 +169,8 @@ it("uses Pi for file and directory completion without submitting", async () => {
 	);
 	const query = "@packages/core/src/";
 	const result = await provider.getSuggestions([query], 0, query.length, { signal: new AbortController().signal });
-	expect(result?.items.some((i) => i.value === "@packages/core/src/runtime.ts")).toBe(true);
 	const item = result!.items.find((i) => i.value === "@packages/core/src/runtime.ts")!;
+	expect(item.trigger).toBe("@");
 	const applied = provider.applyCompletion([query], 0, query.length, item, result!.prefix);
 	expect(applied.lines[0]).toBe("@packages/core/src/runtime.ts ");
 	const invalid = await provider.getSuggestions(["@../"], 0, 4, { signal: new AbortController().signal });
@@ -207,4 +207,111 @@ it("closes Pi candidates before starting the double-Escape clear sequence", asyn
 		editor.handleInput("\x1b");
 		expect(editor.getText()).toBe("");
 	}
+});
+
+function newEditor() {
+	return new BoundedEditor(new TuiAltScreen({ columns: 80, rows: 24 } as Terminal), getEditorTheme());
+}
+
+function candidates(...paths: string[]): FileCandidates {
+	return {
+		entries: paths.map((path) => ({
+			path: path.replace(/\/$/, ""),
+			name: path.split("/").filter(Boolean).at(-1)!,
+			kind: path.endsWith("/") ? ("directory" as const) : ("file" as const),
+		})),
+		limited: false,
+		incomplete: false,
+	};
+}
+
+it("keeps a leading @ that belongs to the directory name", async () => {
+	const editor = newEditor();
+	const queries: string[] = [];
+	editor.setAutocompleteProvider(
+		fileCompletion(
+			[],
+			process.cwd(),
+			() => {},
+			async (query) => {
+				queries.push(query);
+				return query === "" ? candidates("@scope/") : candidates("@scope/a.ts", "@scope/b.ts");
+			},
+		),
+	);
+	editor.handleInput("@");
+	await waitForAutocomplete(editor);
+	editor.handleInput("\t");
+	await waitForAutocomplete(editor);
+	expect(queries).toEqual(["", "@scope/"]);
+	editor.handleInput("\t");
+	expect(editor.getText()).toBe("@scope/a.ts ");
+});
+
+it("replaces the completed image path, not an earlier mention of it", async () => {
+	const editor = newEditor();
+	const attached: string[][] = [];
+	let settled!: () => void;
+	const done = new Promise<void>((resolve) => {
+		settled = resolve;
+	});
+	const provider = fileCompletion(
+		[],
+		process.cwd(),
+		() => {},
+		async () => candidates("my shot.png"),
+	);
+	editor.setAutocompleteProvider(
+		withImageReferences(provider, editor, {
+			session: () => "one",
+			attach: async (paths) => {
+				attached.push(paths);
+				return "[Image 1: my shot.png]";
+			},
+			settled,
+			failed: (error) => {
+				throw error;
+			},
+		}),
+	);
+	editor.setText('compare "my shot.png" with ');
+	editor.handleInput("@");
+	await waitForAutocomplete(editor);
+	editor.handleInput("\t");
+	await done;
+	expect(attached).toEqual([["my shot.png"]]);
+	expect(editor.getText()).toBe('compare "my shot.png" with [Image 1: my shot.png] ');
+});
+
+it("keeps large pastes around the image path it swaps for a reference", async () => {
+	const editor = newEditor();
+	let settled!: () => void;
+	const done = new Promise<void>((resolve) => {
+		settled = resolve;
+	});
+	const provider = fileCompletion(
+		[],
+		process.cwd(),
+		() => {},
+		async () => candidates("shot.png"),
+	);
+	editor.setAutocompleteProvider(
+		withImageReferences(provider, editor, {
+			session: () => "one",
+			attach: async () => "[Image 1: shot.png]",
+			settled,
+			failed: (error) => {
+				throw error;
+			},
+		}),
+	);
+	// The paste names the same file, so the swap must not go by the first match of the expanded text.
+	const pasted = "see shot.png\n".repeat(15);
+	editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+	editor.handleInput(" ");
+	editor.handleInput("@");
+	await waitForAutocomplete(editor);
+	editor.handleInput("\t");
+	await done;
+	expect(editor.getExpandedText()).toBe(`${pasted} [Image 1: shot.png] `);
 });

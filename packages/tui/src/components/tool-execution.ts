@@ -1,5 +1,11 @@
 import { Box, Container, MouseRegion, Text, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import type { CodemodeCallView, CodemodeView, ToolInteraction } from "@neko-harness/core";
+import {
+	CODEMODE_VIEW_LIMITS,
+	type CodemodeCallView,
+	type CodemodeView,
+	type ToolInteraction,
+	truncateMiddle,
+} from "@neko-harness/core";
 import type { PlanStatus } from "@neko-harness/core/interactions";
 import { parseMcpToolName } from "@neko-harness/core/mcp";
 import { localizeCoreText } from "../i18n/core-text.ts";
@@ -102,7 +108,10 @@ function codemodeCallLine(call: CodemodeCallView): string {
 					: theme.dim("↷");
 	const duration = call.durationMs === null ? "" : theme.dim(` ${(call.durationMs / 1000).toFixed(1)}s`);
 	const error = call.error === null ? "" : `  ${theme.error(plainLine(call.error, 120))}`;
-	return `  ${glyph} ${plainLine(call.name, 40)} ${theme.dim(plainLine(call.args, 100))}${duration}${error}`;
+	// Cut in the middle so both the folder and the file name stay readable.
+	const path =
+		call.path === undefined ? "" : ` ${truncateMiddle(plainLine(call.path, CODEMODE_VIEW_LIMITS.pathChars), 80)}`;
+	return `  ${glyph} ${plainLine(call.name, 40)}${path} ${theme.dim(plainLine(call.args, 100))}${duration}${error}`;
 }
 
 /** 展开区 diff 行数上限,超出截断并提示剩余行数。 */

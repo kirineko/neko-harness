@@ -42,10 +42,10 @@ export function imageLabel(image: ChatImage): string {
 	return `${image.name} · ${image.mimeType}${size}`;
 }
 
-/** One line per nested call of a codemode script: tool, argument preview, status, time, error. Never a result body. */
+/** One line per nested call of a codemode script: tool, file, argument preview, status, time, error. Never a result body. */
 export function codemodeCallLine(call: CodemodeCallView): string {
 	return [
-		`${call.name}${call.args === "" ? "" : ` ${oneLine(call.args)}`}`,
+		[call.name, oneLine(call.path ?? ""), oneLine(call.args)].filter(Boolean).join(" "),
 		call.status,
 		call.durationMs === null ? "" : formatDuration(call.durationMs),
 		call.error === null ? "" : oneLine(call.error),

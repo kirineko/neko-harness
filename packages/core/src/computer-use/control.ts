@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import { type ConversationId, type Harness, LiveDoc } from "@earendil-works/pi-durable";
 import { onCommits } from "../commits.ts";
 import type { ProxyPlan } from "../network-proxy-plan.ts";
+import type { NekoWithdrawnInput } from "../queued.ts";
 import { classifyComputerUseApp, normalizeAppId } from "./apps.ts";
 import { type CatalogAppEntry, ComputerUseAppCatalog } from "./catalog.ts";
 import {
@@ -38,6 +39,7 @@ import {
 	type ComputerUseDriverInfo,
 	type ComputerUsePermissionAction,
 	type ComputerUseState,
+	type ComputerUseStopResult,
 	INITIAL_COMPUTER_USE_INSTALL_STATE,
 	isWindowsAumid,
 	isWindowsExecutable,
@@ -79,7 +81,7 @@ export type ComputerUseControllerOptions = {
 	readonly host?: DriverHost;
 	readonly getProxyPlan?: () => ProxyPlan | undefined;
 	readonly sessionIdForConversation?: (id: ConversationId) => string;
-	readonly stopConversationRun?: (id: ConversationId) => Promise<void>;
+	readonly stopConversationRun?: (id: ConversationId) => Promise<NekoWithdrawnInput[]>;
 	readonly onToolsChanged?: () => void;
 	readonly idleTimeoutMs?: number;
 	readonly installerRunner?: InstallerRunner;
@@ -93,7 +95,7 @@ export class ComputerUseController {
 	readonly #host: DriverHost;
 	readonly #getProxyPlan: () => ProxyPlan | undefined;
 	readonly #sessionIdForConversation: (id: ConversationId) => string;
-	#stopConversationRun: ((id: ConversationId) => Promise<void>) | undefined;
+	#stopConversationRun: ((id: ConversationId) => Promise<NekoWithdrawnInput[]>) | undefined;
 	readonly #onToolsChanged: (() => void) | undefined;
 
 	readonly runtimeManager: ComputerUseRuntimeManager;
@@ -197,7 +199,7 @@ export class ComputerUseController {
 		});
 	}
 
-	setStopConversationRun(handler: (id: ConversationId) => Promise<void>): void {
+	setStopConversationRun(handler: (id: ConversationId) => Promise<NekoWithdrawnInput[]>): void {
 		this.#stopConversationRun = handler;
 	}
 
@@ -782,7 +784,8 @@ export class ComputerUseController {
 		}
 	}
 
-	async stopControl(): Promise<ComputerUseState> {
+	/** Stops control and the holder's run; `withdrawn` carries the holder's queued inputs the stop took back. */
+	async stopControl(): Promise<ComputerUseStopResult> {
 		const currentHolder = this.#holder;
 		if (!currentHolder) {
 			if (this.runtimeManager.isControlRunning) {
@@ -796,11 +799,11 @@ export class ComputerUseController {
 		this.#onceDenied.delete(currentHolder.conversationId);
 		this.#clearRuntimeOwnershipCache();
 		this.#emit();
-		await Promise.all([
+		const [, items] = await Promise.all([
 			this.runtimeManager.stopControlRuntime(),
-			this.#stopConversationRun?.(currentHolder.conversationId).catch(() => {}),
+			this.#stopConversationRun?.(currentHolder.conversationId).catch((): NekoWithdrawnInput[] => []),
 		]);
-		return this.state();
+		return { ...this.state(), withdrawn: { conversationId: currentHolder.sessionId, items: items ?? [] } };
 	}
 
 	async close(): Promise<void> {

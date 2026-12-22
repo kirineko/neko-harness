@@ -68,6 +68,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get toolNoteNotRun => '未执行：回答被中断';
 
   @override
+  String get answerNoteStopped => '已停止';
+
+  @override
+  String get answerNoteTruncated => '回答被截断，没有生成完整';
+
+  @override
+  String answerNoteError(String message) {
+    return '出错：$message';
+  }
+
+  @override
   String errorProviderDisabled(String provider) {
     return 'PROVIDER_DISABLED: $provider 未启用，请在 /login 或 Web 设置中启用，或切换模型';
   }
@@ -501,6 +512,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatNoticeImagesNotRestored => '图片未恢复，请重新添加';
+
+  @override
+  String chatNoticeStopOmitted(int count) {
+    return '有 $count 条排队消息过长，未能取回';
+  }
 
   @override
   String get chatNoticeAlreadySentWithdraw => '该消息已发送，无法撤回';

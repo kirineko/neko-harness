@@ -141,7 +141,7 @@ export function itemField(raw: RawItem, field: string): string | undefined {
 	}
 }
 
-export function mapChatItem(raw: RawItem, owner: ProjectionOwner): MobileChatItem {
+export function mapChatItem(raw: RawItem, owner: ProjectionOwner, budget = ITEMS_BUDGET): MobileChatItem {
 	const refs: Record<string, unknown>[] = [];
 	const bounded = (field: string, value: string): string => {
 		const bytes = utf8Bytes(value);
@@ -210,7 +210,7 @@ export function mapChatItem(raw: RawItem, owner: ProjectionOwner): MobileChatIte
 			if (raw.interaction !== undefined) tool.interaction = raw.interaction;
 			if (raw.codemode !== undefined) {
 				tool.codemode = {
-					calls: raw.codemode.calls.map(({ durationMs, error, ...call }) => ({
+					calls: raw.codemode.calls.map(({ durationMs, error, path: _, ...call }) => ({
 						...call,
 						...(durationMs === null ? {} : { durationMs }),
 						...(error === null ? {} : { error }),
@@ -232,7 +232,25 @@ export function mapChatItem(raw: RawItem, owner: ProjectionOwner): MobileChatIte
 			break;
 	}
 	if (refs.length > 0) item.refs = refs;
+	addCallPaths(item, raw, budget);
 	return item as MobileChatItem;
+}
+
+/**
+ * Call paths are optional and only fill what one page still has room for: a page keeps at least one item, and 100
+ * long multibyte paths alone would pass the frame limit.
+ */
+function addCallPaths(item: Record<string, unknown>, raw: RawItem, budget: number): void {
+	if (raw.type !== "tool" || raw.codemode === undefined) return;
+	const mapped = (item.tool as { codemode: { calls: { path?: string }[] } }).codemode.calls;
+	let bytes = jsonBytes(item);
+	for (const [index, { path }] of raw.codemode.calls.entries()) {
+		if (path === undefined) continue;
+		const size = ',"path":'.length + jsonBytes(path);
+		if (bytes + size > budget) continue;
+		bytes += size;
+		(mapped[index] as { path?: string }).path = path;
+	}
 }
 
 function mapRound(round: Delegation, readonlyRound: boolean) {
@@ -342,19 +360,19 @@ function streamingOf(view: ChatView): StreamingFull | null {
 	};
 }
 
-function tailOf(value: string): { text: string; omitted: number } {
-	if (value.length <= STREAMING_TAIL_CHARS) return { text: value, omitted: 0 };
-	let start = value.length - STREAMING_TAIL_CHARS;
+function tailOf(value: string, limit: number): { text: string; omitted: number } {
+	if (value.length <= limit) return { text: value, omitted: 0 };
+	let start = value.length - limit;
 	// 不从代理对中间切开。
 	const code = value.charCodeAt(start);
 	if (code >= 0xdc00 && code <= 0xdfff) start += 1;
 	return { text: value.slice(start), omitted: start };
 }
 
-function boundedStreaming(full: StreamingFull | null): MobileStreaming | null {
+function boundedStreaming(full: StreamingFull | null, limit = STREAMING_TAIL_CHARS): MobileStreaming | null {
 	if (full === null) return null;
-	const text = tailOf(full.text);
-	const thinking = tailOf(full.thinking);
+	const text = tailOf(full.text, limit);
+	const thinking = tailOf(full.thinking, limit);
 	return {
 		text: text.text,
 		thinking: thinking.text,
@@ -362,6 +380,23 @@ function boundedStreaming(full: StreamingFull | null): MobileStreaming | null {
 		thinkingOmitted: thinking.omitted,
 		toolCalls: full.toolCalls,
 	};
+}
+
+/** The newest item is mandatory. Only shorten streaming tails if dropping every optional path was insufficient. */
+function fitStreaming(
+	full: StreamingFull | null,
+	streaming: MobileStreaming | null,
+	budget: number,
+): MobileStreaming | null {
+	if (!full || !streaming || jsonBytes(streaming) <= budget) return streaming;
+	let low = 0;
+	let high = STREAMING_TAIL_CHARS;
+	while (low + 1 < high) {
+		const mid = Math.floor((low + high) / 2);
+		if (jsonBytes(boundedStreaming(full, mid)) <= budget) low = mid;
+		else high = mid;
+	}
+	return boundedStreaming(full, low);
 }
 
 /** 尾部选取：≤ limit 条且整体序列化 ≤ budget，超出从旧端丢弃（至少保留一条）。 */
@@ -427,26 +462,31 @@ export class MobileChatProjection {
 	/** 初始快照并开始订阅：状态 + 尾部窗口 + 游标 + 流式区。 */
 	snapshot(): MobileChatSnapshot {
 		const view = this.view;
-		const all = view.items.map((item) => mapChatItem(item, this.owner));
-		const tail = tailWithinBudget(all, MOBILE_LIMITS.pageItems, ITEMS_BUDGET);
+		const status = this.status(view);
+		this.lastStatus = JSON.stringify(status);
+		this.sentStreaming = streamingOf(view);
+		const streaming = boundedStreaming(this.sentStreaming);
+		// The two streaming tails are character-limited, so together they can exceed the usual 48 KiB reserve.
+		// Leave 1 KiB for the cursor and attach result fields outside the snapshot.
+		const available = MOBILE_LIMITS.maxPayloadBytes - 1024 - jsonBytes({ ...status, streaming: null, items: [] });
+		const budget = Math.min(ITEMS_BUDGET, available - jsonBytes(streaming));
+		const candidates = view.items.slice(-MOBILE_LIMITS.pageItems).map((item) => mapChatItem(item, this.owner, budget));
+		const tail = tailWithinBudget(candidates, MOBILE_LIMITS.pageItems, budget);
 		this.window.clear();
 		this.stalled = false;
-		const start = all.length - tail.length;
+		const start = view.items.length - tail.length;
 		for (let index = start; index < view.items.length; index++) {
 			const raw = view.items[index] as RawItem;
 			this.window.set(raw.key, digest16(JSON.stringify(raw)));
 		}
 		this.order = view.items.slice(start).map((item) => item.key);
-		const status = this.status(view);
-		this.lastStatus = JSON.stringify(status);
-		this.sentStreaming = streamingOf(view);
 		if (this.unsubscribe === undefined && !this.disposed)
 			this.unsubscribe = this.source.subscribe(() => this.scheduleFlush());
 		return {
 			...status,
 			items: tail,
 			historyBefore: this.cursorBefore(view, start, tail[0]?.key),
-			streaming: boundedStreaming(this.sentStreaming),
+			streaming: fitStreaming(this.sentStreaming, streaming, available - jsonBytes(tail)),
 		};
 	}
 

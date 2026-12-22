@@ -141,6 +141,37 @@ it("clears the queue on stop and bounds previews", async () => {
 	}
 }, 30_000);
 
+it("returns the queued inputs only to the connection that stops", async () => {
+	const target = await makeGateway();
+	const { active } = holdFirstRun(target);
+	const id = String(target.gateway.runtime.root.id);
+	const a = await connectTestClient(target);
+	const b = await connectTestClient(target);
+	try {
+		const chatA = await a.attach(id);
+		const chatB = await b.attach(id);
+		await chatA.submit({ content: "first" });
+		await active;
+		await chatA.submit({ content: "from a" });
+		await chatB.submit({ content: "from b" });
+		await waitFor(() => chatB.view.value?.queued?.length === 2, "queued");
+		expect(await chatB.abort()).toEqual({
+			conversationId: id,
+			items: [
+				{ text: "from a", images: 0 },
+				{ text: "from b", images: 0 },
+			],
+		});
+		await waitFor(() => chatA.view.value?.queued?.length === 0 && chatA.view.value.busy === false, "stopped");
+		expect(JSON.stringify(chatA.view.value)).not.toContain("from b");
+		expect(await chatA.abort()).toEqual({ conversationId: id, items: [] });
+	} finally {
+		await a.close();
+		await b.close();
+		await cleanup(target);
+	}
+}, 30_000);
+
 it("does not let one session withdraw another session's input", async () => {
 	const target = await makeGateway();
 	const { release, active } = holdFirstRun(target);

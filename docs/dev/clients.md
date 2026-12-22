@@ -35,6 +35,14 @@ sources:
 - core 推送文案变更同步 `packages/core/test/fixtures/core-ui-strings.json` 与相应客户端 `core-text` 映射。检查 `core-ui-strings.test.ts`、字典和硬编码扫描。已知遗留：英文模式仍可能显示网关拼接的中文错误。
 - 问题、选项、计划标题和反馈用纯文本。计划步骤和备注用各端 Markdown 组件；Web 经 DOMPurify，TUI 先去控制字符。pi-tui 的 `render` 可返回缓存的只读数组，追加前先浅拷贝。
 
+## TUI 链接
+
+终端支持超链接时，`theme/link-target.ts` 决定 Markdown 链接能否点击：`http`、`https`、`mailto` 原样打开；本机已存在的文件（含本地 `file://`）转成文件 URL，忽略 `:行`、`:行:列` 和 `#L行` 后缀，原样找不到时再试百分号解码。UNC、`//host` 和带主机名的 `file://` 在访问文件系统前拒绝，其他协议和不存在的文件只显示文字与目标。相对路径按当前会话视图的工作区解析；子智能体详情和技能预览不传工作区，只处理绝对路径。远程网关下本机没有目标文件，链接同样退化为文字。
+
+## Web 链接
+
+`packages/web/src/client/lib/file-link.ts` 区分外部链接和本地文件链接。本地链接不让浏览器跳转，聊天页改在右侧工作区打开：文件进查看器，目录在树里展开（不带 `/` 的目录链接由查看器读到 `Not a file.` 后转过去），`:行`、`:行:列` 和 `#L行` 后缀忽略。只接受工作区内的路径，其余给出提示；子智能体面板里只解析绝对路径。带行号的文件名、Windows 盘符和无主机的 `file:` 链接须先改写成路径写法，否则 DOMPurify 会丢掉 `href`。技能预览没有工作区，点击本地链接不做任何事。
+
 ## Web 外观与布局
 
 以下路径相对 `packages/web/src/client/`。偏好只存浏览器，跨标签同步使用 `storage` 事件。

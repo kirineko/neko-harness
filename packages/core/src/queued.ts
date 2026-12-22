@@ -1,4 +1,4 @@
-import type { ConversationView } from "@earendil-works/pi-durable";
+import type { ConversationAbortResult, ConversationId, ConversationView } from "@earendil-works/pi-durable";
 import { savedDefaultImagePrompt } from "./image-prompt.ts";
 import { type InputData, NekoInput } from "./input.ts";
 
@@ -14,6 +14,9 @@ export type QueuedInput = {
 	images: number;
 	skill?: { name: string; args: string };
 };
+
+/** A queued user input that stopping the run withdrew, as the user typed it; images are only counted. */
+export type NekoWithdrawnInput = { text: string; images: number };
 
 const textOf = (content: unknown): string => {
 	if (typeof content === "string") return content;
@@ -68,6 +71,18 @@ function queuedInput(
 /** A queued user input with its full text; system inputs (job reports, subagent rounds) and writes are `undefined`. */
 export function queuedUserInput(raw: unknown): (Omit<QueuedInput, "preview"> & { text: string }) | undefined {
 	return queuedInput(raw, false);
+}
+
+/** The session's own user inputs among what an abort withdrew, in acceptance order; system inputs are dropped. */
+export function stoppedInputs(
+	withdrawn: ConversationAbortResult["withdrawn"],
+	conversationId: ConversationId,
+): NekoWithdrawnInput[] {
+	return withdrawn.flatMap((item) => {
+		if (item.conversationId !== conversationId) return [];
+		const input = queuedUserInput(item);
+		return input ? [{ text: input.text, images: input.images }] : [];
+	});
 }
 
 /**

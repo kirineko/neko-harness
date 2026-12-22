@@ -68,6 +68,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolNoteNotRun => 'Not run: response interrupted';
 
   @override
+  String get answerNoteStopped => 'Stopped';
+
+  @override
+  String get answerNoteTruncated => 'Response truncated before completion';
+
+  @override
+  String answerNoteError(String message) {
+    return 'Error: $message';
+  }
+
+  @override
   String errorProviderDisabled(String provider) {
     return 'PROVIDER_DISABLED: $provider is not enabled. Enable it in /login or Web settings, or switch model';
   }
@@ -528,6 +539,17 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get chatNoticeImagesNotRestored =>
       'Images were not restored, add them again';
+
+  @override
+  String chatNoticeStopOmitted(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count queued messages were too large to return',
+      one: '1 queued message was too large to return',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get chatNoticeAlreadySentWithdraw =>

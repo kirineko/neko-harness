@@ -36,6 +36,23 @@
 			"text": "Not run: response interrupted."
 		}
 	],
+	"answerNotes": [
+		{
+			"id": "stopped",
+			"text": "Stopped."
+		},
+		{
+			"id": "truncated",
+			"text": "Response truncated before completion."
+		},
+		{
+			"id": "error",
+			"text": "Error: 503 service unavailable",
+			"params": {
+				"message": "503 service unavailable"
+			}
+		}
+	],
 	"errors": [
 		{
 			"code": "PROVIDER_DISABLED",

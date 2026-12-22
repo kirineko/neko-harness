@@ -19,6 +19,9 @@ const TEXT_RULES: readonly Rule[] = [
 	{ pattern: /^\[context compacted\]$/, render: (t) => t("core.row.compacted") },
 	{ pattern: /^\[new context\]$/, render: (t) => t("core.row.newContext") },
 	{ pattern: /^Not run: response interrupted\.$/, render: (t) => t("core.note.notRun") },
+	{ pattern: /^Stopped\.$/, render: (t) => t("core.note.stopped") },
+	{ pattern: /^Response truncated before completion\.$/, render: (t) => t("core.note.truncated") },
+	{ pattern: /^Error: ([\s\S]*)$/, render: (t, m) => t("core.note.error", { message: m[1] ?? "" }) },
 ];
 
 /** Status line, system row or tool-card note → current language; anything else is returned as is. */

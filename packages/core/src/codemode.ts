@@ -40,7 +40,7 @@ export const SANDBOX_BUSY = "Codemode sandbox is busy: too many scripts are runn
 
 /**
  * Caps the scripts running at the same time in the process. A call first waits for a free slot (FIFO, abortable,
- * bounded); the slot then becomes a reservation that the sandbox's `acquireWorker` turns into a running worker, which
+ * bounded unless the caller says otherwise); the slot then becomes a reservation that the sandbox's `acquireWorker` turns into a running worker, which
  * stays counted until the worker really exits (a worker can outlive its result; seen on Bun).
  */
 export class WorkerLimiter {
@@ -92,7 +92,7 @@ export class WorkerLimiter {
 		};
 	};
 
-	async #admit(signal: AbortSignal | undefined): Promise<void> {
+	async #admit(signal: AbortSignal | undefined, bounded: boolean): Promise<void> {
 		signal?.throwIfAborted();
 		if (this.#waiters.length === 0 && this.#free()) {
 			this.#reserved += 1;
@@ -117,14 +117,14 @@ export class WorkerLimiter {
 			};
 			const onAbort = () => drop(signal?.reason instanceof Error ? signal.reason : new Error("Aborted"));
 			this.#waiters.push(grant);
-			timer = setTimeout(() => drop(new Error(SANDBOX_BUSY)), this.#waitMs);
+			if (bounded) timer = setTimeout(() => drop(new Error(SANDBOX_BUSY)), this.#waitMs);
 			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
 	/** Runs `work` once a slot is free; the slot is released when `work` ends unless a worker took it over. */
-	async run<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
-		await this.#admit(signal);
+	async run<T>(signal: AbortSignal | undefined, work: () => Promise<T>, bounded = true): Promise<T> {
+		await this.#admit(signal, bounded);
 		const ticket = { claimed: false };
 		try {
 			return await this.#tickets.run(ticket, work);
@@ -237,7 +237,9 @@ export function createCodemodeRuntime(
 			...nestedChangeWraps(),
 			wrapTool(reference, (tool) => ({
 				...tool,
-				execute: (args, api, context) => limiter.run(context.abortSignal, () => tool.execute(args, api, context)),
+				// A woken script's calls have already taken effect, so reporting it as not run would mislead the model.
+				execute: (args, api, context) =>
+					limiter.run(context.abortSignal, () => tool.execute(args, api, context), api.wake === undefined),
 			})),
 		],
 	};

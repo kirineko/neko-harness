@@ -36,7 +36,7 @@ export const JOB_LIMITS = {
 } as const;
 
 export type JobStatus = "running" | "exited" | "failed" | "stopped" | "lost";
-export type JobReason = "timeout" | "spawn-error" | "restart" | "aborted";
+export type JobReason = "timeout" | "spawn-error" | "restart" | "aborted" | "connection-lost";
 
 /** Who asked for the stop; decides whether the session is told. Only `user` is reported. */
 export type JobStopOrigin = "model" | "user" | "archive";

@@ -1,11 +1,19 @@
 # 会话存储维护
 
-Pi Durable 1.10.0 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
+Pi Durable 1.11.0 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
 
 - `conversations.record.parent` 指向分叉来源与锚点，`owner_conversation_id`、`owner_task_id` 指向子代理的委派方。两类关系分别检查，不能仅根据普通会话列表判断。
 - `entries`、`tasks`、`submissions` 按 conversation_id 归属。文档按 scope_kind 和 owner_id 区分 session、conversation 和 task，document_revisions 通过 document_id 依附文档。修订可能是增量，不能将最后一行当作完整值。
 - `record_ids` 登记各记录类型，`durable_metadata` 维护 next_id 和 next_seq。不得回退计数器。保留根 ID 1、全局设置和目录文档。全局子代理槽位使用 session 作用域。
 - 写维护须先阻止新请求、排空任务并关闭运行时，再在独占维护期间复核 schema 和引用。删除使用一个事务，压缩独立执行。重开失败时应报告提交状态，禁止自动重试删除。勿直接操作正在使用的库。
+
+## 从 Pi 1.10.0 升级到 1.11.0
+
+1. 停止网关并确认没有其他进程使用存储，将整个数据目录备份到受保护的位置，做法同下一节。
+2. 网关与本地客户端（桌面端、TUI、Web）一起升级并重启，应用协议从 23 升到 24，两端版本不一致时拒绝连接。
+3. SQLite 仍为 schema v3，库按原地打开，没有数据迁移；`pi.tool` 与 Codemode 模块版本不变。新版增加任务种类 `pi.codemode.deadline`，只在声明 `timeout_ms` 的脚本停放时出现，维护删除按会话归属一并处理。
+4. 停放中的审批可以继续决定。`read`、`edit`、`write` 现在按原样使用路径，开头的 `@` 和 Unicode 空格不再改写；旧审批指向的文件因此改变时，执行前复核拒绝，需要让模型重新发起调用。
+5. 如需回退，停止新版网关，另存当前数据目录，恢复升级前的完整备份后再启动旧版。旧版无法运行新版创建的任务，备份后的会话进度不会自动合并。
 
 ## 从 Pi 1.9.1 升级到 1.10.0
 

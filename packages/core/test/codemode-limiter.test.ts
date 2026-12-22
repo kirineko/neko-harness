@@ -81,6 +81,35 @@ it("fails a waiter with a busy error after the wait limit, without disturbing th
 	await first;
 });
 
+it("keeps an unbounded waiter past the wait limit, still abortable, while new calls stay bounded", async () => {
+	const limiter = new WorkerLimiter({ maxWorkers: 1, waitMs: 30 });
+	const holder = gate();
+	const first = limiter.run(undefined, async () => {
+		const release = limiter.acquireWorker();
+		await holder.promise;
+		release();
+	});
+	const controller = new AbortController();
+	const stopped = limiter.run(controller.signal, async () => {}, false);
+	let ran = false;
+	const woken = limiter.run(
+		undefined,
+		async () => {
+			ran = true;
+		},
+		false,
+	);
+	await expect(limiter.run(undefined, async () => {})).rejects.toThrow(SANDBOX_BUSY);
+	await sleep(60);
+	expect(limiter.waiting).toBe(2);
+	controller.abort(new Error("stopped"));
+	await expect(stopped).rejects.toThrow("stopped");
+	expect(ran).toBe(false);
+	holder.open();
+	await Promise.all([first, woken]);
+	expect(ran).toBe(true);
+});
+
 it("stops waiting when the call is aborted", async () => {
 	const limiter = new WorkerLimiter({ maxWorkers: 1, waitMs: 5000 });
 	const holder = gate();

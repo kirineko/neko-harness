@@ -9,6 +9,7 @@ import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
 import { CodemodeDoc } from "../src/codemode.ts";
 import type { CodemodeMode } from "../src/codemode-mode.ts";
+import { codemodeResultView } from "../src/projection.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import { listDelegations } from "../src/subagents.ts";
 import type { ToolApproval } from "../src/tool-approvals.ts";
@@ -94,6 +95,9 @@ it("runs a script that reads a file in on mode and hands back only its output", 
 		expect(result!.isError).toBe(false);
 		expect(resultText(result as never)).toContain("chars=");
 		expect(resultText(result as never)).not.toContain("three");
+		expect(codemodeResultView((result as { details?: unknown }).details)?.calls).toMatchObject([
+			{ name: "read", path: join(cwd, "a.txt") },
+		]);
 	} finally {
 		await runtime.close();
 	}
@@ -393,6 +397,74 @@ it("lets a second script wait for a free worker and fails it as busy after the w
 		expect(texts.some((t) => t.includes("first done"))).toBe(true);
 		expect(texts.some((t) => t.includes("Codemode sandbox is busy"))).toBe(true);
 		expect(texts.some((t) => t.includes("second done"))).toBe(false);
+	} finally {
+		await runtime.close();
+	}
+}, 30_000);
+
+it("lets a woken script wait for a worker past the limit, since its calls already took effect", async () => {
+	const faux = fauxProvider();
+	const runtime = await open(faux, "on", {
+		codemodeLimits: { maxWorkers: 1, waitMs: 300 },
+		permissionSettings: { defaultMode: "ask", allow: ["bash(sleep *)"] },
+	});
+	const cwd = (await runtime.conversation.agent(runtime.context)).cwd!;
+	faux.setResponses([
+		fauxAssistantMessage(
+			[
+				fauxToolCall("codemode", {
+					code: `await tools.write({ path: "a.txt", content: "x" });\nreturn "first done";`,
+				}),
+				fauxToolCall("codemode", { code: `await tools.bash({ command: "sleep 1.5" });\nreturn "second done";` }),
+			],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("done"),
+	]);
+	try {
+		const job = await runtime.submit("go");
+		let approval: ToolApproval | undefined;
+		for (let i = 0; i < 500 && !approval; i++) {
+			approval = (await runtime.approvals.list(runtime.root.id, runtime.context)).find((a) => a.status === "pending");
+			if (!approval) await sleep(10);
+		}
+		// Past the wait limit: the second script is only still running if the parked one freed the single worker.
+		await sleep(600);
+		await runtime.root.decideApproval({ id: approval!.id, version: approval!.version, decision: "allow_once" });
+		await runtime.waitAnswer(job);
+		expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("x");
+		const texts = (await toolResults(runtime)).map((m) => resultText(m as never));
+		expect(texts.join("\n")).not.toContain("Codemode sandbox is busy");
+		expect(texts.some((t) => t.includes("first done"))).toBe(true);
+		expect(texts.some((t) => t.includes("second done"))).toBe(true);
+	} finally {
+		await runtime.close();
+	}
+}, 30_000);
+
+it("ends a parked script at its timeout_ms deadline and cancels the approval it waited on", async () => {
+	const faux = fauxProvider();
+	const runtime = await open(faux, "on", { permissionSettings: { defaultMode: "ask" } });
+	const cwd = (await runtime.conversation.agent(runtime.context)).cwd!;
+	faux.setResponses([
+		call("codemode", {
+			code: [
+				`// @options: {"timeout_ms": 1500}`,
+				`await tools.write({ path: "a.txt", content: "x" });`,
+				`await tools.write({ path: "b.txt", content: "y" });`,
+				`return "wrote";`,
+			].join("\n"),
+		}),
+		fauxAssistantMessage("done"),
+	]);
+	try {
+		await runtime.waitAnswer(await runtime.submit("go"));
+		const [result] = await toolResults(runtime);
+		expect(result!.isError).toBe(true);
+		expect(resultText(result as never)).toContain("its deadline passed");
+		expect(await runtime.root.approvals()).toMatchObject([{ status: "cancelled", viaCodemode: true }]);
+		expect(existsSync(join(cwd, "a.txt"))).toBe(false);
+		expect(existsSync(join(cwd, "b.txt"))).toBe(false);
 	} finally {
 		await runtime.close();
 	}

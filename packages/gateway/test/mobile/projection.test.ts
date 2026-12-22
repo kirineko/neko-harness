@@ -286,6 +286,7 @@ describe("mobile chat projection", () => {
 			status: i === 1 ? ("error" as const) : ("ok" as const),
 			durationMs: i === 0 ? null : 5,
 			error: i === 1 ? "e".repeat(200) : null,
+			...(i === 2 ? { path: "p".repeat(1024) } : {}),
 		}));
 		const plain = tool("plain", { phase: "done" });
 		const script = tool("script", {
@@ -304,10 +305,86 @@ describe("mobile chat projection", () => {
 		expect(card?.tool.codemode?.calls).toHaveLength(100);
 		expect(card?.tool.codemode?.calls[0]).not.toHaveProperty("durationMs");
 		expect(card?.tool.codemode?.calls[0]).not.toHaveProperty("error");
+		expect(card?.tool.codemode?.calls[0]).not.toHaveProperty("path");
+		expect(card?.tool.codemode?.calls[2]).toMatchObject({ path: "p".repeat(1024) });
 		expect(card?.tool.codemode?.calls[1]).toMatchObject({ status: "error", error: "e".repeat(200) });
 		expect(card?.tool.codemode).not.toHaveProperty("fullOutputPath");
 		chat.dispose();
 	});
+
+	it("drops the codemode paths a page has no room for, not the calls", () => {
+		const calls = Array.from({ length: 100 }, (_, i) => ({
+			id: i + 1,
+			name: "read",
+			args: "参".repeat(200),
+			status: "ok" as const,
+			durationMs: 5,
+			error: null,
+			path: "路".repeat(1024),
+		}));
+		const script = tool("script", {
+			name: "codemode",
+			phase: "done",
+			codemode: { calls, omitted: 0, fullOutputPath: null },
+		});
+		const { projection: chat } = projection(new FakeSource(baseView([user(1), script])));
+		const snapshot = chat.snapshot();
+		expect(checkSchema(MobileChatSnapshotSchema, snapshot)).toBe(true);
+		expect(bytes(snapshot)).toBeLessThanOrEqual(MOBILE_LIMITS.maxPayloadBytes);
+		const card = snapshot.items.at(-1) as unknown as { tool: { codemode: { calls: { path?: string }[] } } };
+		expect(card.tool.codemode.calls).toHaveLength(100);
+		const kept = card.tool.codemode.calls.filter((call) => call.path !== undefined);
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept.length).toBeLessThan(100);
+		expect(kept[0]?.path).toBe("路".repeat(1024));
+		chat.dispose();
+	});
+
+	it.each([100, 200])(
+		"fits codemode calls with %i-character previews alongside multibyte streaming",
+		async (length) => {
+			const calls = Array.from({ length: 100 }, (_, i) => ({
+				id: i + 1,
+				name: "read",
+				args: "参".repeat(length),
+				status: "ok" as const,
+				durationMs: 5,
+				error: null,
+				path: "路".repeat(180),
+			}));
+			const script = tool("script", {
+				name: "codemode",
+				phase: "done",
+				codemode: { calls, omitted: 0, fullOutputPath: null },
+			});
+			const streaming = { text: "文".repeat(14000), thinking: "思".repeat(6000), toolCalls: [] };
+			const source = new FakeSource({ ...baseView([user(1, "旧".repeat(2000)), script]), busy: true, streaming });
+			const { projection: chat } = projection(source);
+			const snapshot = chat.snapshot();
+			expect(checkSchema(MobileChatSnapshotSchema, snapshot)).toBe(true);
+			expect(bytes({ subscriptionId: "chat-1", sessionId: "7", snapshot })).toBeLessThanOrEqual(
+				MOBILE_LIMITS.maxPayloadBytes,
+			);
+			const card = snapshot.items.at(-1) as unknown as { tool: { codemode: { calls: { path?: string }[] } } };
+			expect(card.tool.codemode.calls).toHaveLength(100);
+			expect(card.tool.codemode.calls[0]?.path).toBe(calls[0]?.path);
+			expect(card.tool.codemode.calls.at(-1)?.path).toBeUndefined();
+			expect(snapshot.streaming).toEqual({ ...streaming, textOmitted: 0, thinkingOmitted: 0 });
+			expect(snapshot.historyBefore).toBe(script.key);
+			expect((await chat.history(script.key)).items.map((item) => item.key)).toEqual(["u-1"]);
+
+			const long = { text: "文".repeat(16384), thinking: "思".repeat(16384), toolCalls: [] };
+			source.set({ ...baseView([script]), busy: true, streaming: long });
+			const tight = chat.snapshot();
+			expect(bytes(tight)).toBeLessThanOrEqual(MOBILE_LIMITS.maxPayloadBytes);
+			const latest = tight.items[0] as unknown as typeof card;
+			expect(latest.tool.codemode.calls).toEqual(calls.map(({ path: _, error: _error, ...call }) => call));
+			expect(tight.streaming?.textOmitted).toBeGreaterThan(0);
+			expect(tight.streaming?.text).toBe(long.text.slice(tight.streaming?.textOmitted));
+			expect(tight.streaming?.thinking).toBe(long.thinking.slice(tight.streaming?.thinkingOmitted));
+			chat.dispose();
+		},
+	);
 
 	it("reports stale cursors", async () => {
 		const source = new FakeSource(baseView([user(1), user(2)]));

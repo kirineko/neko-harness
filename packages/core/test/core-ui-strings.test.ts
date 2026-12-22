@@ -21,6 +21,7 @@ const fixture = JSON.parse(readFileSync(new URL("./fixtures/core-ui-strings.json
 	status: Sample[];
 	systemRows: Sample[];
 	toolNotes: Sample[];
+	answerNotes: Sample[];
 	errors: { code: string; text: string }[];
 	webErrors: { code: string; text: string }[];
 	webTuiErrors: { code: string; text: string }[];
@@ -80,6 +81,21 @@ describe("core UI strings contract", () => {
 		];
 		const tool = projectChatView(view(entries), "test/model").items.find((item) => item.type === "tool");
 		expect(tool?.type === "tool" ? tool.note : undefined).toBe(fixture.toolNotes[0]?.text);
+	});
+
+	it("keeps the notes under an answer that did not end normally", () => {
+		const answer = (id: number, stopReason: string, errorMessage?: string) => ({
+			id,
+			kind: "pi.assistant",
+			model: [{ role: "assistant", content: [], stopReason, errorMessage, usage: USAGE }],
+		});
+		const items = projectChatView(
+			view([answer(1, "aborted"), answer(2, "length"), answer(3, "error", fixture.answerNotes[2]?.params?.message)]),
+			"test/model",
+		).items;
+		expect(items.map((item) => (item.type === "assistant" ? item.note : null))).toEqual(
+			fixture.answerNotes.map((note) => note.text),
+		);
 	});
 
 	it("keeps error strings and their code prefixes", async () => {

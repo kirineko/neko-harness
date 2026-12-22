@@ -115,9 +115,16 @@ export function FileViewer(props: {
 	changes: WireChangeList | undefined;
 	onBack(): void;
 	backLabel: string;
+	/** The path turned out to be a folder, which a link can name without a trailing slash. */
+	onDirectory?(): void;
 }) {
 	const t = useT();
 	const file = useResource(props.path, props.active, (signal) => props.api().file(props.path, signal));
+	const isDirectory = file.status === "error" && file.error === "Not a file.";
+	// biome-ignore lint/correctness/useExhaustiveDependencies: Fires once, when the read reports a folder.
+	useEffect(() => {
+		if (isDirectory) props.onDirectory?.();
+	}, [isDirectory]);
 	const { name, dir } = splitPath(props.path);
 	const back = useRef<HTMLButtonElement>(null);
 	useEffect(() => back.current?.focus(), []);

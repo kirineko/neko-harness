@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
 	type ConversationId,
@@ -68,6 +66,7 @@ import {
 	suggestShellRule,
 } from "./shell-parse.ts";
 import { activeRound, DelegationsDoc, SubagentDoc, type SubagentRole, SubagentsDoc } from "./subagents.ts";
+import { resolveToolPath, type ToolPathAccess } from "./tool-paths.ts";
 import { isProtectedPath } from "./workspace-files.ts";
 
 export const ROOT_CONVERSATION_ID = 1 as ConversationId;
@@ -213,28 +212,7 @@ export async function cancelRoundApprovals(tx: Tx, parent: ConversationId, deleg
 	}
 }
 
-const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 const MAX_SYMLINK_HOPS = 40;
-
-/** Mirror upstream `pi-durable` `resolveToolPath` + `NodeExecutionEnv.resolvePath` normalization. */
-function normalizeIncomingToolPath(rawPath: string, cwd: string): { normalizedRaw: string; resolvedTarget: string } {
-	const stripped = rawPath.replace(UNICODE_SPACES, " ");
-	const normalizedRaw = stripped.startsWith("@") ? stripped.slice(1) : stripped;
-	let expanded = normalizedRaw;
-	if (expanded === "~") {
-		expanded = homedir();
-	} else if (expanded.startsWith("~/") || (process.platform === "win32" && expanded.startsWith("~\\"))) {
-		expanded = join(homedir(), expanded.slice(2));
-	} else if (expanded.startsWith("file://")) {
-		try {
-			expanded = fileURLToPath(expanded);
-		} catch {
-			// Match upstream non-throwing contract on malformed file:// URLs.
-		}
-	}
-	const resolvedTarget = isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
-	return { normalizedRaw, resolvedTarget };
-}
 
 /** Sensitive repository/VCS/CI/hook/editor-task files that must never be silently modified under `auto-edit` or broad rules. */
 function isApprovalProtectedPath(rawPath: string, relativePath: string | null, canonicalTarget: string): boolean {
@@ -255,8 +233,8 @@ function isApprovalProtectedPath(rawPath: string, relativePath: string | null, c
 	return checkSegments(canonicalTarget) || (relativePath !== null && checkSegments(relativePath));
 }
 
-async function canonicalizeTargetPath(rawPath: string, cwd: string, workspaceCwd: string) {
-	const { normalizedRaw, resolvedTarget } = normalizeIncomingToolPath(rawPath, cwd);
+async function canonicalizeTargetPath(rawPath: string, cwd: string, workspaceCwd: string, access: ToolPathAccess) {
+	const { spelling, absolutePath: resolvedTarget } = await resolveToolPath(cwd, rawPath, access);
 	const workspaceReal = await realpath(workspaceCwd).catch(() => resolve(workspaceCwd));
 	let probe = resolvedTarget;
 	const missing: string[] = [];
@@ -269,7 +247,7 @@ async function canonicalizeTargetPath(rawPath: string, cwd: string, workspaceCwd
 			const rel = relative(workspaceReal, canonicalTarget);
 			const insideWorkspace = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 			const relativePath = insideWorkspace ? rel.split(sep).join("/") : null;
-			const protectedFile = isApprovalProtectedPath(normalizedRaw, relativePath, canonicalTarget);
+			const protectedFile = isApprovalProtectedPath(spelling, relativePath, canonicalTarget);
 			return {
 				rawTarget: resolvedTarget,
 				canonicalTarget,
@@ -291,7 +269,7 @@ async function canonicalizeTargetPath(rawPath: string, cwd: string, workspaceCwd
 						workspaceReal,
 						relativePath: null,
 						insideWorkspace: false,
-						protectedFile: isApprovalProtectedPath(normalizedRaw, null, resolvedTarget),
+						protectedFile: isApprovalProtectedPath(spelling, null, resolvedTarget),
 					};
 				}
 				const targetLink = await readlink(probe).catch(() => null);
@@ -312,7 +290,7 @@ async function canonicalizeTargetPath(rawPath: string, cwd: string, workspaceCwd
 					workspaceReal,
 					relativePath,
 					insideWorkspace,
-					protectedFile: isApprovalProtectedPath(normalizedRaw, relativePath, canonicalTarget),
+					protectedFile: isApprovalProtectedPath(spelling, relativePath, canonicalTarget),
 				};
 			}
 			missing.push(probe.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
@@ -1287,7 +1265,7 @@ export class ToolApprovals {
 			if (args.cwd !== undefined) {
 				try {
 					const resolved = resolveJobCwd(args.cwd, cwd);
-					const pathInfo = await canonicalizeTargetPath(resolved, cwd, workspaceCwd);
+					const pathInfo = await canonicalizeTargetPath(resolved, cwd, workspaceCwd, "write");
 					effectiveCwd = pathInfo.canonicalTarget;
 					if (!pathInfo.insideWorkspace) risks.push("outside_workspace");
 				} catch {
@@ -1316,7 +1294,7 @@ export class ToolApprovals {
 		}
 		if (toolName === "edit") {
 			const rawPath = String(args.path ?? "");
-			const pathInfo = await canonicalizeTargetPath(rawPath, cwd, workspaceCwd);
+			const pathInfo = await canonicalizeTargetPath(rawPath, cwd, workspaceCwd, "read");
 			const risks: ApprovalRisk[] = [];
 			if (!pathInfo.insideWorkspace) risks.push("outside_workspace");
 			if (pathInfo.protectedFile) risks.push("protected_path");
@@ -1343,7 +1321,7 @@ export class ToolApprovals {
 		if (toolName === "write") {
 			const rawPath = String(args.path ?? "");
 			const content = String(args.content ?? "");
-			const pathInfo = await canonicalizeTargetPath(rawPath, cwd, workspaceCwd);
+			const pathInfo = await canonicalizeTargetPath(rawPath, cwd, workspaceCwd, "write");
 			const risks: ApprovalRisk[] = [];
 			if (!pathInfo.insideWorkspace) risks.push("outside_workspace");
 			if (pathInfo.protectedFile) risks.push("protected_path");
@@ -1681,6 +1659,8 @@ export function createApprovalExtension(service: () => ToolApprovals) {
 			([reference, toolName]): Wrap =>
 				wrapTool(reference, (inner) => ({
 					...inner,
+					// Upstream declares a subject for write and edit only; a script's read calls show their file too.
+					...(toolName === "read" ? { subject: (args: object) => ({ path: (args as { path: string }).path }) } : {}),
 					execute: async (args, api, context) => {
 						if (toolName !== "read")
 							await service().assertAuthorized(toolName, args as Record<string, unknown>, api, context);
@@ -1688,7 +1668,8 @@ export function createApprovalExtension(service: () => ToolApprovals) {
 						const env = api.env;
 						if (!path || !env || toolName === "bash") return inner.execute(args, api, context);
 						const cwd = (await api.agent(context)).cwd ?? process.cwd();
-						const { canonicalTarget: target } = await canonicalizeTargetPath(path, cwd, cwd);
+						const access = toolName === "write" ? "write" : "read";
+						const { canonicalTarget: target } = await canonicalizeTargetPath(path, cwd, cwd, access);
 						const key = `${api.conversationId}:${target}`;
 						const version = async () => {
 							// Hash in chunks so a partial read of a large file never buffers it in full.

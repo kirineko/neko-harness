@@ -47,7 +47,7 @@ import { WelcomeScreen } from "./components/welcome.ts";
 import { openContextPanel } from "./context-ui.ts";
 import { detectColorFgBgMode, followTerminalTheme } from "./detect-theme.ts";
 import { type ExportArgs, exportToFile, parseExportArgs } from "./export-command.ts";
-import { fileCompletion } from "./file-completion.ts";
+import { fileCompletion, withImageReferences } from "./file-completion.ts";
 import { modelDisplayName } from "./format.ts";
 import { connectToGateway, type NekoTuiGateway, resolveDataDir } from "./gateway.ts";
 import { HelpDetail } from "./help-ui.ts";
@@ -66,7 +66,7 @@ import { openPermissionPanel, runPermissionSubcommand } from "./permission-ui.ts
 import { PlanDock } from "./plan-dock.ts";
 import { isProviderRejection, modelKey, openModelPanel, providerSendBlock } from "./provider-ui.ts";
 import { canAutoOpen, QuestionDock } from "./question-dock.ts";
-import { QueueRow, queueKeyAction, restoreText, steerNotice, withdrawNotice } from "./queue-ui.ts";
+import { QueueRow, queueKeyAction, restoreStopped, restoreText, steerNotice, withdrawNotice } from "./queue-ui.ts";
 import { FocusTerminal, QuotaView } from "./quota-ui.ts";
 import { renameSession } from "./rename-ui.ts";
 import { applyRewind, openRewindPanel, type RewindPanelState } from "./rewind-ui.ts";
@@ -184,6 +184,8 @@ class NekoTuiApp {
 	#rewindStop: (() => void) | undefined;
 	#agentDetails = new Map<string, SubagentDetail>();
 	#sessionId = "";
+	/** Relative Markdown links are resolved against the shown session's workspace. */
+	readonly #linkCwd = (): string | undefined => this.#lastView?.cwd;
 	#viewUnsubscribe: (() => void) | undefined;
 	#directoryUnsubscribe: (() => void) | undefined;
 
@@ -239,6 +241,7 @@ class NekoTuiApp {
 			},
 		});
 		this.#plan = new PlanDock({
+			linkCwd: () => this.#linkCwd(),
 			changed: () => this.#ui.requestRender(),
 			notify: (message, level) => this.addNotice(message, level),
 			aside: () => (this.#approval.visible ? t("approval.aside") : undefined),
@@ -339,26 +342,14 @@ class NekoTuiApp {
 					withAbortSignal(signal, BACKGROUND_CONTEXT),
 				),
 		);
-		const original = complete.applyCompletion.bind(complete);
-		complete.applyCompletion = (lines, line, col, item, prefix) => {
-			const result = original(lines, line, col, item, prefix);
-			const paths = imagePaths(item.value.replace(/^@/, ""));
-			if (paths?.length === 1) {
-				queueMicrotask(() => {
-					const before = this.#editor.getText();
-					const session = this.#sessionId;
-					void this.addImagePaths(paths)
-						.then((refs) => {
-							if (session === this.#sessionId && this.#editor.getText() === before)
-								this.#editor.setText(before.replace(item.value, refs));
-							this.#ui.requestRender();
-						})
-						.catch((e) => this.addNotice(messageOf(e), "error"));
-				});
-			}
-			return result;
-		};
-		this.#editor.setAutocompleteProvider(complete);
+		this.#editor.setAutocompleteProvider(
+			withImageReferences(complete, this.#editor, {
+				session: () => this.#sessionId,
+				attach: (paths) => this.addImagePaths(paths),
+				settled: () => this.#ui.requestRender(),
+				failed: (e) => this.addNotice(messageOf(e), "error"),
+			}),
+		);
 		this.#editor.isImageReference = (ref) => this.#imageDrafts.get(this.#sessionId)?.has(ref) ?? false;
 		this.#editor.onClearDraft = () => {
 			this.#draftEpoch++;
@@ -861,7 +852,16 @@ class NekoTuiApp {
 	abort(): void {
 		const chat = this.#chat;
 		if (chat === undefined) return;
-		chat.abort().catch((error: unknown) => this.addNotice(messageOf(error), "error"));
+		const session = this.#sessionId;
+		chat.abort().then(
+			({ items }) => {
+				const drafts = { sessionId: this.#sessionId, editor: this.#editor, texts: this.#texts };
+				const notice = restoreStopped(drafts, session, items);
+				if (notice) this.addNotice(notice.message, notice.level);
+				this.#ui.requestRender();
+			},
+			(error: unknown) => this.addNotice(messageOf(error), "error"),
+		);
 	}
 
 	exit(): void {
@@ -884,7 +884,7 @@ class NekoTuiApp {
 		this.#chat = undefined;
 		this.#queueRow.setItems([]);
 		if (this.#jobsPanel && this.#panel.open) this.#panel.close();
-		if (this.#sessionId) this.#texts.set(this.#sessionId, this.#editor.getText());
+		if (this.#sessionId) this.#texts.set(this.#sessionId, this.#editor.getExpandedText());
 		this.#viewUnsubscribe?.();
 		this.#viewUnsubscribe = undefined;
 		for (const detail of this.#agentDetails.values()) detail.close();
@@ -1366,7 +1366,8 @@ class NekoTuiApp {
 		const session = this.#sessionId;
 		this.#queueBusy = true;
 		const restore = (outcome: { result: string; text?: string | undefined }) => {
-			if (outcome.result === "withdrawn") this.#editor.setText(restoreText(this.#editor.getText(), outcome.text ?? ""));
+			if (outcome.result === "withdrawn")
+				this.#editor.setText(restoreText(this.#editor.getExpandedText(), outcome.text ?? ""));
 		};
 		const run =
 			action === "steer"
@@ -1667,13 +1668,13 @@ class NekoTuiApp {
 
 	#appendItem(item: ChatItem): void {
 		if (item.type === "user") {
-			const component = new UserMessageComponent(item.text, item.skill, item.defaultImagePrompt);
+			const component = new UserMessageComponent(item.text, item.skill, item.defaultImagePrompt, this.#linkCwd);
 			this.#imageTranscript.addItem(component);
 			this.#items.set(item.key, { kind: "user", component });
 			return;
 		}
 		if (item.type === "assistant") {
-			const component = new AssistantMessageComponent(assistantContent(item), false);
+			const component = new AssistantMessageComponent(assistantContent(item), false, this.#linkCwd);
 			this.#imageTranscript.addItem(component);
 			this.#items.set(item.key, { kind: "assistant", component });
 			return;
@@ -1755,7 +1756,7 @@ class NekoTuiApp {
 			return;
 		}
 		if (this.#streamingComp === undefined) {
-			this.#streamingComp = new AssistantMessageComponent();
+			this.#streamingComp = new AssistantMessageComponent(undefined, false, this.#linkCwd);
 			this.#imageTranscript.addItem(this.#streamingComp);
 		}
 		this.#streamingComp.updateContent({ thinking: streaming.thinking, text: streaming.text, note: null }, true);

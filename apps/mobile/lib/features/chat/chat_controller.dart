@@ -479,9 +479,7 @@ class ChatController extends ChangeNotifier implements TranscriptActions {
           break;
         case 'withdrawn':
           final text = result['text'] as String? ?? item.preview;
-          input.text = input.text.trim().isEmpty
-              ? text
-              : '${input.text}\n$text';
+          input.text = _appendLine(input.text, text);
           input.selection = TextSelection.collapsed(offset: input.text.length);
           _notice = (l10n) => l10n.chatNoticeSteerWithdrawn;
         case 'unknown':
@@ -521,9 +519,7 @@ class ChatController extends ChangeNotifier implements TranscriptActions {
       switch (result['result']) {
         case 'withdrawn':
           final text = result['text'] as String? ?? item.preview;
-          input.text = input.text.trim().isEmpty
-              ? text
-              : '${input.text}\n$text';
+          input.text = _appendLine(input.text, text);
           input.selection = TextSelection.collapsed(offset: input.text.length);
           if ((result['images'] as int? ?? 0) > 0) {
             _notice = (l10n) => l10n.chatNoticeImagesNotRestored;
@@ -541,18 +537,65 @@ class ChatController extends ChangeNotifier implements TranscriptActions {
     }
   }
 
+  /// 停止当前运行；被撤回的排队原文追加回发起停止时的会话草稿。
   Future<void> abort() async {
     final api = _api;
     final subscriptionId = _subscriptionId;
-    if (api == null || subscriptionId == null) return;
+    final serverId = _serverId;
+    final sessionId = _sessionId;
+    if (api == null ||
+        subscriptionId == null ||
+        serverId == null ||
+        sessionId == null) {
+      return;
+    }
     try {
-      await api.call('chat.abort', <String, Object?>{
-        'subscriptionId': subscriptionId,
-      });
+      final result = asJson(
+        await api.call('chat.abort', <String, Object?>{
+          'subscriptionId': subscriptionId,
+        }),
+      );
+      await _restoreWithdrawn(serverId, sessionId, result);
     } catch (error) {
       _setError(error);
     }
   }
+
+  Future<void> _restoreWithdrawn(
+    String serverId,
+    String sessionId,
+    Json result,
+  ) async {
+    final items = asJsonList(result['withdrawn']);
+    final omitted = result['omitted'] as int? ?? 0;
+    if (items.isEmpty && omitted == 0) return;
+    final text = items
+        .map((item) => item['text'] as String? ?? '')
+        .where((value) => value.isNotEmpty)
+        .join('\n');
+    if (text.isNotEmpty) {
+      if (_serverId == serverId && _sessionId == sessionId) {
+        input.text = _appendLine(input.text, text);
+        input.selection = TextSelection.collapsed(offset: input.text.length);
+        // 立即落盘：紧接着切换会话会用目标会话草稿覆盖输入框。
+        await _flushDraft();
+      } else {
+        final key = PrefKeys.draft(serverId, sessionId);
+        await prefs.set(key, _appendLine(await prefs.get(key) ?? '', text));
+      }
+    }
+    final images = items.any((item) => (item['images'] as int? ?? 0) > 0);
+    if (omitted > 0 || images) {
+      _notice = (l10n) => <String>[
+        if (omitted > 0) l10n.chatNoticeStopOmitted(omitted),
+        if (images) l10n.chatNoticeImagesNotRestored,
+      ].join('\n');
+      notifyListeners();
+    }
+  }
+
+  String _appendLine(String draft, String text) =>
+      draft.trim().isEmpty ? text : '$draft\n$text';
 
   // ——— 审批 ———
 

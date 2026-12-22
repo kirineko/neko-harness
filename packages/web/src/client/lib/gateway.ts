@@ -34,6 +34,7 @@ import type {
 	NekoCodemodeSettingsState,
 	NekoComputerUse,
 	NekoComputerUseState,
+	NekoComputerUseStopResult,
 	NekoContextSettings,
 	NekoContextSettingsPatch,
 	NekoContextSettingsState,
@@ -67,6 +68,7 @@ import type {
 	NekoSessionSummary,
 	NekoShellStatus,
 	NekoSkillMarket,
+	NekoWithdrawnInputs,
 	NekoWorkspaceFiles,
 	NekoWorkspaceState,
 	NekoWorkspaces,
@@ -307,7 +309,7 @@ export class GatewayConnection {
 		return this.#computerUse.removeApp({ id });
 	}
 
-	async stopComputerUseControl(): Promise<NekoComputerUseState> {
+	async stopComputerUseControl(): Promise<NekoComputerUseStopResult> {
 		if (!this.#connected || !this.#computerUse) throw new Error(getT()("gw.notConnected"));
 		return this.#computerUse.stopControl({});
 	}
@@ -827,8 +829,13 @@ export class GatewayConnection {
 		return downloadImage((offset) => chat.getImage({ entryId, contentIndex, offset }));
 	}
 
-	abort(): void {
-		if (this.ready) void this.#chat!.abort().catch((e: unknown) => this.#error(e));
+	/** Resolves with the queued messages the stop withdrew; `undefined` when nothing was stopped. */
+	async abort(): Promise<NekoWithdrawnInputs | undefined> {
+		if (!this.ready) return undefined;
+		return this.#chat!.abort().catch((e: unknown) => {
+			this.#error(e);
+			return undefined;
+		});
 	}
 
 	async listSkills(sessionId: string, signal: AbortSignal): Promise<readonly NekoSkillInfo[]> {

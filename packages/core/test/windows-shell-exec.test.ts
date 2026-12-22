@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { createNekoRuntime, type NekoRuntime } from "../src/runtime.ts";
 import type { WindowsShellResolver, WindowsShellStatus } from "../src/windows-shell.ts";
-import { WorkspaceFiles } from "../src/workspace-files.ts";
+import { FILE_CACHE_LIMITS, WorkspaceFiles } from "../src/workspace-files.ts";
 
 const MISSING: WindowsShellStatus = {
 	kind: "missing",
@@ -20,42 +20,100 @@ const MISSING: WindowsShellStatus = {
 
 const resolverOf = (status: WindowsShellStatus): WindowsShellResolver => ({ status: () => status });
 
-it("fails shell strings with guidance but still runs argv commands when Git Bash is missing", async () => {
-	const files = new WorkspaceFiles(undefined, resolverOf(MISSING));
-	try {
-		const env = files.env(process.cwd());
-		const shell = await env.exec("echo hi", undefined, BACKGROUND_CONTEXT);
-		expect(shell.ok).toBe(false);
-		if (shell.ok) throw new Error("expected failure");
-		expect(shell.error.code).toBe("shell_unavailable");
-		expect(shell.error.message).toContain("Git for Windows");
-		expect(shell.error.message).toContain("shell.path");
-		expect(shell.error.message).toContain("C:\\Program Files\\Git\\bin\\bash.exe");
+it.each(["linux", "win32"] as const)(
+	"fails shell strings with guidance but still runs argv commands when Git Bash is missing (%s)",
+	async (platform) => {
+		const files = new WorkspaceFiles(undefined, resolverOf(MISSING), platform);
+		try {
+			const env = files.env(process.cwd());
+			const shell = await env.exec("echo hi", undefined, BACKGROUND_CONTEXT);
+			expect(shell.ok).toBe(false);
+			if (shell.ok) throw new Error("expected failure");
+			expect(shell.error.code).toBe("shell_unavailable");
+			expect(shell.error.message).toContain("Git for Windows");
+			expect(shell.error.message).toContain("shell.path");
+			expect(shell.error.message).toContain("C:\\Program Files\\Git\\bin\\bash.exe");
 
-		const argv = await env.exec(
-			[process.execPath, "-e", "process.stdout.write('argv-ok')"],
-			undefined,
+			const argv = await env.exec(
+				[process.execPath, "-e", "process.stdout.write('argv-ok')"],
+				undefined,
+				BACKGROUND_CONTEXT,
+			);
+			expect(argv.ok).toBe(true);
+			if (!argv.ok) throw new Error("expected success");
+			expect(argv.value.exitCode).toBe(0);
+		} finally {
+			await files.close();
+		}
+	},
+);
+
+it("passes the discovered bash as shellPath and runs commands through the daemon only on Windows", async () => {
+	const bash = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh";
+	const resolver = resolverOf({ kind: "found", path: bash, source: "auto" });
+	for (const [platform, type] of [
+		["linux", "LocalExecutionEnv"],
+		["win32", "DaemonCommandsExecutionEnv"],
+	] as const) {
+		const files = new WorkspaceFiles(undefined, resolver, platform);
+		try {
+			expect(files.shellStatus()).toEqual({ kind: "found", path: bash, source: "auto" });
+			const env = files.env(process.cwd());
+			expect(env.constructor.name).toBe(type);
+		} finally {
+			await files.close();
+		}
+	}
+});
+
+it("keeps a running command alive when file discovery discards its connection", async () => {
+	const files = new WorkspaceFiles({ ...FILE_CACHE_LIMITS, startupMs: 0 }, undefined, "win32");
+	try {
+		let output = "";
+		const started = Promise.withResolvers<void>();
+		const running = files.env(process.cwd()).exec(
+			[process.execPath, "-e", "process.stdout.write('up ');setTimeout(()=>process.stdout.write('done'),1500)"],
+			{
+				onOutput: (text) => {
+					output += text;
+					started.resolve();
+				},
+			},
 			BACKGROUND_CONTEXT,
 		);
-		expect(argv.ok).toBe(true);
-		if (!argv.ok) throw new Error("expected success");
-		expect(argv.value.exitCode).toBe(0);
+		await started.promise;
+		await expect(files.search(process.cwd(), "", new AbortController().signal)).rejects.toThrow("timed out");
+		const result = await running;
+		expect(result.ok && result.value.exitCode).toBe(0);
+		expect(output).toBe("up done");
 	} finally {
 		await files.close();
 	}
 });
 
-it("passes the discovered bash as shellPath so the upstream PATH fallback is never used", async () => {
-	const bash = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh";
-	const files = new WorkspaceFiles(undefined, resolverOf({ kind: "found", path: bash, source: "auto" }));
-	try {
-		expect(files.shellStatus()).toEqual({ kind: "found", path: bash, source: "auto" });
-		const env = files.env(process.cwd());
-		// A found shell is handed to the upstream env; it must not be replaced by the unavailable stub.
-		expect(env.constructor.name).toBe("LocalExecutionEnv");
-	} finally {
-		await files.close();
-	}
+it("ends the whole process tree of running commands when closed", async () => {
+	const files = new WorkspaceFiles(undefined, undefined, "win32");
+	// Windows job objects also own detached children; a Unix process group does not.
+	const script =
+		`const c=require("node:child_process").spawn(process.execPath,["-e","setInterval(()=>{},1e9)"],{detached:${process.platform === "win32"},stdio:"ignore"});` +
+		'process.stdout.write(String(c.pid)+"\\n");setInterval(()=>{},1e9)';
+	let child = 0;
+	const started = Promise.withResolvers<void>();
+	const running = files.env(process.cwd()).exec(
+		[process.execPath, "-e", script],
+		{
+			onOutput: (text) => {
+				child = Number.parseInt(text, 10);
+				started.resolve();
+			},
+		},
+		BACKGROUND_CONTEXT,
+	);
+	await started.promise;
+	await files.close();
+	const result = await running;
+	expect(result.ok).toBe(false);
+	await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
 });
 
 const toolCall = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>

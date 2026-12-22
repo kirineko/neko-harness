@@ -1,3 +1,4 @@
+import { stopDesktopControl } from "../components/composer";
 import { ComputerUseSettingsPanel } from "../components/computer-use-settings-panel";
 import { SettingsShell } from "../components/settings-shell";
 import { appActions } from "../lib/bootstrap";
@@ -31,7 +32,7 @@ export function SettingsComputerUsePage() {
 					onInstallDriver={() => appActions.installComputerUseDriver()}
 					onConfigurePermissions={(action) => appActions.configureComputerUsePermissions(action)}
 					onRemoveApp={(id) => appActions.removeComputerUseApp(id)}
-					onStopControl={() => appActions.stopComputerUseControl()}
+					onStopControl={stopDesktopControl}
 				/>
 			</main>
 		</SettingsShell>

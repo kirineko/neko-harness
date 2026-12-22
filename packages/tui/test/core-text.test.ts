@@ -20,6 +20,7 @@ const fixture = JSON.parse(
 	status: Sample[];
 	systemRows: Sample[];
 	toolNotes: Sample[];
+	answerNotes: Sample[];
 	errors: { code: string; text: string }[];
 	webTuiErrors: { code: string; text: string }[];
 	runFailureReasons: string[];
@@ -81,6 +82,15 @@ it("maps system rows, tool notes and gateway notices in both languages", () => {
 	expect(zh.some((text) => /[\u4e00-\u9fff]/.test(text))).toBe(true);
 	expect(localizeCoreText("[context compacted]")).toBe(t("core.system.compacted"));
 	expect(localizeCoreText(JOBS_UNSUPPORTED)).toBe(t("core.unsupported.jobs"));
+});
+
+it("maps the note under a stopped, truncated or failed answer, keeping the provider message", () => {
+	const note = (id: string) => byId(fixture.answerNotes, id).text;
+	for (const id of ["stopped", "truncated", "error"]) expect(localizeCoreText(note(id))).toBe(note(id));
+	setLanguage("zh");
+	expect(localizeCoreText(note("stopped"))).toBe("已停止。");
+	expect(localizeCoreText(note("truncated"))).toBe(t("core.note.truncated"));
+	expect(localizeCoreText(note("error"))).toBe("出错：503 service unavailable");
 });
 
 it("maps every error code of the core fixture, keeping the code prefix and the provider name", () => {

@@ -1,4 +1,11 @@
-import { type FileCandidate, type FileCandidates, type Mention, mentionAt } from "@neko-harness/core/file-mentions";
+import {
+	anchoredMention,
+	type FileCandidate,
+	type FileCandidates,
+	type Mention,
+	type MentionAnchor,
+	mentionAt,
+} from "@neko-harness/core/file-mentions";
 import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { appActions } from "../lib/bootstrap";
 import { getT } from "../lib/i18n/index.ts";
@@ -17,6 +24,7 @@ export function useFileMentions(
 	const [selected, setSelected] = useState(0);
 	const [failed, setFailed] = useState(false);
 	const request = useRef(0);
+	const anchored = useRef<MentionAnchor | null>(null);
 	const id = useId();
 	const close = () => {
 		request.current++;
@@ -27,7 +35,9 @@ export function useFileMentions(
 	const refresh = () => {
 		const el = textarea.current;
 		if (!el || !enabled) return close();
-		const next = mentionAt(el.value, el.selectionStart);
+		const kept = anchored.current && anchoredMention(el.value, el.selectionStart, anchored.current);
+		if (!kept) anchored.current = null;
+		const next = kept ?? mentionAt(el.value, el.selectionStart);
 		if (!next) return close();
 		if (token && next.start === token.start && next.end === token.end && next.query === token.query) return;
 		request.current++;
@@ -83,7 +93,10 @@ export function useFileMentions(
 		if (!token || event.nativeEvent.isComposing) return false;
 		if (event.key === "Escape" || (event.key === "Tab" && (event.shiftKey || !result.entries.length))) {
 			close();
-			if (event.key === "Escape") event.preventDefault();
+			if (event.key === "Escape") {
+				anchored.current = null;
+				event.preventDefault();
+			}
 			return event.key === "Escape";
 		}
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -129,8 +142,13 @@ export function useFileMentions(
 				}
 			/>
 		) : null;
+	/** Keeps completing in an inserted path, which no longer starts with `@`; `null` forgets it. */
+	const follow = (anchor: MentionAnchor | null) => {
+		anchored.current = anchor;
+	};
 	return {
 		refresh,
+		follow,
 		close,
 		keyDown,
 		panel,

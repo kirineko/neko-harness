@@ -54,6 +54,7 @@ export function jobMeta(job: JobLike, now: number): string {
 	if (job.reason === "timeout") return "timeout";
 	if (job.exitCode !== null) return `exit ${job.exitCode}`;
 	if (job.reason === "restart") return "restart";
+	if (job.reason === "connection-lost") return "connection lost";
 	return formatDuration((job.endedAt ?? now) - job.startedAt);
 }
 

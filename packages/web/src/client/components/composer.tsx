@@ -3,7 +3,7 @@ import { replaceMention } from "@neko-harness/core/file-mentions";
 import { compactInstructions, type ImageFile } from "@neko-harness/core/image-transfer";
 import { promptHistory } from "@neko-harness/core/input-history";
 import { PERMISSION_MODES, type PermissionMode } from "@neko-harness/core/permissions";
-import type { WireQueuedInput } from "@neko-harness/gateway/contract";
+import type { NekoWithdrawnInputs, WireQueuedInput } from "@neko-harness/gateway/contract";
 import { Link } from "@tanstack/react-router";
 import {
 	type KeyboardEvent,
@@ -80,6 +80,34 @@ export function seedComposerDraft(sessionId: string, text: string): void {
 	drafts.set(sessionId, { text, files: draft?.files ?? [], requestId: crypto.randomUUID() });
 	focusRequest = sessionId;
 	for (const listener of draftListeners) listener();
+}
+
+/** Appends what a stop withdrew to the draft of the session it ran in, shown or not; images are not restored. */
+function restoreStoppedInputs(stopped: NekoWithdrawnInputs | undefined): void {
+	if (!stopped || stopped.items.length === 0) return;
+	const id = stopped.conversationId;
+	const text = stopped.items.flatMap((item) => (item.text ? [item.text] : [])).join("\n");
+	if (text) {
+		const draft = drafts.get(id);
+		const base = draft?.text ?? "";
+		drafts.set(id, {
+			text: base.trim() ? `${base}\n${text}` : text,
+			files: draft?.files ?? [],
+			requestId: crypto.randomUUID(),
+		});
+		for (const listener of draftListeners) listener();
+	}
+	if (stopped.items.some((item) => item.images > 0))
+		storeActions.notice({ level: "info", text: getT()("composer.queue.imagesNotRestored") });
+}
+
+export async function stopRun(): Promise<void> {
+	restoreStoppedInputs(await appActions.abort());
+}
+
+/** Stops desktop control and its holder's run; the holder's queued messages return to its draft. */
+export async function stopDesktopControl(): Promise<void> {
+	restoreStoppedInputs((await appActions.stopComputerUseControl())?.withdrawn);
 }
 
 /** Whether the user is actively editing here (non-empty draft, attachments, or IME composition); a question card then stays folded. */
@@ -372,6 +400,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		if (!step) return false;
 		browse.current = step.browse;
 		recalled.current = step.caret;
+		mentions.follow(null);
 		openMenu("closed");
 		edit({ text: step.text });
 		return true;
@@ -505,8 +534,9 @@ function SessionComposer(props: Props & { sessionId: string }) {
 					id: crypto.randomUUID(),
 					file: new File([new Uint8Array(file.bytes)], file.name, { type: file.mimeType }),
 				};
+				const { end } = replaceMention(before.text, token, item.path, false);
 				const text =
-					saved.text === before.text ? before.text.slice(0, token.start) + before.text.slice(token.end) : saved.text;
+					saved.text === before.text ? before.text.slice(0, token.start) + before.text.slice(end) : saved.text;
 				drafts.set(sessionId, { ...saved, text, files: [...saved.files, attachment], requestId: crypto.randomUUID() });
 				for (const listener of draftListeners) listener();
 				setError("");
@@ -527,11 +557,16 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		const el = textarea.current;
 		if (el) {
 			el.focus();
-			el.setSelectionRange(token.start, token.end);
+			el.setSelectionRange(token.start, replacement.end);
 			// Native insertion preserves the browser undo stack where supported.
-			const inserted = replacement.text.slice(token.start, replacement.text.length - (before.text.length - token.end));
-			if (!document.execCommand("insertText", false, inserted)) edit({ text: replacement.text });
+			const value = replacement.text.slice(
+				token.start,
+				replacement.text.length - (before.text.length - replacement.end),
+			);
+			if (!document.execCommand("insertText", false, value)) edit({ text: replacement.text });
 			else edit({ text: el.value });
+			// After the insertion above, whose input event would otherwise drop the anchor.
+			mentions.follow({ before: before.text.slice(0, token.start), inserted: replacement.inserted });
 			requestAnimationFrame(() => {
 				el.setSelectionRange(replacement.cursor, replacement.cursor);
 				if (item.kind === "directory") mentions.refresh();
@@ -746,6 +781,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 		drafts.set(props.sessionId, before);
 		if (locked.current || props.disabled || missingKey || noVision || (!before.text.trim() && !before.files.length))
 			return;
+		mentions.follow(null);
 		if (before.files.length > 4 || before.files.reduce((n, a) => n + a.file.size, 0) > 40 * 1024 * 1024) {
 			setError(t("composer.attach.limit"));
 			return;
@@ -1084,10 +1120,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 			}}
 		>
 			<div className="chat-column">
-				<ComputerUseBar
-					computerUse={view?.computerUse}
-					onStop={() => appActions.stopComputerUseControl().catch(() => appActions.abort())}
-				/>
+				<ComputerUseBar computerUse={view?.computerUse} onStop={() => stopDesktopControl().catch(() => stopRun())} />
 				{runFailure && (
 					<RunFailureBar failure={runFailure} pending={continuing} onContinue={() => void continueRun()} />
 				)}
@@ -1382,7 +1415,7 @@ function SessionComposer(props: Props & { sessionId: string }) {
 							{busyCard && (
 								<button
 									type="button"
-									onClick={() => appActions.abort()}
+									onClick={() => void stopRun()}
 									className="btn-stop focus-neko h-10 rounded-full px-2 text-sm"
 									title={t("composer.stopTitle")}
 								>

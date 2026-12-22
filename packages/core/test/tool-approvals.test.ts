@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
-import { cp, mkdtemp, readFile } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { cp, mkdtemp, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import type { Context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { DEFAULT_RESTART_LIMIT, type Report, type TaskId } from "@earendil-works/pi-durable";
@@ -658,7 +659,7 @@ it("wakes pending approvals when switching session mode to yolo and gates job st
 	}
 }, 20000);
 
-it("blocks @/file:// path bypasses, dangling symlinks, .git/config in auto-edit, write redirects on allow rules, and job deny bypasses", async () => {
+it("blocks file:// path bypasses, dangling symlinks, .git/config in auto-edit, write redirects on allow rules, and job deny bypasses", async () => {
 	const { symlink } = await import("node:fs/promises");
 	const dir = await mkdtemp(join(tmpdir(), "neko-approval-hardening-"));
 	const outside = await mkdtemp(join(tmpdir(), "neko-approval-outside-"));
@@ -677,15 +678,15 @@ it("blocks @/file:// path bypasses, dangling symlinks, .git/config in auto-edit,
 		},
 	});
 	try {
-		// P1-4: @ prefix and file:// URL canonicalization
+		// A leading @ is part of the name, so this stays under the workspace as a literal "@" folder.
 		const atOutside = await runtime.approvals.buildDescriptor(
 			"write",
 			{ path: `@${join(outside, "at.txt")}`, content: "x" },
 			dir,
 			dir,
 		);
-		expect(atOutside?.kind === "write" && atOutside.insideWorkspace).toBe(false);
-		expect(atOutside?.risks).toContain("outside_workspace");
+		expect(atOutside?.kind === "write" && atOutside.insideWorkspace).toBe(true);
+		expect(atOutside?.kind === "write" && atOutside.relativePath).toMatch(/^@\//);
 
 		const fileUrlOutside = await runtime.approvals.buildDescriptor(
 			"write",
@@ -696,8 +697,8 @@ it("blocks @/file:// path bypasses, dangling symlinks, .git/config in auto-edit,
 		expect(fileUrlOutside?.kind === "write" && fileUrlOutside.insideWorkspace).toBe(false);
 
 		const atEnv = await runtime.approvals.buildDescriptor("write", { path: "@.env", content: "SECRET=1" }, dir, dir);
-		expect(atEnv?.kind === "write" && atEnv.protectedFile).toBe(true);
-		expect(atEnv?.risks).toContain("protected_path");
+		expect(atEnv?.kind === "write" && atEnv.protectedFile).toBe(false);
+		expect(atEnv?.kind === "write" && atEnv.relativePath).toBe("@.env");
 
 		// P2: dangling symlink pointing outside workspace
 		const dangling = await runtime.approvals.buildDescriptor("write", { path: "dangling.txt", content: "x" }, dir, dir);
@@ -906,5 +907,172 @@ it("resolves optional job start cwd into approval preview, digest, and outside_w
 		await runtime.close();
 		await rm(dir, { recursive: true, force: true });
 		await rm(outside, { recursive: true, force: true });
+	}
+});
+
+async function approvalFixture() {
+	const dir = await realpath(await mkdtemp(join(tmpdir(), "neko-target-")));
+	const outside = await realpath(await mkdtemp(join(tmpdir(), "neko-target-out-")));
+	const faux = fauxProvider();
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		cwd: dir,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		permissionSettings: { defaultMode: "ask" },
+	});
+	const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+		fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+	const results = async () => {
+		const page = await runtime.root.conversation.entries({}, 200, undefined, runtime.context);
+		return JSON.stringify(
+			page.items.flatMap((entry) => entry.model ?? []).filter((message) => message.role === "toolResult"),
+		);
+	};
+	const close = async () => {
+		await runtime.close();
+		await rm(dir, { recursive: true, force: true });
+		await rm(outside, { recursive: true, force: true });
+	};
+	return { dir, outside, faux, runtime, call, results, close };
+}
+
+type ApprovalFixture = Awaited<ReturnType<typeof approvalFixture>>;
+
+async function approveOne(f: ApprovalFixture, tool: "edit" | "write", args: Parameters<typeof fauxToolCall>[1]) {
+	f.faux.setResponses([f.call(tool, args), fauxAssistantMessage("done")]);
+	const job = await f.runtime.submit("change it");
+	const item = await pending(f.runtime);
+	const preview = item.preview as { resolvedPath: string };
+	const decide = async () => {
+		await f.runtime.root.decideApproval({ id: item.id, version: item.version, decision: "allow_once" });
+		await f.runtime.waitAnswer(job);
+	};
+	return { item, target: preview.resolvedPath, decide };
+}
+
+it.each([
+	{ name: "a leading @ is part of the name", path: "@scope/config.json", file: "@scope/config.json" },
+	{ name: "Unicode spaces are written as given", path: "a\u00a0b.txt", file: "a\u00a0b.txt" },
+])("approves the file write touches: $name", async ({ path, file }) => {
+	const f = await approvalFixture();
+	try {
+		const { item, target, decide } = await approveOne(f, "write", { path, content: "new" });
+		expect(target).toBe(join(f.dir, file));
+		expect(item.risk).not.toContain("outside_workspace");
+		await decide();
+		expect(await readFile(target, "utf8")).toBe("new");
+		expect(await readdir(f.dir)).toEqual([file.split("/")[0]]);
+	} finally {
+		await f.close();
+	}
+});
+
+it("judges a write through a symlink named with a leading @ by its real target", async () => {
+	const f = await approvalFixture();
+	try {
+		await symlink(f.outside, join(f.dir, "@link"));
+		const { item, target, decide } = await approveOne(f, "write", { path: "@link/config", content: "new" });
+		expect(target).toBe(join(f.outside, "config"));
+		expect(item.risk).toContain("outside_workspace");
+		expect(existsSync(target)).toBe(false);
+		await decide();
+		expect(await readFile(target, "utf8")).toBe("new");
+		expect(existsSync(join(f.dir, "link"))).toBe(false);
+	} finally {
+		await f.close();
+	}
+});
+
+it.each([
+	{ name: "AM/PM narrow space", actual: "Shot 10.00\u202fPM.txt", typed: "Shot 10.00 PM.txt" },
+	{ name: "a typed Unicode space", actual: "a b.txt", typed: "a\u00a0b.txt" },
+	{ name: "decomposed accents", actual: "cafe\u0301.txt", typed: "caf\u00e9.txt" },
+	{ name: "a curly apostrophe", actual: "it\u2019s.txt", typed: "it's.txt" },
+])("approves the file edit touches: $name", async ({ actual, typed }) => {
+	const f = await approvalFixture();
+	try {
+		await writeFile(join(f.dir, actual), "old");
+		const { target, decide } = await approveOne(f, "edit", {
+			path: typed,
+			edits: [{ oldText: "old", newText: "new" }],
+		});
+		expect((await stat(target)).ino).toBe((await stat(join(f.dir, actual))).ino);
+		await decide();
+		expect(await readFile(join(f.dir, actual), "utf8")).toBe("new");
+	} finally {
+		await f.close();
+	}
+});
+
+it("approves the file behind a file:// URL spelled with a plain apostrophe", async () => {
+	const f = await approvalFixture();
+	try {
+		const actual = join(f.dir, "it\u2019s.txt");
+		await writeFile(actual, "old");
+		const { target, decide } = await approveOne(f, "edit", {
+			path: pathToFileURL(join(f.dir, "it's.txt")).href,
+			edits: [{ oldText: "old", newText: "new" }],
+		});
+		expect(target).toBe(actual);
+		await decide();
+		expect(await readFile(actual, "utf8")).toBe("new");
+	} finally {
+		await f.close();
+	}
+});
+
+it("applies protected and workspace rules to the variant edit actually reaches", async () => {
+	const f = await approvalFixture();
+	try {
+		await writeFile(join(f.dir, "bob\u2019s.pem"), "old");
+		await writeFile(join(f.outside, "note.txt"), "old");
+		await symlink(f.outside, join(f.dir, "x\u2019"));
+		const describe = (path: string) => f.runtime.approvals.buildDescriptor("edit", { path, edits: [] }, f.dir, f.dir);
+		expect((await describe("bob's.pem"))?.risks).toContain("protected_path");
+		expect((await describe("x'/note.txt"))?.risks).toContain("outside_workspace");
+	} finally {
+		await f.close();
+	}
+});
+
+it("refuses an approval whose target changed before execution", async () => {
+	const f = await approvalFixture();
+	try {
+		await writeFile(join(f.dir, "it\u2019s.txt"), "old");
+		const { target, decide } = await approveOne(f, "edit", {
+			path: "it's.txt",
+			edits: [{ oldText: "old", newText: "new" }],
+		});
+		expect(target).toBe(join(f.dir, "it\u2019s.txt"));
+		await writeFile(join(f.dir, "it's.txt"), "old");
+		await decide();
+		expect(await f.results()).toContain("Approval operation changed");
+		expect(await readFile(join(f.dir, "it's.txt"), "utf8")).toBe("old");
+		expect(await readFile(join(f.dir, "it\u2019s.txt"), "utf8")).toBe("old");
+	} finally {
+		await f.close();
+	}
+});
+
+it("records the read baseline for the file read actually opened", async () => {
+	const f = await approvalFixture();
+	try {
+		const actual = join(f.dir, "it\u2019s.txt");
+		await writeFile(actual, "old");
+		await f.runtime.root.setPermissionMode("yolo");
+		f.faux.setResponses([
+			f.call("read", { path: "it's.txt" }),
+			() => {
+				writeFileSync(actual, "changed by someone else");
+				return f.call("write", { path: "it\u2019s.txt", content: "new" });
+			},
+			fauxAssistantMessage("done"),
+		]);
+		await f.runtime.waitAnswer(await f.runtime.submit("read then write"));
+		expect(await f.results()).toContain("File conflict");
+		expect(await readFile(actual, "utf8")).toBe("changed by someone else");
+	} finally {
+		await f.close();
 	}
 });

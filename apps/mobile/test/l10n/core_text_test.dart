@@ -88,6 +88,21 @@ void main() {
       });
     }
 
+    for (final entry in _list(fixture, 'answerNotes')) {
+      final text = entry['text'] as String;
+      test('回答末尾 ${entry['id']}: $text', () {
+        expect(hasCjk(localizeToolNote(zh, text)), isTrue);
+        expect(hasCjk(localizeToolNote(en, text)), isFalse);
+      });
+    }
+
+    test('出错说明保留模型服务的原文', () {
+      expect(
+        localizeToolNote(zh, 'Error: 503 service unavailable'),
+        '出错：503 service unavailable',
+      );
+    });
+
     test('未知补充说明回退原文', () {
       expect(localizeToolNote(zh, 'Not run: other.'), 'Not run: other.');
     });

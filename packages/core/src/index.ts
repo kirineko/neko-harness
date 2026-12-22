@@ -97,6 +97,7 @@ export {
 	type ComputerUsePermissionAction,
 	type ComputerUsePlatform,
 	type ComputerUseState,
+	type ComputerUseStopResult,
 	type ComputerUseWinPermissions,
 	cuaDriverToolName,
 	cuaRegisteredToolName,
@@ -387,7 +388,7 @@ export {
 	userText,
 } from "./projection.ts";
 export { stripFrontmatter } from "./prompt/frontmatter.ts";
-export { QUEUED_PREVIEW_CHARS, type QueuedInput } from "./queued.ts";
+export { type NekoWithdrawnInput, QUEUED_PREVIEW_CHARS, type QueuedInput } from "./queued.ts";
 export { type RenameWithRetryDeps, renameWithRetry } from "./rename-with-retry.ts";
 export { CONTINUE_BUSY, CONTINUE_UNAVAILABLE, RUN_FAILURE_REASONS } from "./run-failure.ts";
 export {

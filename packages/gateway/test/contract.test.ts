@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import {
 	ApprovalPreviewSchema,
 	ChatViewSchema,
+	CodemodeViewSchema,
 	ComputerUseStateSchema,
 	DefaultModelStateSchema,
 	DirectoryStateSchema,
@@ -114,6 +115,16 @@ it("accepts only known default-model sources in states", () => {
 	expect(compile(DefaultModelStateSchema).check({ source: "default" })).toBe(false);
 	expect(NekoDefaultModel.version).toBe(1);
 	expect(NekoDefaultModel.name).toBe("neko.default-model");
+});
+
+it("accepts codemode calls with and without a file path, running or finished", () => {
+	const call = { id: 1, name: "read", args: "{}", durationMs: null, error: null };
+	const view = (calls: unknown[]) => ({ calls, omitted: 0, fullOutputPath: null });
+	for (const status of ["running", "ok"]) {
+		expect(compile(CodemodeViewSchema).check(view([{ ...call, status, path: "src/a.ts" }]))).toBe(true);
+		expect(compile(CodemodeViewSchema).check(view([{ ...call, status }]))).toBe(true);
+	}
+	expect(compile(CodemodeViewSchema).check(view([{ ...call, status: "ok", path: 1 }]))).toBe(false);
 });
 
 it("accepts nullable diff fields on tool items and streaming calls", () => {

@@ -151,3 +151,12 @@ Coder job SHALL 绑定父会话和创建轮次。启动窗口后结束的回报�
 #### Scenario: 重启或迟到
 - **WHEN** Coder job 在轮次活跃的步骤间隙退出，或在 gateway 重启时丢失，或退出事件迟于原轮次结束
 - **THEN** 轮次仍活跃时回报成功送达该轮次；丢失进程记为 lost 且不重跑命令；迟到通知不唤醒空闲身份或后续轮次
+
+### Requirement: 命令辅助进程中断时的任务结算
+
+在 Windows 上，因命令执行辅助进程的连接中断而无法得知运行中 job 的结果时，系统 SHALL 把该 job 结算为 lost 并回报一次，MUST NOT 报告为未能启动，MUST NOT 重新执行命令。
+
+#### Scenario: 辅助进程异常退出
+
+- **WHEN** 有 running job 时辅助进程异常退出
+- **THEN** 该 job 状态变为 lost 并保留已捕获的输出，会话收到一次回报，新的 job 仍可启动

@@ -26,8 +26,11 @@ export class AssistantMessageComponent extends Container {
 	/** 最近一次 render 的宽度:驱动代码块底色铺满(经 getMarkdownTheme 闭包读取)。 */
 	#renderWidth = 80;
 
-	constructor(content?: AssistantContent, isStreaming = false) {
+	readonly #linkCwd: (() => string | undefined) | undefined;
+
+	constructor(content?: AssistantContent, isStreaming = false, linkCwd?: () => string | undefined) {
 		super();
+		this.#linkCwd = linkCwd;
 		if (content !== undefined) this.updateContent(content, isStreaming);
 	}
 
@@ -70,7 +73,7 @@ export class AssistantMessageComponent extends Container {
 						content.thinking.trim(),
 						1,
 						0,
-						getMarkdownTheme(() => this.#highlightWidth()),
+						getMarkdownTheme(() => this.#highlightWidth(), this.#linkCwd),
 						{
 							color: theme.thinking,
 							italic: true,
@@ -91,7 +94,7 @@ export class AssistantMessageComponent extends Container {
 					content.text.trim(),
 					1,
 					0,
-					getMarkdownTheme(() => this.#highlightWidth()),
+					getMarkdownTheme(() => this.#highlightWidth(), this.#linkCwd),
 				),
 			);
 		}

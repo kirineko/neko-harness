@@ -170,6 +170,7 @@ class CodemodeCall {
     required this.status,
     this.durationMs,
     this.error,
+    this.path,
   });
 
   factory CodemodeCall.fromJson(Json json) => CodemodeCall(
@@ -184,6 +185,7 @@ class CodemodeCall {
     },
     durationMs: _intOrNull(json['durationMs']),
     error: _strOrNull(json['error']),
+    path: _strOrNull(json['path']),
   );
 
   final int id;
@@ -192,6 +194,9 @@ class CodemodeCall {
   final CodemodeCallStatus status;
   final int? durationMs;
   final String? error;
+
+  /// 读、写、改文件调用的目标文件；旧电脑不提供。
+  final String? path;
 }
 
 /// codemode 工具项的嵌套调用列表；旧网关没有该字段，此时按普通工具项显示。

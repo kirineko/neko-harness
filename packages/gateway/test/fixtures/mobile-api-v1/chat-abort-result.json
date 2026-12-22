@@ -4,7 +4,9 @@
 		"jsonrpc": "2.0",
 		"id": 26,
 		"result": {
-			"accepted": true
+			"accepted": true,
+			"withdrawn": [{ "text": "顺便更新 README", "images": 0 }],
+			"omitted": 1
 		}
 	}
 }

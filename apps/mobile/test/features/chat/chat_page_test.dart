@@ -161,7 +161,15 @@ void main() {
         'chat.submit',
         (_) => <String, dynamic>{'accepted': true, 'queued': false},
       )
-      ..on('chat.abort', (_) => <String, dynamic>{'accepted': true});
+      ..on(
+        'chat.abort',
+        (_) => <String, dynamic>{
+          'accepted': true,
+          'withdrawn': <Object>[
+            <String, dynamic>{'text': '排队中的消息', 'images': 1},
+          ],
+        },
+      );
     await tester.pumpWidget(h.build());
     await settle(tester);
     await tester.enterText(find.byKey(const Key('composer-input')), '换个方向');
@@ -172,6 +180,16 @@ void main() {
     await tester.tap(find.byKey(const Key('composer-stop')));
     await settle(tester);
     expect(h.api.callsOf('chat.abort'), hasLength(1));
+    expect(h.chat.input.text, '排队中的消息');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('composer-input')),
+        matching: find.text('排队中的消息'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('notice-banner')), findsOneWidget);
+    expect(find.text('图片未恢复，请重新添加'), findsOneWidget);
   });
 
   testWidgets('委派卡打开子详情；返回不停止、不发送并保留主草稿', (tester) async {

@@ -16,6 +16,7 @@ import { TopBar } from "../components/top-bar";
 import { WorkspacePanel } from "../components/workspace-panel";
 import { useAwaitingTitle } from "../lib/awaiting-title";
 import { appActions, reportError } from "../lib/bootstrap";
+import { decodedHref, FileLinkContext, type FileLinkTarget, fileLinkTarget } from "../lib/file-link.ts";
 import { localizeCoreError } from "../lib/i18n/core-text.ts";
 import { useT } from "../lib/i18n/index.ts";
 import { questionState, todoState } from "../lib/interactions";
@@ -25,6 +26,34 @@ import { planState } from "../lib/plan-ui";
 import { storeActions, useNekoState } from "../lib/store";
 
 const INFO_NOTICE_MS = 8000;
+
+/** Turns clicked local links into a file for the workspace panel, which only `workspaceSession` has mounted. */
+function useFileLinks(
+	currentSessionId: string | null,
+	workspaceSession: string | null,
+	cwd: string | undefined,
+	show: () => void,
+) {
+	const t = useT();
+	const sessionId = workspaceSession === currentSessionId ? workspaceSession : null;
+	const [reveal, setReveal] = useState<(FileLinkTarget & { sessionId: string }) | null>(null);
+	const openRef = useRef((_href: string, _relative: boolean) => {});
+	openRef.current = (href, relative) => {
+		const target = fileLinkTarget(href, cwd, { relative });
+		if (!target || sessionId === null) {
+			storeActions.notice({ level: "info", text: t("chat.linkUnavailable", { path: decodedHref(href) }) });
+			return;
+		}
+		show();
+		setReveal({ ...target, sessionId });
+	};
+	// Stable, so opening a panel does not re-render every Markdown block.
+	const [openLink] = useState(() => (href: string) => openRef.current(href, true));
+	// A sub-agent may work in its own worktree, where its relative paths belong.
+	const [openSubagentLink] = useState(() => (href: string) => openRef.current(href, false));
+	const clearReveal = () => setReveal(null);
+	return { reveal: reveal?.sessionId === sessionId ? reveal : undefined, clearReveal, openLink, openSubagentLink };
+}
 
 export function ChatPage() {
 	const t = useT();
@@ -76,9 +105,8 @@ export function ChatPage() {
 	}, [agentEntries, currentSessionId]);
 	const jobsOpen = rightFor?.kind === "jobs" && rightFor.sessionId === currentSessionId;
 	const workspaceOpen = rightFor?.kind === "workspace" && rightFor.sessionId === currentSessionId;
-	const toggleRight = (kind: "jobs" | "workspace") => {
+	const showRight = (kind: "jobs" | "workspace") => {
 		if (!currentSessionId) return;
-		if (rightFor?.kind === kind && rightFor.sessionId === currentSessionId) return setRightFor(null);
 		setPanels((previous) =>
 			previous[currentSessionId]
 				? { ...previous, [currentSessionId]: { ...previous[currentSessionId]!, open: false } }
@@ -86,11 +114,21 @@ export function ChatPage() {
 		);
 		setRightFor({ sessionId: currentSessionId, kind });
 	};
+	const toggleRight = (kind: "jobs" | "workspace") => {
+		if (rightFor?.kind === kind && rightFor.sessionId === currentSessionId) return setRightFor(null);
+		showRight(kind);
+	};
 	// Once a session's gateway reported `changes`, its panel stays mounted across a reconnect (view is null meanwhile).
 	const [workspaceSession, setWorkspaceSession] = useState<string | null>(null);
 	useEffect(() => {
 		if (currentSessionId && view?.changes !== undefined) setWorkspaceSession(currentSessionId);
 	}, [currentSessionId, view?.changes]);
+	const { reveal, clearReveal, openLink, openSubagentLink } = useFileLinks(
+		currentSessionId,
+		workspaceSession,
+		view?.cwd,
+		() => showRight("workspace"),
+	);
 	// The todo list opens in the page flow for the session it was opened in; an empty list has no panel at all.
 	const todoPanelId = useId();
 	const [todosOpenFor, setTodosOpenFor] = useState<string | null>(null);
@@ -177,131 +215,137 @@ export function ChatPage() {
 	};
 
 	return (
-		<div className="flex h-dvh">
-			<a href="#main-content" className="skip-link">
-				{t("chat.skip")}
-			</a>
-			<SessionList
-				open={sidebarOpen}
-				reserveWidth={rightPanelOpen && !narrow ? rightPanelWidth : 0}
-				onClose={() => setSidebarOpen(false)}
-			/>
-			<div className="flex min-w-0 flex-1 flex-col">
-				<TopBar
-					sidebarOpen={sidebarOpen}
-					rightPanelOpen={rightPanelOpen}
-					conn={phase}
-					onToggleSessions={() => setSidebarOpen(!sidebarOpen)}
-					jobsOpen={jobsOpen}
-					subagents={
-						subagentCount > 0
-							? {
-									open: subagentOpen,
-									count: subagentCount,
-									running: subagentRunning,
-									approvals: subagentApprovals,
-									onToggle: toggleSubagents,
-								}
-							: undefined
-					}
-					todos={{
-						open: todosOpen,
-						panelId: todoPanelId,
-						onToggle: () => setTodosOpenFor(todosOpen ? null : (currentSessionId ?? null)),
-					}}
-					onToggleJobs={() => toggleRight("jobs")}
-					workspace={
-						view?.changes !== undefined
-							? {
-									open: workspaceOpen,
-									count: view.gitChanges?.available ? view.gitChanges.files : view.changes.files,
-									onToggle: () => toggleRight("workspace"),
-								}
-							: undefined
-					}
+		<FileLinkContext.Provider value={openLink}>
+			<div className="flex h-dvh">
+				<a href="#main-content" className="skip-link">
+					{t("chat.skip")}
+				</a>
+				<SessionList
+					open={sidebarOpen}
+					reserveWidth={rightPanelOpen && !narrow ? rightPanelWidth : 0}
+					onClose={() => setSidebarOpen(false)}
 				/>
-				<ShellNotice />
-				{notice !== null && (
-					<div
-						className={`discrete-in flex items-center gap-2 border-b py-1 pr-2 pl-9 text-xs ${
-							notice.level === "error"
-								? "border-sakura-300 bg-sakura-100 text-sakura-900"
-								: "border-tianyi-200 bg-tianyi-50 text-tianyi-900"
-						}`}
-						role="alert"
-					>
-						<span className="min-w-0 flex-1 text-center">{notice.text}</span>
-						<DismissButton label={t("chat.dismissNotice")} onClick={storeActions.clearNotice} />
-					</div>
-				)}
-				<main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none">
-					{todosOpen && <TodoPanel id={todoPanelId} onClose={() => setTodosOpenFor(null)} />}
-					{!currentSessionId && phase === "ready" && !operating ? (
-						<div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-							<h1 className="text-xl font-semibold text-ink-900">{folderName(workspaceRoot)}</h1>
-							<p className="text-sm text-ink-600">{t("chat.startHere")}</p>
-							<button
-								type="button"
-								className="btn-primary focus-neko rounded-xl px-4 py-2"
-								onClick={() => {
-									void appActions.createSession().catch(reportError);
-								}}
-							>
-								{t("sessions.new")}
-							</button>
+				<div className="flex min-w-0 flex-1 flex-col">
+					<TopBar
+						sidebarOpen={sidebarOpen}
+						rightPanelOpen={rightPanelOpen}
+						conn={phase}
+						onToggleSessions={() => setSidebarOpen(!sidebarOpen)}
+						jobsOpen={jobsOpen}
+						subagents={
+							subagentCount > 0
+								? {
+										open: subagentOpen,
+										count: subagentCount,
+										running: subagentRunning,
+										approvals: subagentApprovals,
+										onToggle: toggleSubagents,
+									}
+								: undefined
+						}
+						todos={{
+							open: todosOpen,
+							panelId: todoPanelId,
+							onToggle: () => setTodosOpenFor(todosOpen ? null : (currentSessionId ?? null)),
+						}}
+						onToggleJobs={() => toggleRight("jobs")}
+						workspace={
+							view?.changes !== undefined
+								? {
+										open: workspaceOpen,
+										count: view.gitChanges?.available ? view.gitChanges.files : view.changes.files,
+										onToggle: () => toggleRight("workspace"),
+									}
+								: undefined
+						}
+					/>
+					<ShellNotice />
+					{notice !== null && (
+						<div
+							className={`discrete-in flex items-center gap-2 border-b py-1 pr-2 pl-9 text-xs ${
+								notice.level === "error"
+									? "border-sakura-300 bg-sakura-100 text-sakura-900"
+									: "border-tianyi-200 bg-tianyi-50 text-tianyi-900"
+							}`}
+							role="alert"
+						>
+							<span className="min-w-0 flex-1 text-center">{notice.text}</span>
+							<DismissButton label={t("chat.dismissNotice")} onClick={storeActions.clearNotice} />
 						</div>
-					) : (
-						<MessageList
-							sessionId={currentSessionId}
-							view={view}
-							busy={busy}
-							onSubagent={selectAgent}
-							fork={currentSessionId ? { onFork: forkAt, disabled: phase !== "ready" || operating } : undefined}
-						/>
 					)}
-					{/* Gives way last: the todo panel and the message list shrink first, then this stack scrolls. */}
-					<div
-						className="flex max-h-[60dvh] shrink-[0.01] flex-col overflow-y-auto overscroll-contain"
-						data-attention-stack
-					>
-						{!approvalInPanel && <ApprovalInbox />}
-						<QuestionDock />
-						<PlanDock />
-					</div>
-					<Composer disabled={phase !== "ready" || operating} busy={busy} status={status} />
-				</main>
+					<main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none">
+						{todosOpen && <TodoPanel id={todoPanelId} onClose={() => setTodosOpenFor(null)} />}
+						{!currentSessionId && phase === "ready" && !operating ? (
+							<div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+								<h1 className="text-xl font-semibold text-ink-900">{folderName(workspaceRoot)}</h1>
+								<p className="text-sm text-ink-600">{t("chat.startHere")}</p>
+								<button
+									type="button"
+									className="btn-primary focus-neko rounded-xl px-4 py-2"
+									onClick={() => {
+										void appActions.createSession().catch(reportError);
+									}}
+								>
+									{t("sessions.new")}
+								</button>
+							</div>
+						) : (
+							<MessageList
+								sessionId={currentSessionId}
+								view={view}
+								busy={busy}
+								onSubagent={selectAgent}
+								fork={currentSessionId ? { onFork: forkAt, disabled: phase !== "ready" || operating } : undefined}
+							/>
+						)}
+						{/* Gives way last: the todo panel and the message list shrink first, then this stack scrolls. */}
+						<div
+							className="flex max-h-[60dvh] shrink-[0.01] flex-col overflow-y-auto overscroll-contain"
+							data-attention-stack
+						>
+							{!approvalInPanel && <ApprovalInbox />}
+							<QuestionDock />
+							<PlanDock />
+						</div>
+						<Composer disabled={phase !== "ready" || operating} busy={busy} status={status} />
+					</main>
+				</div>
+				<FileLinkContext.Provider value={openSubagentLink}>
+					{Object.entries(panels).map(([sessionId, panel]) => (
+						<SubagentPanel
+							key={sessionId}
+							entries={sessionId === currentSessionId ? (agentEntries ?? panel.entries) : panel.entries}
+							approval={approvalInPanel && sessionId === currentSessionId ? <ApprovalInbox /> : undefined}
+							selected={panel.selected}
+							open={sessionId === currentSessionId && panel.open}
+							onSelect={selectIdentity}
+							target={panel.target}
+							onClose={() => setPanels((previous) => ({ ...previous, [sessionId]: { ...panel, open: false } }))}
+						/>
+					))}
+				</FileLinkContext.Provider>
+				{currentSessionId && view?.jobs !== undefined && (
+					<JobPanel
+						key={currentSessionId}
+						sessionId={currentSessionId}
+						jobs={view.jobs}
+						open={jobsOpen}
+						onClose={() => setRightFor(null)}
+					/>
+				)}
+				{currentSessionId && workspaceSession === currentSessionId && (
+					<WorkspacePanel
+						key={`workspace:${currentSessionId}`}
+						sessionId={currentSessionId}
+						open={workspaceOpen}
+						onClose={() => setRightFor(null)}
+						changes={view?.changes}
+						gitChanges={view?.gitChanges}
+						reveal={reveal}
+						onRevealed={clearReveal}
+					/>
+				)}
 			</div>
-			{Object.entries(panels).map(([sessionId, panel]) => (
-				<SubagentPanel
-					key={sessionId}
-					entries={sessionId === currentSessionId ? (agentEntries ?? panel.entries) : panel.entries}
-					approval={approvalInPanel && sessionId === currentSessionId ? <ApprovalInbox /> : undefined}
-					selected={panel.selected}
-					open={sessionId === currentSessionId && panel.open}
-					onSelect={selectIdentity}
-					target={panel.target}
-					onClose={() => setPanels((previous) => ({ ...previous, [sessionId]: { ...panel, open: false } }))}
-				/>
-			))}
-			{currentSessionId && view?.jobs !== undefined && (
-				<JobPanel
-					key={currentSessionId}
-					sessionId={currentSessionId}
-					jobs={view.jobs}
-					open={jobsOpen}
-					onClose={() => setRightFor(null)}
-				/>
-			)}
-			{currentSessionId && workspaceSession === currentSessionId && (
-				<WorkspacePanel
-					key={`workspace:${currentSessionId}`}
-					sessionId={currentSessionId}
-					open={workspaceOpen}
-					onClose={() => setRightFor(null)}
-					changes={view?.changes}
-					gitChanges={view?.gitChanges}
-				/>
-			)}
-		</div>
+		</FileLinkContext.Provider>
 	);
 }

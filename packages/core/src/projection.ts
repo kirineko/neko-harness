@@ -249,6 +249,8 @@ export type CodemodeCallView = {
 	status: "running" | "ok" | "error" | "cancelled";
 	durationMs: number | null;
 	error: string | null;
+	/** The file a read, write or edit call acted on. */
+	path?: string;
 };
 
 export type CodemodeView = {
@@ -357,6 +359,16 @@ const interactionField = (name: string, details: unknown): { interaction?: ToolI
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
+const FILE_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit"]);
+
+const pathField = (value: unknown): { path?: string } =>
+	isRecord(value) &&
+	typeof value.path === "string" &&
+	value.path !== "" &&
+	value.path.length <= CODEMODE_VIEW_LIMITS.pathChars
+		? { path: value.path }
+		: {};
+
 function codemodeView(calls: CodemodeCallView[], fullOutputPath: string | null): CodemodeView {
 	const limit = CODEMODE_VIEW_LIMITS.maxCalls;
 	return { calls: calls.slice(0, limit), omitted: Math.max(0, calls.length - limit), fullOutputPath };
@@ -377,6 +389,8 @@ export function liveCodemodeView(live: LiveState, callId: string): CodemodeView 
 					slot.status !== "done" ? "running" : summary === undefined ? "cancelled" : summary.isError ? "error" : "ok",
 				durationMs: summary?.durationMs ?? null,
 				error: summary?.error === undefined ? null : clip(summary.error, CODEMODE_VIEW_LIMITS.errorChars),
+				// A live slot has no subject yet; its arguments name the file.
+				...(FILE_TOOLS.has(slot.name) ? pathField(slot.arguments) : {}),
 			};
 		}),
 		null,
@@ -388,7 +402,7 @@ export function codemodeResultView(details: unknown): CodemodeView | undefined {
 	if (!isRecord(details) || !Array.isArray(details.calls)) return undefined;
 	const calls = details.calls.flatMap((call): CodemodeCallView[] => {
 		if (!isRecord(call) || typeof call.name !== "string") return [];
-		const { id, args, status, durationMs, error } = call;
+		const { id, args, status, durationMs, error, subject } = call;
 		return [
 			{
 				id: typeof id === "number" ? id : 0,
@@ -397,6 +411,7 @@ export function codemodeResultView(details: unknown): CodemodeView | undefined {
 				status: status === "ok" || status === "error" || status === "cancelled" ? status : "running",
 				durationMs: typeof durationMs === "number" ? durationMs : null,
 				error: typeof error === "string" ? clip(error, CODEMODE_VIEW_LIMITS.errorChars) : null,
+				...pathField(subject),
 			},
 		];
 	});

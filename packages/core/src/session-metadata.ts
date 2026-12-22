@@ -445,8 +445,10 @@ export class SessionMetadataManager {
 				d.lastMessageAt = Math.max(d.lastMessageAt ?? 0, data.at);
 				if (record.status === "done" && answer && answer.stopReason !== "aborted" && answer.stopReason !== "error")
 					d.lastMessageAt = Math.max(d.lastMessageAt, answer.timestamp + (answer.durationMs ?? 0));
-				if (record.status === "done" || record.status === "unanswered")
-					d.status = record.status === "done" ? "idle" : "error";
+				// A run the user stopped or reset away is unanswered too, but nothing went wrong.
+				if (record.status === "done") d.status = "idle";
+				else if (record.status === "unanswered")
+					d.status = record.reason === "aborted" || record.reason === "reset" ? "idle" : "error";
 				if (
 					d.firstRequest === String(record.id) &&
 					d.naming === "waiting" &&

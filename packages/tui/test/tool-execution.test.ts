@@ -316,6 +316,22 @@ it("marks running, failed and cancelled nested calls and updates live", () => {
 	expect(text).toContain("✓ read");
 });
 
+it("shows the file a codemode call acted on, keeping the file name of a long path", () => {
+	const long = `src/${"deeply-nested/".repeat(20)}file.ts`;
+	const calls = [
+		call(1, { args: "{}", path: "src/a.ts" }),
+		call(2, { args: "{}", path: long }),
+		call(3, { args: "{}", name: "bash" }),
+	];
+	const card = new ToolExecutionComponent(script(0, { codemode: { calls, omitted: 0, fullOutputPath: null } }));
+	const text = stripTerminalSequences(card.render(200).join("\n"));
+	expect(text).toContain("read src/a.ts {}");
+	expect(text).toContain("read src/deeply-nested/");
+	expect(text).toContain("/file.ts {}");
+	expect(text).not.toContain(long);
+	expect(text).toContain("bash {}");
+});
+
 it("shows model-controlled codemode text without terminal control sequences", () => {
 	const text = render(
 		script(0, {

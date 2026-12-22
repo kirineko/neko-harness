@@ -46,6 +46,8 @@ export const CODEMODE_VIEW_LIMITS = {
 	argsChars: 200,
 	/** Characters of one call's error text. */
 	errorChars: 200,
+	/** Longest file path shown for a call, pi-durable's limit for a subject; a longer one is left out, never cut. */
+	pathChars: 1024,
 } as const;
 
 /** Validates a mode coming from a file or a client; the message names `field`. */

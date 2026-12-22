@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
@@ -64,9 +64,12 @@ async function setup() {
 						name: "gate",
 						description: "Hold the run",
 						parameters: obj({}, { open: true }),
-						execute: async () => {
+						execute: async (_args, _api, context) => {
 							started.resolve();
-							await release.promise;
+							const stopped = new Promise<void>((done) =>
+								context.abortSignal?.addEventListener("abort", () => done(), { once: true }),
+							);
+							await Promise.race([release.promise, stopped]);
 							return { output: [{ type: "text" as const, text: "done" }] };
 						},
 					}),
@@ -178,18 +181,78 @@ it("reports placed and unknown withdrawals", async () => {
 	}
 }, 30_000);
 
-it("withdraws every queued input on stop", async () => {
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+const jobReport = {
+	type: "input" as const,
+	content: "job finished",
+	whenBusy: "followUp" as const,
+	entry: {
+		kind: "app.neko.input",
+		data: { at: 1, prompt: "job finished", images: [], jobReport: { jobId: "j1", status: "done", exitCode: 0 } },
+	},
+};
+
+it("withdraws every queued input on stop and returns the user's own in order", async () => {
 	const { runtime, started, release, view } = await setup();
 	try {
 		const first = await runtime.submit("first");
 		await started.promise;
 		await runtime.submit("one");
-		await runtime.submit("two");
-		expect((await view()).queued).toHaveLength(2);
-		release.resolve();
-		await runtime.root.abort();
+		await runtime.submit("/skill:pdf summarize", { whenBusy: "steer" });
+		await runtime.conversation.submit(jobReport, runtime.context);
+		await runtime.submit(
+			[
+				{ type: "text", text: "look" },
+				{ type: "image", data: PIXEL, mimeType: "image/png" },
+			],
+			{ imageNames: ["pixel.png"] },
+		);
+		expect((await view()).queued).toHaveLength(3);
+		expect(await runtime.root.abort()).toEqual([
+			{ text: "one", images: 0 },
+			{ text: "/skill:pdf summarize", images: 0 },
+			{ text: "look", images: 1 },
+		]);
 		expect((await view()).queued).toEqual([]);
 		await runtime.waitAnswer(first);
+		expect(await runtime.abort()).toEqual([]);
+	} finally {
+		release.resolve();
+		await runtime.close();
+	}
+}, 30_000);
+
+it("returns the holder's queued inputs when desktop control stops its run", async () => {
+	const { runtime, started, release, view } = await setup();
+	try {
+		await runtime.submit("first");
+		await started.promise;
+		await runtime.submit("later");
+		runtime.computerUse.acquireControl(runtime.conversation.id, { appId: "calc", appName: "Calculator" });
+		const stopped = await runtime.computerUse.stopControl();
+		expect(stopped.activeControl).toBeNull();
+		expect(stopped.withdrawn).toEqual({
+			conversationId: String(runtime.conversation.id),
+			items: [{ text: "later", images: 0 }],
+		});
+		expect((await view()).queued).toEqual([]);
+		expect((await runtime.computerUse.stopControl()).withdrawn).toBeUndefined();
+	} finally {
+		release.resolve();
+		await runtime.close();
+	}
+}, 30_000);
+
+it("archives a busy session whose inputs are still queued", async () => {
+	const { runtime, started, release } = await setup();
+	try {
+		const session = await runtime.createConversation();
+		await session.submit("first");
+		await started.promise;
+		await session.submit("later");
+		await runtime.archiveConversation(session.id);
+		expect((await runtime.listConversations()).map((info) => info.id)).not.toContain(session.id);
 	} finally {
 		release.resolve();
 		await runtime.close();
@@ -351,6 +414,42 @@ it("reports placed, settled and unknown when steering and refuses system inputs"
 		expect((await other.steer(first.id)).result).toBe("unknown");
 	} finally {
 		release.resolve();
+		await runtime.close();
+	}
+}, 30_000);
+
+it("lists a session the user stopped as idle", async () => {
+	const { runtime, started, release } = await setup();
+	const status = async () => (await runtime.listConversations())[0]!.status;
+	try {
+		const first = await runtime.submit("first");
+		await started.promise;
+		await vi.waitFor(async () => expect(await status()).toBe("running"));
+		await runtime.abort();
+		await runtime.waitAnswer(first);
+		await vi.waitFor(async () => expect(await status()).not.toBe("running"));
+		expect(await status()).toBe("idle");
+	} finally {
+		release.resolve();
+		await runtime.close();
+	}
+}, 30_000);
+
+it("keeps a session whose model failed listed as error", async () => {
+	const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+	faux.setResponses([fauxAssistantMessage([], { stopReason: "error", errorMessage: "invalid request" })]);
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		credentials: new InMemoryCredentialStore(),
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		cwd: directory(),
+		promptHome: directory(),
+	});
+	try {
+		await runtime.waitAnswer(await runtime.submit("first"));
+		await vi.waitFor(async () => expect((await runtime.listConversations())[0]!.status).toBe("error"));
+	} finally {
 		await runtime.close();
 	}
 }, 30_000);

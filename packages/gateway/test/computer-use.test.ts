@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryLinkPair } from "@earendil-works/chord";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import type { ConversationId } from "@earendil-works/pi-durable";
 import { APPLICATION_PROTOCOL } from "@neko-harness/core/application-version";
 import { afterEach, describe, expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
@@ -63,7 +64,7 @@ function makeFakeHost(exe: string, platform: NodeJS.Platform = "darwin", extraEn
 	};
 }
 
-describe.skipIf(process.platform === "win32")("Gateway NekoComputerUse service & protocol 23", () => {
+describe.skipIf(process.platform === "win32")("Gateway NekoComputerUse service", () => {
 	it("synchronizes enablement, capabilities, install, and permission actions across clients", async () => {
 		const dir = makeTempDir();
 		const exe = createFakeCuaDriverBinary(join(dir, "bin"));
@@ -153,6 +154,7 @@ describe.skipIf(process.platform === "win32")("Gateway NekoComputerUse service &
 			// stopControl is idempotent when idle
 			const idleStop = await clientA.computerUse.stopControl({});
 			expect(idleStop.activeControl).toBeNull();
+			expect(idleStop.withdrawn).toBeUndefined();
 		} finally {
 			await clientA.close();
 			await clientB.close();
@@ -240,6 +242,34 @@ describe.skipIf(process.platform === "win32")("Gateway NekoComputerUse service &
 				const afterRemove = await client.computerUse.removeApp({ id: "com.apple.calculator" });
 				expect(afterRemove.allowedApps).toHaveLength(0);
 				expect(gw.runtime.computerUse.runtimeManager.isControlRunning).toBe(false);
+
+				// Stopping from the desktop control surfaces hands the holder's queued inputs back to the caller
+				let active!: () => void;
+				const running = new Promise<void>((resolve) => {
+					active = resolve;
+				});
+				provider.setResponses([
+					async (_context, options) => {
+						active();
+						await new Promise<void>((resolve) =>
+							options?.signal?.addEventListener("abort", () => resolve(), { once: true }),
+						);
+						return fauxAssistantMessage("stopped");
+					},
+				]);
+				await chat.submit({ content: "keep working" });
+				await running;
+				await chat.submit({ content: "queued while controlling" });
+				gw.runtime.computerUse.acquireControl(Number(created.id) as ConversationId, {
+					appId: "com.apple.calculator",
+					appName: "Calculator",
+				});
+				const stopped = await client.computerUse.stopControl({});
+				expect(stopped.activeControl).toBeNull();
+				expect(stopped.withdrawn).toEqual({
+					conversationId: created.id,
+					items: [{ text: "queued while controlling", images: 0 }],
+				});
 			} finally {
 				stopSub();
 			}

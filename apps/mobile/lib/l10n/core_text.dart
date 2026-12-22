@@ -25,9 +25,21 @@ String localizeSystemRow(AppLocalizations l10n, String text) => switch (text) {
   _ => text,
 };
 
-/// 工具卡补充说明：`Not run: response interrupted.`。
-String localizeToolNote(AppLocalizations l10n, String text) =>
-    text == 'Not run: response interrupted.' ? l10n.toolNoteNotRun : text;
+final RegExp _answerErrorPattern = RegExp(r'^Error: ([\s\S]*)$');
+
+/// 工具卡与回答末尾的补充说明：未执行、停止、截断、出错。
+String localizeToolNote(AppLocalizations l10n, String text) {
+  switch (text) {
+    case 'Not run: response interrupted.':
+      return l10n.toolNoteNotRun;
+    case 'Stopped.':
+      return l10n.answerNoteStopped;
+    case 'Response truncated before completion.':
+      return l10n.answerNoteTruncated;
+  }
+  final failed = _answerErrorPattern.firstMatch(text);
+  return failed == null ? text : l10n.answerNoteError(failed.group(1)!);
+}
 
 final RegExp _providerDisabledPattern = RegExp(
   r'^PROVIDER_DISABLED: (.+?) is not enabled\.',

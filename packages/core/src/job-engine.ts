@@ -36,6 +36,7 @@ import {
 	testJobPattern,
 } from "./jobs.ts";
 import { activeRound, DelegationsDoc, SubagentDoc, SubagentsDoc } from "./subagents.ts";
+import { CommandResultUnknownError } from "./workspace-files.ts";
 
 type RunnerInput = { jobId: string; command: string; cwd: string; timeoutSeconds?: number };
 type RunnerState = { phase: "start" } | { phase: "exec" };
@@ -130,6 +131,8 @@ const describe = (job: JobRecord) => {
 	if (job.reason === "timeout") parts.push(`timed out after ${job.timeoutSeconds} seconds`);
 	if (job.reason === "spawn-error") parts.push("could not start");
 	if (job.reason === "restart") parts.push("the process was lost when the gateway restarted and was not re-run");
+	if (job.reason === "connection-lost")
+		parts.push("the command helper connection was lost, so the result is unknown and it was not re-run");
 	return parts.join(", ");
 };
 
@@ -529,7 +532,10 @@ export class JobManager {
 								const msg = `${result.error.message}\n`;
 								entry.buffer.append(msg);
 								logStore?.append(runtime.conversationId, jobId, msg);
-								outcome = { status: "failed", exitCode: null, reason: "spawn-error" };
+								outcome =
+									result.error instanceof CommandResultUnknownError
+										? { status: "lost", exitCode: null, reason: "connection-lost" }
+										: { status: "failed", exitCode: null, reason: "spawn-error" };
 							}
 						}
 						if (this.#closing) {

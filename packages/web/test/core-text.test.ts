@@ -7,6 +7,7 @@ type Fixture = {
 	status: { id: string; text: string; params?: Record<string, string> }[];
 	systemRows: { id: string; text: string }[];
 	toolNotes: { id: string; text: string }[];
+	answerNotes: { id: string; text: string; params?: Record<string, string> }[];
 	errors: { code: string; text: string }[];
 	webErrors: { code: string; text: string }[];
 	webTuiErrors: { code: string; text: string }[];
@@ -46,6 +47,16 @@ it("maps every status line, system row and tool note of the core fixture, keepin
 	expect(localizeCoreText(newContext, en)).toBe(en("core.row.newContext"));
 	expect(localizeCoreText(notRun, zh)).toBe(zh("core.note.notRun"));
 	expect(localizeCoreText(notRun, en)).toBe(en("core.note.notRun"));
+});
+
+it("maps the note under a stopped, truncated or failed answer, keeping the provider message", () => {
+	const note = (id: string) => byId(fixture.answerNotes, id).text;
+	expect(localizeCoreText(note("stopped"), zh)).toBe("已停止。");
+	expect(localizeCoreText(note("truncated"), zh)).toBe(zh("core.note.truncated"));
+	expect(localizeCoreText(note("error"), zh)).toBe("出错：503 service unavailable");
+	expect(localizeCoreText(note("stopped"), en)).toBe(en("core.note.stopped"));
+	expect(localizeCoreText(note("truncated"), en)).toBe(en("core.note.truncated"));
+	expect(localizeCoreText(note("error"), en)).toBe(note("error"));
 });
 
 it("keeps tool names with unusual characters intact", () => {

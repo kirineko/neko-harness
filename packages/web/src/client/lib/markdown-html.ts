@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { Marked, type Token, type Tokens, type TokensList } from "marked";
+import { sanitizableHref } from "./file-link.ts";
 import { isHighlightable, renderCodeHtml } from "./highlight.ts";
 import { fillMath, mathExtensions, withMathSink } from "./math.ts";
 import { looksLikeSvgDocument, mayStartSvgDocument } from "./svg-sanitize.ts";
@@ -106,6 +107,10 @@ const parser = new Marked({
 	breaks: true,
 	extensions: mathExtensions,
 	renderer: {
+		link(token) {
+			token.href = sanitizableHref(token.href);
+			return false;
+		},
 		code(token) {
 			if (diagramSink !== null) {
 				const detected = detectDiagramKind(token);

@@ -849,6 +849,9 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"core.row.compacted": "[context compacted]",
 	"core.row.newContext": "[new context]",
 	"core.note.notRun": "Not run: response interrupted",
+	"core.note.stopped": "Stopped",
+	"core.note.truncated": "Response truncated before completion",
+	"core.note.error": "Error: {message}",
 	"core.error.providerDisabled":
 		"PROVIDER_DISABLED: {provider} is not enabled. Enable it in /login or Web settings, or switch model",
 	"core.error.providerLoginRequired":
@@ -1203,6 +1206,7 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"job.reason.spawnError": "failed to start",
 	"job.reason.exitCode": "exit code {code}",
 	"job.reason.restart": "gateway restarted",
+	"job.reason.connectionLost": "command helper connection lost, result unknown",
 	"job.stopping": "Stopping…",
 	"job.stop": "Stop job",
 	"job.restarting": "Restarting…",
@@ -1525,6 +1529,7 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"chat.skip": "Skip to main content",
 	"chat.dismissNotice": "Dismiss notice",
 	"chat.startHere": "Start a new session in this workspace",
+	"chat.linkUnavailable": "Cannot open in the workspace: {path}",
 	"chat.subagents": "Sub-agents · {count}",
 	"chat.subagentsApproval": " · {count} awaiting approval",
 	"chat.subagentsRunning": " · {count} running",

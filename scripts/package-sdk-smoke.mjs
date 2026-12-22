@@ -2,7 +2,7 @@
 import {access,writeFile,unlink} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {dirname,join} from "node:path";
-import {Connection,LocalExecutionEnv,localDaemon} from "@earendil-works/pi-env";
+import {Connection,DaemonCommandsExecutionEnv,LocalExecutionEnv,localDaemon} from "@earendil-works/pi-env";
 import {createNodePiImages} from "@earendil-works/pi-durable/images/pi-images/node";
 import {createReadTool} from "@earendil-works/pi-durable/tools";
 import {BACKGROUND_CONTEXT as context} from "@earendil-works/chord/context";
@@ -35,6 +35,8 @@ try{
  const bmp=Buffer.alloc(70);bmp.write("BM");bmp.writeUInt32LE(70,2);bmp.writeUInt32LE(54,10);bmp.writeUInt32LE(40,14);bmp.writeInt32LE(2,18);bmp.writeInt32LE(2,22);bmp.writeUInt16LE(1,26);bmp.writeUInt16LE(24,28);bmp.writeUInt32LE(16,34);bmp.fill(160,54);await writeFile("convert.bmp",bmp);
  const converted=await read.execute({path:"convert.bmp"},api,context);if(!converted.output?.some(block=>block.type==="image"&&block.mimeType==="image/png")||!converted.diagnostics?.some(note=>note.message.includes("Converted")))throw new Error("pi-images BMP conversion failed");
  await unlink("resize.png");await unlink("convert.bmp");
+ let printed="";const commands=new DaemonCommandsExecutionEnv({connection,cwd:root});
+ const command=await commands.exec([process.execPath,"-e","process.stdout.write('daemon-exec')"],{onOutput:text=>{printed+=text;}},context);if(!command.ok||command.value.exitCode!==0||printed!=="daemon-exec")throw new Error("Packaged daemon command failed: "+(command.ok?printed:command.error.message));
  const sandbox=new CodemodeSandbox({memoryLimitBytes:256*1024*1024});
  try{const ran=await sandbox.execute("return 6*7;");if(!ran.ok||ran.value!==42)throw new Error("Packaged codemode script failed: "+JSON.stringify(ran));}finally{sandbox.close();}
  console.log(`Pi ${expectedVersion} production SDK smoke passed (${process.platform}/${process.arch}, daemon pid ${pid})`);

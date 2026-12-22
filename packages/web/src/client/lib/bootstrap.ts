@@ -13,6 +13,7 @@ import type {
 	NekoDiscoverModelsInput,
 	NekoMcpServerConfigInput,
 	NekoNetworkProxyInput,
+	NekoWithdrawnInputs,
 	WirePlanDecision,
 	WireQuestionResponse,
 } from "./contract.ts";
@@ -409,12 +410,12 @@ export const appActions = {
 	image(entryId: number, contentIndex: number, sessionId?: string) {
 		return requireConnection().image(entryId, contentIndex, sessionId);
 	},
-	abort(): void {
+	abort(): Promise<NekoWithdrawnInputs | undefined> {
 		if (connection?.ready !== true) {
 			notReady();
-			return;
+			return Promise.resolve(undefined);
 		}
-		connection.abort();
+		return connection.abort();
 	},
 	selectSession(sessionId: string): Promise<void> {
 		return requireConnection().attachTo(sessionId);

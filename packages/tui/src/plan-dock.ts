@@ -66,6 +66,8 @@ export type PlanDockOptions = {
 	/** The panel opened or closed; the owner moves the terminal focus accordingly. */
 	opened?: (open: boolean) => void;
 	now?: () => number;
+	/** Base directory of relative links in the plan. */
+	linkCwd?: () => string | undefined;
 };
 
 const keyOf = (session: string, version: string) => `${session}\u0000${version}`;
@@ -521,7 +523,9 @@ export class PlanDock implements Component, Focusable {
 		if (cached) return cached;
 		const lines: string[] = [];
 		const markdown = (text: string, indent: number): readonly string[] => {
-			const rows = new Markdown(plainText(text), 0, 0, getMarkdownTheme()).render(Math.max(1, width - indent));
+			const rows = new Markdown(plainText(text), 0, 0, getMarkdownTheme(undefined, this.#opts.linkCwd)).render(
+				Math.max(1, width - indent),
+			);
 			let end = rows.length;
 			while (end > 0 && visibleWidth(rows[end - 1] ?? "") === 0) end--;
 			return end === rows.length ? rows : rows.slice(0, end);

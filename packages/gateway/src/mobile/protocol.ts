@@ -228,6 +228,7 @@ export const MobileCodemodeSchema = obj(
 					status: union([lit("running"), lit("ok"), lit("error"), lit("cancelled")]),
 					durationMs: opt(num()),
 					error: opt(str({ maxLength: CODEMODE_VIEW_LIMITS.errorChars })),
+					path: opt(str({ maxLength: CODEMODE_VIEW_LIMITS.pathChars })),
 				},
 				{ open: true },
 			),
@@ -627,7 +628,18 @@ export const MOBILE_API_V1_METHODS: Readonly<Record<string, { readonly params: u
 			{ open: true },
 		),
 	},
-	"chat.abort": { params: obj(subscription, { open: true }), result: obj({ accepted: bool() }, { open: true }) },
+	"chat.abort": {
+		params: obj(subscription, { open: true }),
+		// `withdrawn` carries whole queued messages that fit one response; `omitted` counts the others.
+		result: obj(
+			{
+				accepted: bool(),
+				withdrawn: opt(arr(obj({ text: str(), images: count }, { open: true }))),
+				omitted: opt(count),
+			},
+			{ open: true },
+		),
+	},
 	"subagents.open": {
 		params: obj({ ...subscription, agentId: opt(str({ minLength: 1 })), taskId: opt(count) }, { open: true }),
 		result: obj(

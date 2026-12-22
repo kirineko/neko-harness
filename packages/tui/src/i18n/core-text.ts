@@ -30,6 +30,8 @@ const EXACT: ReadonlyMap<string, PlainKey> = new Map<string, PlainKey>([
 	["[context compacted]", "core.system.compacted"],
 	["[new context]", "core.system.newContext"],
 	["Not run: response interrupted.", "core.note.notRun"],
+	["Stopped.", "core.note.stopped"],
+	["Response truncated before completion.", "core.note.truncated"],
 	[JOBS_UNSUPPORTED, "core.unsupported.jobs"],
 	[QUEUE_UNSUPPORTED, "core.unsupported.queue"],
 	[TODOS_UNSUPPORTED, "core.unsupported.todos"],
@@ -82,10 +84,12 @@ export function localizeStatus(text: string): string {
 	return text;
 }
 
-/** Fixed core and gateway strings (system rows, tool notes, "gateway does not support" notices). */
+/** Fixed core and gateway strings (system rows, tool and answer notes, "gateway does not support" notices). */
 export function localizeCoreText(text: string): string {
 	const key = EXACT.get(text);
-	return key === undefined ? text : t(key);
+	if (key !== undefined) return t(key);
+	const failed = /^Error: ([\s\S]*)$/.exec(text);
+	return failed ? t("core.note.error", { message: failed[1] ?? "" }) : text;
 }
 
 /** Errors that core raises with a `CODE:` prefix; any other message is returned as is. */
