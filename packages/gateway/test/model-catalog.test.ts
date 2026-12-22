@@ -41,6 +41,7 @@ it("shares a local catalog before attach and restores it on reconnect without ex
 	);
 	const gateway = await startGateway({
 		storage: "memory",
+		storagePath: join(dir, "neko.sqlite"),
 		serverId: crypto.randomUUID(),
 		port: 0,
 		socketPath: testSocketPath(dir),
