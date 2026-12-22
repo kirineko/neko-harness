@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { Connection } from "@earendil-works/pi-env";
 import { expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
@@ -118,38 +119,76 @@ it("ends the whole process tree of running commands when closed", async () => {
 	await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow());
 });
 
-it.runIf(process.platform === "win32")(
-	"leaves no suspended process behind when closed while commands are starting",
-	{ timeout: 30_000 },
-	async () => {
-		const marker = `neko.close-test=${process.pid}`;
-		for (let delay = 0; delay < 16; delay += 2) {
-			const files = new WorkspaceFiles(undefined, undefined, "win32");
-			const env = files.env(process.cwd());
-			await env.exec(["git", "--version"], undefined, BACKGROUND_CONTEXT);
-			const starting = Array.from({ length: 4 }, () =>
+it("keeps the command connection open for a shutdown reply beyond pi-env's one-second abort grace", async () => {
+	const files = new WorkspaceFiles(undefined, undefined, "win32");
+	const started = Promise.withResolvers<void>();
+	const kill = Connection.prototype.kill;
+	let release: (() => void) | undefined;
+	const delayed = vi.spyOn(Connection.prototype, "kill").mockImplementation(function (this: Connection, id, session) {
+		release = () => kill.call(this, id, session);
+	});
+	try {
+		const running = files
+			.env(process.cwd())
+			.exec(
+				[process.execPath, "-e", "process.stdout.write('up');setInterval(()=>{},1e9)"],
+				{ onOutput: () => started.resolve() },
+				BACKGROUND_CONTEXT,
+			);
+		await started.promise;
+		const closing = files.close();
+		await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
+		expect(await Promise.race([closing.then(() => "closed"), sleep(1200, "waiting")])).toBe("waiting");
+		release?.();
+		release = undefined;
+		await closing;
+		expect(await running).toMatchObject({ ok: false, error: { code: "aborted" } });
+	} finally {
+		delayed.mockRestore();
+		release?.();
+		await files.close();
+	}
+});
+
+it("finishes or aborts starting commands on close and leaves no suspended Git process on Windows", {
+	timeout: 30_000,
+}, async () => {
+	const marker = `neko.close-test=${process.pid}`;
+	for (let delay = 0; delay < 16; delay += 2) {
+		const files = new WorkspaceFiles(undefined, undefined, "win32");
+		const env = files.env(process.cwd());
+		let starting: ReturnType<typeof env.exec>[];
+		try {
+			const warmup = await env.exec(["git", "-c", marker, "--version"], undefined, BACKGROUND_CONTEXT);
+			expect(warmup).toMatchObject({ ok: true, value: { exitCode: 0 } });
+			starting = Array.from({ length: 4 }, () =>
 				env.exec(["git", "-c", marker, "--version"], undefined, BACKGROUND_CONTEXT),
 			);
 			await sleep(delay);
+		} finally {
 			await files.close();
-			await Promise.all(starting);
 		}
-		const left = execFileSync(
-			"powershell.exe",
-			[
-				"-NoProfile",
-				"-Command",
-				`Get-CimInstance Win32_Process -Filter "Name='git.exe'" | Where-Object CommandLine -like '*${marker} *' | ForEach-Object ProcessId`,
-			],
-			{ encoding: "utf8" },
-		)
-			.split(/\s+/)
-			.filter(Boolean)
-			.map(Number);
-		for (const pid of left) process.kill(pid);
-		expect(left).toEqual([]);
-	},
-);
+		for (const result of await Promise.all(starting)) {
+			if (result.ok) expect(result.value.exitCode).toBe(0);
+			else expect(result.error.code).toBe("aborted");
+		}
+	}
+	if (process.platform !== "win32") return;
+	const left = execFileSync(
+		"powershell.exe",
+		[
+			"-NoProfile",
+			"-Command",
+			`Get-CimInstance Win32_Process -ErrorAction Stop -Filter "Name='git.exe'" | Where-Object CommandLine -like '*${marker} *' | ForEach-Object ProcessId`,
+		],
+		{ encoding: "utf8" },
+	)
+		.split(/\s+/)
+		.filter(Boolean)
+		.map(Number);
+	for (const pid of left) process.kill(pid);
+	expect(left).toEqual([]);
+});
 
 const toolCall = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
 	fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });

@@ -1556,8 +1556,10 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				for (const timer of gitDebounceTimers.values()) clearTimeout(timer);
 				gitDebounceTimers.clear();
 				pruner.close();
+				// Switch the command connection to draining before shutdown aborts the job contexts.
+				const filesClosed = workspaceFiles.closeFiles();
 				jobs.shutdown();
-				await workspaceFiles.closeFiles();
+				await filesClosed;
 				await metadata.close();
 			})();
 		return closing;

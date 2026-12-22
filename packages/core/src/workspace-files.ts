@@ -9,7 +9,15 @@ import {
 	getOrThrow,
 	type ShellExecResult,
 } from "@earendil-works/pi-durable/env";
-import { Connection, DaemonCommandsExecutionEnv, LocalExecutionEnv, localDaemon } from "@earendil-works/pi-env";
+import {
+	Connection,
+	DaemonCommandsExecutionEnv,
+	LocalExecutionEnv,
+	localDaemon,
+	RemoteError,
+	type Reply,
+	type RequestOptions,
+} from "@earendil-works/pi-env";
 import type { FileCandidates } from "./file-mentions.ts";
 import { type WindowsShellResolver, type WindowsShellStatus, windowsShellMessage } from "./windows-shell.ts";
 
@@ -117,6 +125,43 @@ function reportUnknownResults(env: LocalExecutionEnv) {
 	};
 }
 
+/**
+ * pi-env 1.11 settles an aborted request locally after one second, even if the daemon is still spawning the child.
+ * During shutdown kill a dispatched command by id instead: its request stays pending until a reply or connection loss.
+ */
+class WindowsCommandConnection extends Connection {
+	draining = false;
+
+	override async request(op: string, json: Record<string, unknown>, options: RequestOptions = {}): Promise<Reply> {
+		const { signal, onStart } = options;
+		if (op !== "exec" || !signal || signal.aborted) return super.request(op, json, options);
+		const controller = new AbortController();
+		let started: { id: number; session: number } | undefined;
+		let killed = false;
+		const cancel = () => {
+			if (!this.draining || !started) return controller.abort();
+			killed = true;
+			this.kill(started.id, started.session);
+		};
+		signal.addEventListener("abort", cancel, { once: true });
+		try {
+			const reply = await super.request(op, json, {
+				...options,
+				signal: controller.signal,
+				onStart(id, session) {
+					started = { id, session };
+					onStart?.(id, session);
+				},
+			});
+			// kill returns an exit status. Keep the abort/timeout contract expected by DaemonCommandsExecutionEnv.
+			if (killed) throw new RemoteError({ code: "aborted", message: "aborted", spillPath: reply.json.spillPath });
+			return reply;
+		} finally {
+			signal.removeEventListener("abort", cancel);
+		}
+	}
+}
+
 type WorkspaceWatch = {
 	users: Set<Cached>;
 	holders: Set<symbol>;
@@ -128,7 +173,7 @@ type WorkspaceWatch = {
 /** One local helper and bounded directory snapshots, shared across all frontend queries. */
 export class WorkspaceFiles {
 	#connection?: Connection;
-	#commands?: Connection;
+	#commands?: WindowsCommandConnection;
 	#running = new Set<Promise<unknown>>();
 	#stopCommands = new AbortController();
 	#starting?: Promise<Connection>;
@@ -258,7 +303,7 @@ export class WorkspaceFiles {
 	// Commands need their own connection: discarding the file discovery one would kill the commands running on it.
 	#commandConnection(): Connection {
 		if (this.#closed) throw new Error("File environment closed");
-		this.#commands ??= new Connection({ command: [localDaemon()] });
+		this.#commands ??= new WindowsCommandConnection({ command: [localDaemon()] });
 		return this.#commands;
 	}
 
@@ -673,6 +718,7 @@ export class WorkspaceFiles {
 	closeFiles() {
 		this.#closing ??= (async () => {
 			this.#closed = true;
+			if (this.#commands) this.#commands.draining = true;
 			clearInterval(this.#timer);
 			const pending = [...this.#jobs];
 			for (const [key, item] of this.#cache) this.#drop(key, item);
