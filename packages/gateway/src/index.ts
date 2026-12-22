@@ -49,6 +49,7 @@ export {
 	type NekoMcpServerConfigInput,
 	type NekoMcpSignIn,
 	type NekoMcpState,
+	NekoModelCatalog,
 	NekoModelQuota,
 	NekoModels,
 	NekoNetworkProxy,

@@ -1323,6 +1323,30 @@ const quotaItems = Object.fromEntries(MODEL_LOGIN_IDS.map((id) => [id, opt(quota
 	[K in (typeof MODEL_LOGIN_IDS)[number]]: ReturnType<typeof opt<typeof quotaEntry>>;
 };
 
+const catalogState = obj({
+	revision: integer,
+	offline: boolean,
+	items: arr(
+		obj({
+			provider: str({ minLength: 1, maxLength: 64 }),
+			checkedAt: integer,
+			state: oneOf(["cached", "refreshing", "updated", "unchanged", "failed"]),
+		}),
+	),
+});
+
+export type ModelCatalogState = Static<typeof catalogState>;
+
+export const NekoModelCatalog = remote("neko.model-catalog", {
+	version: 1,
+	params: {},
+	hostAddress: () => GATEWAY_ADDRESS,
+	state: { snapshot: catalogState },
+	methods: { refresh: method(obj({ provider: str({ minLength: 1, maxLength: 64 }) }), nil) },
+});
+
+export type NekoModelCatalog = ClientRef<typeof NekoModelCatalog>;
+
 export const NekoModelQuota = remote("neko.model-quota", {
 	version: 1,
 	params: {},

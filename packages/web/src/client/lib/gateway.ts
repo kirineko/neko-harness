@@ -17,6 +17,7 @@ import {
 	continueClient,
 	createGatewayConnection,
 	jobsClient,
+	type ModelCatalogState,
 	type NekoGatewayConnection,
 	planClient,
 	type QuotaState,
@@ -92,6 +93,7 @@ export type GatewayEvents = {
 	onPhase(phase: ConnPhase): void;
 	onUpdates?(state: UpdateState | null): void;
 	onShell?(shell: NekoShellStatus | null): void;
+	onCatalog?(state: ModelCatalogState | null): void;
 	onQuota?(state: QuotaState | null): void;
 	onCredentials?(state: NekoCredentialState | null): void;
 	onSearchSettings?(state: NekoSearchSettingsState | null): void;
@@ -204,6 +206,11 @@ export class GatewayConnection {
 
 	get managementReady() {
 		return this.#connected && !this.#operating;
+	}
+
+	async refreshCatalog(provider: string) {
+		if (!this.#client || !this.#connected) throw new Error(getT()("gw.notConnected"));
+		await this.#client.modelCatalog.refresh({ provider });
 	}
 
 	requestQuota(provider: string, manual = false) {
@@ -928,6 +935,17 @@ export class GatewayConnection {
 		this.#defaultModel = client.defaultModel;
 		this.#skillMarket = client.skillMarket;
 
+		if (client.modelCatalog) {
+			let revision = client.modelCatalog.snapshot.value.revision;
+			this.#unsub.push(
+				subscribeState(client.modelCatalog.snapshot, (value) => {
+					if (epoch !== this.#epoch) return;
+					this.#options.events.onCatalog?.(value);
+					if (this.#connected && value.revision !== revision) this.#refreshModels(epoch);
+					revision = value.revision;
+				}),
+			);
+		}
 		if (client.modelQuota) {
 			this.#unsub.push(
 				client.modelQuota.subscribe((value) => {
@@ -1059,6 +1077,7 @@ export class GatewayConnection {
 		++this.#epoch;
 		this.#connected = false;
 		this.#dropView();
+		this.#options.events.onCatalog?.(null);
 		this.#options.events.onQuota?.(null);
 		this.#options.events.onPhase("reconnecting");
 		this.#options.events.onUpdates?.(null);
@@ -1096,6 +1115,7 @@ export class GatewayConnection {
 		this.#workspaces = undefined;
 		this.#workspaceFiles = undefined;
 		this.#credentials = undefined;
+		this.#options.events.onCatalog?.(null);
 		this.#options.events.onQuota?.(null);
 		this.#options.events.onCredentials?.(null);
 		this.#searchSettings = undefined;

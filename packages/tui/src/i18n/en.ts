@@ -836,6 +836,8 @@ export const en: Record<MessageKey, string> = {
 		"PROVIDER_KEY_REQUIRED: Sign in or select an API key for {name} in /login or Web settings.",
 	"core.error.providerKeyRequired": "PROVIDER_KEY_REQUIRED: Configure a {name} API key in /login or Web settings.",
 	"core.error.providerKeyRequiredAn": "PROVIDER_KEY_REQUIRED: Configure an {name} API key in /login or Web settings.",
+	"core.error.roleModelNotFound":
+		"PROVIDER_NOT_FOUND: {name} is unavailable for this role. Change the role's model in Web settings.",
 	"core.error.providerNotFound": "PROVIDER_NOT_FOUND: {name} is no longer configured. Use /model to switch model.",
 	"compaction.retrying": "Retrying compaction",
 	"compaction.waiting": "Waiting for compaction",

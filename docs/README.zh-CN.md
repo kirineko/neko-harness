@@ -60,6 +60,10 @@ TUI 输入 `/login`，或打开 Web「设置 → 模型服务」，填入 [DeepS
 
 每家服务可同时保留一份授权和一份 API Key，所有工作区共享。登录成功会选择 OAuth，保存 Key 不切换。退出登录或额度耗尽后需手动切换才会使用 API Key 计费。OpenRouter 登录获得长期密钥，使用时可能产生费用。订阅资格与限额以服务商为准。
 
+**内置模型更新。** 网关默认为已启用且当前认证方式已配置的内置服务检查聊天模型。检查成功后四小时内跳过自动请求，重启网关也一样。请求遵循网关代理设置，向 pi.dev 提供服务标识和 Pi 版本，不发送模型凭据或对话内容。可在 Web 或桌面端的模型服务详情点击「刷新模型列表」提前检查。列出模型不代表账号已有调用权限。
+
+启动网关前设置 `NEKO_MODEL_CATALOG_OFFLINE=1` 可停止目录联网，继续使用有效缓存。若要回退到随包模型，停止网关，移走 `~/.neko/models-store.json`，再带上述变量启动。若原模型不再可用，请手动切换。
+
 **自定义与本地模型。** 除了内置服务，还可在 Web「设置 → 模型服务 → 自定义服务」或 `~/.neko/providers.json` 中接入自定义代理与本地 HTTP 模型（Ollama、LM Studio、llama.cpp、vLLM 等），支持 OpenAI Completions / Responses、Anthropic Messages 与 Google Generative AI 四种协议，以及本地无密钥模式和一键拉取模型。配置后自动热重载，并在 TUI `/login` 中启停或配置密钥、在 `/model` 与 Web 模型选择器中选用。
 
 **默认模型。** 在模型选择器里把某个模型「设为默认」：Web 用行内操作，TUI 在 `/model` 列表按 `d`（再按一次取消）。优先级：`--model` > 保存的默认模型 > 配置文件 `defaultModel` > 内置 DeepSeek Flash。只影响之后新建的会话。

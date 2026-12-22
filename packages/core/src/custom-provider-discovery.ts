@@ -49,7 +49,7 @@ export function buildDiscoveryUrl(api: CustomProviderApi, baseUrl: string): stri
 	return `${trimmed}/models`;
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+export async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
 	if (!response.body) return "";
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];

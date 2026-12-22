@@ -454,3 +454,44 @@ it("refreshes an open model picker on login, logout and explicit Key selection",
 		stop();
 	}
 });
+
+it("updates the picker on catalog revisions and ignores an older response", async () => {
+	const current = { provider: "deepseek", modelId: "deepseek-flash" };
+	const fake = fakeModelClient(defaultState(current, "saved"));
+	const state = (revision: number) => ({ revision, offline: false, items: [] });
+	const catalog = createFakeWatchable<import("@neko-harness/gateway/client-session").ModelCatalogState>(state(1));
+	const slow = Promise.withResolvers<NekoSelectableModel[]>();
+	const panel = new PickerPanel(
+		() => {},
+		() => {},
+	);
+	panel.height = 10;
+	const stop = openModelPanel(
+		panel,
+		{
+			...fake.client,
+			modelCatalog: { snapshot: catalog.watchable },
+			models: {
+				list: async () =>
+					catalog.watchable.value.revision === 2
+						? slow.promise
+						: [model("kimi-coding", catalog.watchable.value.revision === 1 ? "k3" : "k3.2-flash")],
+			},
+		},
+		current,
+		async () => {},
+		() => {},
+	);
+	try {
+		await tick();
+		catalog.publish(state(2));
+		await tick();
+		catalog.publish(state(3));
+		await tick();
+		slow.resolve([]);
+		await tick();
+		expect(text(panel)).toContain("k3.2-flash");
+	} finally {
+		stop();
+	}
+});

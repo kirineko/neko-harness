@@ -816,6 +816,8 @@ export const zh = {
 	"core.error.providerLoginRequired": "PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中登录 {name} 或选择 API Key。",
 	"core.error.providerKeyRequired": "PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中配置 {name} 的 API Key。",
 	"core.error.providerKeyRequiredAn": "PROVIDER_KEY_REQUIRED: 请在 /login 或 Web 设置中配置 {name} 的 API Key。",
+	"core.error.roleModelNotFound":
+		"PROVIDER_NOT_FOUND: 子代理角色指定的模型 {name} 不存在。请在 Web 设置中更改该角色的模型。",
 	"core.error.providerNotFound": "PROVIDER_NOT_FOUND: {name} 已不存在。请用 /model 切换模型。",
 	"compaction.retrying": "正在重试压缩",
 	"compaction.waiting": "等待压缩完成",

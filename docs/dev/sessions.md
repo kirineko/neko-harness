@@ -26,9 +26,10 @@ sources:
 ## 模型与凭据
 
 - **目录**：`credential-providers.ts` 为浏览器安全的共享模块。内置 ID 全部保留。改 `envVar` / `fallbackEnvVars` 时用 `provider-settings.test.ts` 与 Pi `checkAuth` 对账。DeepSeek 默认启用且不可关闭。
+- **内置模型更新**：网关先恢复 `~/.neko/models-store.json`，再按已启用且已配置的服务从 pi.dev 拉取与 `PI_AI_VERSION` 匹配的聊天目录。仅比 SDK 更新的目录按模型 ID 覆盖，保留 SDK 独有项。校验通过但不比 SDK 新的目录记为未变化，保留正文和 ETag 供条件请求使用。成功后四小时再查，失败五分钟后重试，同服务合并请求。手动检查跳过等待。设置 `NEKO_MODEL_CATALOG_OFFLINE=1` 仅禁用目录联网，缓存损坏或版本不匹配时回到 SDK。
 - **选择**：`listModels()` 查全量模型与能力；`listSelectableModels()` 只列已启用服务，`available` 表示可用性。凭据或自定义服务变化后刷新列表。
-- **新会话**：会话显式指定 > CLI `--model` > UI 保存值 > 配置 `defaultModel` > `DEFAULT_MODEL`。设默认时校验模型和服务启用状态；已保存的服务停用后不静默回退。
-- **准入**：输入、压缩、子 agent 启动、命名统一走 `guardProvider`。区分 `PROVIDER_DISABLED`、`PROVIDER_KEY_REQUIRED` 与 `PROVIDER_NOT_FOUND`，网关保留错误前缀。子 agent 角色自己指定的模型（继承父会话或沿用已有子 agent 的不算）还要在派发时确认存在，内置服务的未知 `modelId` 同样报 `PROVIDER_NOT_FOUND`，不会建出子 agent 再以 `no_model` 失败；代码注入的服务不受管，不查。
+- **新会话**：会话显式指定 > CLI `--model` > UI 保存值 > 配置 `defaultModel` > `DEFAULT_MODEL`。设默认时校验模型和服务启用状态；已保存的服务停用后不静默回退。远端独有的默认模型尚未加载时保留请求的思考强度，加载后按模型能力调整。
+- **准入**：输入、压缩、子 agent 启动、命名统一走 `guardProvider`。区分 `PROVIDER_DISABLED`、`PROVIDER_KEY_REQUIRED` 与 `PROVIDER_NOT_FOUND`，网关保留错误前缀。派发前检查模型是否存在。角色指定的模型缺失时提示在 Web 设置中修改角色模型，继承或沿用的模型缺失时提示切换模型。代码注入的服务不受管，不查。
 - **自定义服务**：`~/.neko/providers.json` 只存结构和环境变量名，禁止明文 `apiKey`。`WatchedJsonConfigFile` 负责原子写盘与热重载，损坏保留上次有效配置。显式删除服务也清理已保存的密钥。授权切换、ID 冲突与回退见[模型服务登录](model-login.md)。
 
 ## 提示词、技能与排队

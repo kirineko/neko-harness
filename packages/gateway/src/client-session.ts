@@ -16,6 +16,7 @@ import {
 	NekoCustomProviders,
 	NekoDefaultModel,
 	NekoMcp,
+	NekoModelCatalog,
 	NekoModelQuota,
 	NekoModels,
 	NekoNetworkProxy,
@@ -547,6 +548,7 @@ export type NekoGatewayConnection = {
 	readonly link: GatewayLink;
 	readonly directory: NekoSessionDirectory;
 	readonly management: NekoSessionManagement;
+	readonly modelCatalog: NekoModelCatalog;
 	readonly models: NekoModels;
 	readonly workspaces: NekoWorkspaces;
 	readonly workspaceFiles: NekoWorkspaceFiles;
@@ -605,6 +607,7 @@ export function createGatewayConnection(
 		const directory = get(NekoSessionDirectory),
 			management = get(NekoSessionManagement),
 			models = get(NekoModels),
+			modelCatalog = get(NekoModelCatalog),
 			workspaces = get(NekoWorkspaces),
 			workspaceFiles = get(NekoWorkspaceFiles),
 			credentials = get(NekoCredentials),
@@ -620,6 +623,7 @@ export function createGatewayConnection(
 		keep.push(
 			subscribeState(directory.snapshot, () => {}),
 			subscribeState(workspaces.snapshot, () => {}),
+			subscribeState(modelCatalog.snapshot, () => {}),
 			subscribeState(credentials.snapshot, () => {}),
 			subscribeState(searchSettings.snapshot, () => {}),
 			subscribeState(contextSettings.snapshot, () => {}),
@@ -634,6 +638,7 @@ export function createGatewayConnection(
 			directory,
 			management,
 			models,
+			modelCatalog,
 			workspaces,
 			workspaceFiles,
 			credentials,
@@ -673,6 +678,7 @@ export function createGatewayConnection(
 			directory,
 			management,
 			models,
+			modelCatalog,
 			workspaces,
 			credentials,
 			searchSettings,
@@ -692,6 +698,7 @@ export function createGatewayConnection(
 				directory,
 				management,
 				models,
+				modelCatalog,
 				workspaces,
 				credentials,
 				searchSettings,
@@ -734,6 +741,9 @@ export function createGatewayConnection(
 		},
 		get management() {
 			return services().management;
+		},
+		get modelCatalog() {
+			return services().modelCatalog;
 		},
 		get models() {
 			return services().models;
@@ -861,4 +871,5 @@ export function createGatewayConnection(
 
 const READY_TIMEOUT_MS = 5000;
 
+export type { ModelCatalogState } from "./contract.ts";
 export { type LoginClient, type LoginStep, startModelLogin } from "./login-client.ts";

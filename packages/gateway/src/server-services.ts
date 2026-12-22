@@ -35,6 +35,7 @@ import {
 	type NekoMarketSkill,
 	NekoMcp,
 	type NekoMcpState,
+	NekoModelCatalog,
 	NekoModelQuota,
 	NekoModels,
 	NekoNetworkProxy,
@@ -465,6 +466,22 @@ export async function createNekoServerServices<
 				}),
 		}));
 
+		facetHost.serve(NekoModelCatalog, (_input, principal, self) => {
+			if (principal.kind !== "local") throw invalid("args", "Local connection required");
+			const catalog = runtime.modelCatalog;
+			return {
+				snapshot: watchHub(self, {
+					get value() {
+						return catalog.snapshot();
+					},
+					subscribe: (fn) => catalog.subscribe(() => fn(catalog.snapshot())),
+				}),
+				refresh: async ({ provider }) => {
+					if (!catalog.request(provider)) throw invalid("args", "Catalog unavailable");
+					return null;
+				},
+			};
+		});
 		facetHost.serve(NekoModelQuota, (_input, principal, self) => {
 			if (principal.kind !== "local") throw invalid("args", "Local connection required");
 			const quota = runtime.modelQuota;

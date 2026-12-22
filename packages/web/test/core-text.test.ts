@@ -133,3 +133,9 @@ it("localizes every Computer Use driver reason and install error code in zh and 
 		}
 	}
 });
+
+it("directs missing role models to role settings", () => {
+	const raw =
+		"PROVIDER_NOT_FOUND: kimi-coding/k3.2-flash named by this subagent role does not exist. Change the role's model in Web settings.";
+	expect(localizeCoreError(raw, zh)).toContain("Web 设置中更改该角色的模型");
+});

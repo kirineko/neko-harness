@@ -1,7 +1,7 @@
 import type { ChatView, NekoSelectableModel } from "@neko-harness/core";
 import type { DesktopUpdateState, UpdateState } from "@neko-harness/core/application-version";
 import type { QuestionList, TodoList } from "@neko-harness/core/interactions";
-import type { QuotaState } from "@neko-harness/gateway/client-session";
+import type { ModelCatalogState, QuotaState } from "@neko-harness/gateway/client-session";
 import { useSyncExternalStore } from "react";
 import type {
 	NekoCodemodeSettingsState,
@@ -54,6 +54,7 @@ export type NekoState = {
 		gatewayIncompatible?: boolean;
 	} | null;
 	credentials: NekoCredentialState | null;
+	catalog: ModelCatalogState | null;
 	quota: QuotaState | null;
 	searchSettings: NekoSearchSettingsState | null;
 	contextSettings: NekoContextSettingsState | null;
@@ -86,6 +87,7 @@ let state: NekoState = {
 	shell: null,
 	webInfo: null,
 	credentials: null,
+	catalog: null,
 	quota: null,
 	searchSettings: null,
 	contextSettings: null,
@@ -143,6 +145,9 @@ export const storeActions = {
 	},
 	setWebInfo(webInfo: NekoState["webInfo"]) {
 		emit({ ...state, webInfo });
+	},
+	setCatalog(catalog: ModelCatalogState | null) {
+		emit({ ...state, catalog });
 	},
 	setQuota(quota: QuotaState | null) {
 		emit({ ...state, quota });

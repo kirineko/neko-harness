@@ -62,6 +62,11 @@ const ERRORS: readonly { pattern: RegExp; show: (match: RegExpMatchArray) => str
 			t(m[1] === "an" ? "core.error.providerKeyRequiredAn" : "core.error.providerKeyRequired", { name: m[2] ?? "" }),
 	},
 	{
+		pattern:
+			/^PROVIDER_NOT_FOUND: (.+) named by this subagent role does not exist\. Change the role's model in Web settings\.$/,
+		show: (m) => t("core.error.roleModelNotFound", { name: m[1] ?? "" }),
+	},
+	{
 		pattern: /^PROVIDER_NOT_FOUND: (.+) is no longer configured\. Switch model in \/model or Web settings\.$/,
 		show: (m) => t("core.error.providerNotFound", { name: m[1] ?? "" }),
 	},

@@ -2,7 +2,9 @@ import type { CredentialStatus } from "@neko-harness/core";
 import type { CredentialProviderSpec } from "@neko-harness/core/credential-providers";
 import { useRef, useState } from "react";
 import { appActions } from "../lib/bootstrap";
+import { formatUpdated } from "../lib/i18n/format.ts";
 import { type PlainKey, useT } from "../lib/i18n/index.ts";
+import { useNekoState } from "../lib/store.ts";
 import { CredentialSourceCard, primaryButton, sourceButton } from "./credential-source-card";
 import { type ModelAuthAction, ModelLoginControls } from "./model-login-controls";
 import { requestQuota } from "./model-quota.tsx";
@@ -33,6 +35,8 @@ export function ProviderCredentialCard(props: {
 }) {
 	const { spec, status, ready, enable, note } = props;
 	const name = spec.name;
+	const { catalog } = useNekoState();
+	const check = catalog?.items.find((i) => i.provider === spec.id);
 	const t = useT();
 	const [key, setKey] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -69,6 +73,13 @@ export function ProviderCredentialCard(props: {
 			if (action === "oauth") requestQuota(spec.id);
 		}, "");
 	const disabled = busy || !ready || !status;
+	const blocked = catalog?.offline
+		? t("catalog.offline")
+		: !enable?.enabled
+			? t("catalog.disabled")
+			: status?.source === "none"
+				? t("catalog.missing")
+				: "";
 	const hasLogin = status?.mode !== undefined;
 	const keyConfigured = Boolean(status?.savedConfigured || status?.environmentConfigured);
 
@@ -172,6 +183,24 @@ export function ProviderCredentialCard(props: {
 					</span>
 				</div>
 			</div>
+			{enable && catalog && (
+				<div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-ink-500">
+					<button
+						type="button"
+						className={sourceButton}
+						disabled={disabled || !!blocked || check?.state === "refreshing"}
+						onClick={() =>
+							void run(async () => {
+								await appActions.refreshCatalog(spec.id);
+							}, "")
+						}
+					>
+						{t("catalog.refresh")}
+					</button>
+					<span aria-live="polite">{blocked || (check ? t(`catalog.${check.state}`) : t("catalog.ready"))}</span>
+					{check?.checkedAt ? <span>{t("catalog.checked", { time: formatUpdated(check.checkedAt) })}</span> : null}
+				</div>
+			)}
 			{status && hasLogin ? (
 				<div className="space-y-3">
 					<ModelLoginControls key={spec.id} provider={spec.id} status={status} disabled={disabled} onSelect={select} />

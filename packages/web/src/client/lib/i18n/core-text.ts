@@ -46,8 +46,9 @@ const ERROR_RULES: Record<string, Rule> = {
 				: t("core.error.providerKeyRequired", { provider: m[1] ?? "" }),
 	},
 	PROVIDER_NOT_FOUND: {
-		pattern: /^(.+?) is no longer configured\./,
-		render: (t, m) => t("core.error.providerNotFound", { provider: m[1] ?? "" }),
+		pattern: /^(.+?) (?:is no longer configured|(named by this subagent role does not exist))\./,
+		render: (t, m) =>
+			t(m[2] ? "core.error.roleModelNotFound" : "core.error.providerNotFound", { provider: m[1] ?? "" }),
 	},
 	PLAN_BUSY: { pattern: /^/, render: (t) => t("core.error.planBusy") },
 	CONTINUE_BUSY: { pattern: /^/, render: (t) => t("core.error.continueBusy") },

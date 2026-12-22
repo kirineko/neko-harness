@@ -697,6 +697,7 @@ it("rejects a role whose model does not exist before any subagent is created", a
 		expect(results).toHaveLength(1);
 		expect(results[0]).toMatchObject({ isError: true });
 		expect(results[0]!.text).toContain("deepseek/no-such-model");
+		expect(results[0]!.text).toContain("Change the role's model in Web settings");
 		expect(await listDelegations(runtime.harness, runtime.root.id, runtime.context)).toEqual([]);
 	} finally {
 		await runtime.close();

@@ -857,6 +857,8 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"core.error.providerLoginRequired":
 		"PROVIDER_KEY_REQUIRED: Sign in or select an API key for {provider} in /login or Web settings",
 	"core.error.providerKeyRequired": "PROVIDER_KEY_REQUIRED: Configure a {provider} API Key in /login or Web settings",
+	"core.error.roleModelNotFound":
+		"PROVIDER_NOT_FOUND: {provider} is unavailable for this role. Change the role's model in Web settings",
 	"core.error.providerNotFound":
 		"PROVIDER_NOT_FOUND: {provider} is no longer configured. Switch model in /model or Web settings",
 	"core.error.planBusy": "PLAN_BUSY: Wait for the current run to finish or stop it first",
@@ -1007,6 +1009,17 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"quota.failed.unsupported": "OpenAI offers no usage API for Sign in with ChatGPT yet, so quota cannot be shown here",
 	"quota.usageLink": "View usage on ChatGPT ↗",
 	"quota.busy": "Busy, try again later",
+	"catalog.refresh": "Refresh models",
+	"catalog.offline": "Online catalog checks are off",
+	"catalog.disabled": "Enable this provider first",
+	"catalog.missing": "Configure credentials first",
+	"catalog.ready": "Check pi.dev for new models",
+	"catalog.refreshing": "Checking models…",
+	"catalog.updated": "Models updated",
+	"catalog.unchanged": "Models are up to date",
+	"catalog.failed": "Check failed. Kept the previous list",
+	"catalog.cached": "Using cached models",
+	"catalog.checked": "Last checked {time}",
 	"quota.refresh": "Refresh quota",
 	"quota.refreshing": "Refreshing quota",
 	"quota.leftOf": "{name} {value} left",

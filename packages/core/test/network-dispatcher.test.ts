@@ -3,6 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import * as undici from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { requestCatalog } from "../src/catalog-request.ts";
 import { createQuotaReader } from "../src/model-quota.ts";
 import { RoutingDispatcher } from "../src/network-dispatcher.ts";
 import type { NetworkProxyProblem } from "../src/network-proxy-mode.ts";
@@ -550,6 +551,15 @@ describe("process-wide installation", () => {
 
 		expect(await response.text()).toBe("origin");
 		expect(proxy.seen[0]?.line).toBe(`CONNECT ${HOST}:${origin.port} HTTP/1.1`);
+	});
+
+	it("routes public catalog checks through the proxy without direct fallback", async () => {
+		const { installNetworkDispatcher, uninstallNetworkDispatcher } = await freshModule();
+		const proxy = await startProxy("407");
+		installNetworkDispatcher(planFor(proxy.url));
+		closers.push(() => uninstallNetworkDispatcher());
+		await expect(requestCatalog("kimi-coding", new AbortController().signal)).rejects.toThrow();
+		expect(proxy.seen.map((request) => request.line)).toEqual(["CONNECT pi.dev:443 HTTP/1.1"]);
 	});
 
 	it("sends quota reads through the installed proxy and never falls back to a direct connection", async () => {

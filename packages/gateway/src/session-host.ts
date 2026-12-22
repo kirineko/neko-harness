@@ -119,6 +119,14 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 	const view = await session.follow();
 	let changed: ((event: null) => void) | undefined;
 	const stop = view.subscribe(() => changed?.(null));
+	let revision = runtime.modelCatalog.snapshot().revision;
+	const stopCatalog = runtime.modelCatalog.subscribe(() => {
+		const next = runtime.modelCatalog.snapshot().revision;
+		if (revision === next) return;
+		revision = next;
+		changed?.(null);
+	});
+	const stopCustom = runtime.onCustomProvidersChange(() => changed?.(null));
 	const stopMetadata = runtime.onDirectoryChange(() => changed?.(null));
 	const stopComputerUse = runtime.computerUse.onStateChange(() => changed?.(null));
 	let cachedGit: GitSummary = INITIAL_GIT_SUMMARY;
@@ -316,6 +324,8 @@ async function openProjection(runtime: NekoRuntime, session: NekoSession, contex
 			releaseWorkspaceWatch();
 			stop();
 			stopMetadata();
+			stopCatalog();
+			stopCustom();
 			stopComputerUse();
 			stopGit();
 			stopChildren();

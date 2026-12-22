@@ -7,6 +7,7 @@ import {
 	safeValue,
 	subscribeState,
 } from "@neko-harness/gateway";
+import type { ModelCatalogState } from "@neko-harness/gateway/client-session";
 import type { PickerItem, PickerPanel } from "./components/picker.ts";
 import { shortcutHints } from "./components/shortcut-hints.ts";
 import { formatTokens } from "./format.ts";
@@ -117,6 +118,7 @@ export function modelItems(
 }
 
 export type ModelPanelClient = {
+	readonly modelCatalog?: { readonly snapshot: Watchable<ModelCatalogState> };
 	readonly credentials?: { readonly snapshot: Watchable<NekoCredentialState> };
 	readonly models: {
 		list(): Promise<readonly NekoSelectableModel[]>;
@@ -181,24 +183,30 @@ export function openModelPanel(
 		const selected = models.find((m) => modelKey(m) === value);
 		if (selected?.available && value !== currentKey) await applyModel(selected);
 	});
-	let revision = credentials()?.revision;
 	let active = true;
-	const stopCredentials = client.credentials
-		? subscribeState(client.credentials.snapshot, (next) => {
-				if (next.revision === revision) return;
-				revision = next.revision;
-				void reload()
-					.then((rows) => {
-						if (active) panel.update(rows);
-					})
-					.catch(() => {
-						if (active) panel.update([]);
-					});
-			})
-		: undefined;
+	function watchRevision<T extends { revision: number }>(snapshot?: Watchable<T>) {
+		if (!snapshot) return;
+		let revision = safeValue(snapshot)?.revision;
+		return subscribeState(snapshot, (next) => {
+			if (next.revision === revision) return;
+			revision = next.revision;
+			const pending = reload();
+			const request = version;
+			void pending
+				.then((rows) => {
+					if (active && request === version) panel.update(rows);
+				})
+				.catch(() => {
+					if (active && request === version) panel.update([]);
+				});
+		});
+	}
+	const stopCredentials = watchRevision(client.credentials?.snapshot);
+	const stopCatalog = watchRevision(client.modelCatalog?.snapshot);
 	return () => {
 		active = false;
 		stopCredentials?.();
+		stopCatalog?.();
 		stop();
 	};
 }

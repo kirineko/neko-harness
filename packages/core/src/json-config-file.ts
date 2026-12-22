@@ -120,12 +120,13 @@ export class WatchedJsonConfigFile {
 	}
 
 	/** Acquire exclusive lockfile, read current text, write temp file + fsync + atomic rename. */
-	async writeAtomic(buildNext: (currentText: string | null) => Promise<string>): Promise<string> {
+	async writeAtomic(buildNext: (currentText: string | null) => Promise<string>, signal?: AbortSignal): Promise<string> {
 		await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
 		const lockPath = `${this.path}.lock`;
 		let lock: Awaited<ReturnType<typeof open>>;
 		let reclaimed = false;
 		for (let attempt = 0; ; attempt++) {
+			signal?.throwIfAborted();
 			try {
 				lock = await open(lockPath, "wx", 0o600);
 				break;
@@ -155,8 +156,9 @@ export class WatchedJsonConfigFile {
 			} finally {
 				await file.close();
 			}
+			signal?.throwIfAborted();
 			this.#lastAppliedDigest = contentDigest(nextText);
-			await renameWithRetry(temporary, this.path, this.#renameDeps);
+			await renameWithRetry(temporary, this.path, signal ? { ...this.#renameDeps, signal } : this.#renameDeps);
 			return nextText;
 		} finally {
 			await unlink(temporary).catch(() => {});

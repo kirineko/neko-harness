@@ -36,6 +36,7 @@ dialog.close ??= function (this: HTMLDialogElement) {
 	this.removeAttribute("open");
 };
 
+const refreshCatalog = vi.fn();
 const requestQuota = vi.fn();
 const submit = vi.fn();
 const login = vi.fn().mockResolvedValue({});
@@ -48,6 +49,7 @@ const defaultCalls: { set: unknown[]; clear: number } = { set: [], clear: 0 };
 vi.doMock("../src/client/lib/bootstrap", () => ({
 	appActions: {
 		requestQuota,
+		refreshCatalog,
 		submit,
 		listSkills: async () => [],
 		modelLoginClient: () => ({ login, selectAuth }),
@@ -152,6 +154,7 @@ async function chooseProvider(name: string) {
 beforeEach(() => {
 	configured.length = 0;
 	requestQuota.mockClear();
+	storeActions.setCatalog(null);
 	storeActions.setQuota(null);
 	savedCredentials.length = 0;
 	enabledCalls.length = 0;
@@ -939,5 +942,42 @@ it("keeps cancel, copy and paste usable while the rest of the card is busy", asy
 		expect(byText("登录并使用 OAuth").disabled).toBe(true);
 	} finally {
 		await act(async () => root.unmount());
+	}
+});
+
+it("refreshes the catalog independently of quota and shows cached or unavailable states", async () => {
+	dom.window.history.replaceState(null, "", "/settings#credential-deepseek");
+	storeActions.setCatalog({ revision: 1, offline: false, items: [] });
+	const page = await mount(React.createElement(SettingsPage));
+	const button = () => [...page.host.querySelectorAll("button")].find((b) => b.textContent === "刷新模型列表")!;
+	try {
+		await click(button());
+		expect(refreshCatalog).toHaveBeenCalledWith("deepseek");
+		expect(requestQuota).not.toHaveBeenCalled();
+		for (const [state, label] of [
+			["refreshing", "正在检查模型"],
+			["updated", "列表已更新"],
+			["unchanged", "已是最新"],
+			["failed", "已保留原列表"],
+			["cached", "已缓存"],
+		] as const) {
+			await act(async () =>
+				storeActions.setCatalog({
+					revision: 2,
+					offline: false,
+					items: [{ provider: "deepseek", checkedAt: Date.now(), state }],
+				}),
+			);
+			expect(page.host.textContent).toContain(label);
+			expect(button().disabled).toBe(state === "refreshing");
+		}
+		await chooseProvider("OpenRouter");
+		expect(button().disabled).toBe(true);
+		expect(page.host.textContent).toContain("请先配置凭据");
+		await act(async () => storeActions.setCatalog({ revision: 3, offline: true, items: [] }));
+		expect(page.host.textContent).toContain("目录联网已关闭");
+		expect(button().disabled).toBe(true);
+	} finally {
+		await page.unmount();
 	}
 });

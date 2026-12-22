@@ -22,7 +22,7 @@
 
 ### Requirement: 模型目录与切换
 
-系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.11.0 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，不能根据外部目录扩展选项或覆盖上游映射。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
+系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.11.0 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，仅允许通过内置模型目录校验的 Pi 官方聊天模型更新参与能力计算，客户端不得自行扩展强度选项或改写 Pi 换算结果。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
 
 #### Scenario: 会话级切换模型
 
@@ -31,7 +31,7 @@
 
 #### Scenario: 已锁定 Pi 的能力
 
-- **WHEN** 使用 Pi 1.11.0 内置 DeepSeek 模型目录
+- **WHEN** 使用未叠加更新的 Pi 1.11.0 内置 DeepSeek 模型目录
 - **THEN** Flash 可选 off/low/high/max，Pro 可选 off/high/max；两端不提供 minimal/medium/xhigh
 
 #### Scenario: 切换到不支持当前强度的模型
@@ -61,13 +61,17 @@
 
 #### Scenario: 内置 OpenAI 模型随目录更新
 
-- **WHEN** 已启用 OpenAI，客户端获取可选模型
+- **WHEN** 已启用 OpenAI 且无远端覆盖，客户端获取可选模型
 - **THEN** 列表包含 openai/gpt-6.3-astra，窗口、价格与能力按 Pi 1.11.0 目录投影，可用状态仍取决于凭据
 
 #### Scenario: Qwen Token Plan 关闭思考
 
 - **WHEN** 用户为支持关闭思考的 Qwen Token Plan qwen3.8-flash 选择 off 并提交请求
 - **THEN** 有效强度保持 off，模型请求按 Pi 1.11.0 映射关闭思考，不自动提升到 low
+
+#### Scenario: 新增 Kimi Coding 模型
+- **WHEN** Pi 1.11.0 的有效更新提供 `kimi-coding/k3.2-flash`，窗口为 1048576，支持 low、high、max
+- **THEN** 两端显示相同窗口和三档强度，可切换并设为默认；后续请求以 `k3.2-flash` 和所选有效强度走既有 Kimi Coding 认证与端点，压缩策略按新窗口计算
 
 ### Requirement: 用户级凭据管理
 
@@ -143,11 +147,11 @@
 
 ### Requirement: 模型图片能力一致性
 
-系统 SHALL 向两端提供已安装 Pi 1.4.0 的输入类型和图片限制，不使用外部目录覆盖。新图片消息 MUST 在受理时验证实际会话模型支持图片；不支持时保留草稿和附件并提示切换模型或移除图片。历史图片及 read 工具图片结果在模型请求中的转换 SHALL 沿用 Pi，不修改持久历史或伪称非视觉模型能看见原图；工具读取不采用附件提交的能力拒绝策略。
+系统 SHALL 向两端提供有效模型定义的输入类型和图片限制，内置模型仅允许使用 SDK 或经校验的 Pi 官方目录更新。新图片消息 MUST 在受理时验证实际会话模型支持图片；不支持时保留草稿和附件并提示切换模型或移除图片。历史图片及 read 工具图片结果在模型请求中的转换 SHALL 沿用 Pi，不修改持久历史或伪称非视觉模型能看见原图；工具读取不采用附件提交的能力拒绝策略。
 
 #### Scenario: Flash 与 Pro
 
-- **WHEN** Pi 1.4.0 下用户选择 DeepSeek V4.1 Flash 或 V4 Pro
+- **WHEN** 无远端覆盖时用户选择 DeepSeek V4.1 Flash 或 V4 Pro
 - **THEN** 两端分别显示 Flash 支持图片、Pro 仅文本，并使用 Flash 声明的图片限制
 
 #### Scenario: 添加后切换模型
@@ -165,9 +169,13 @@
 - **WHEN** Pro 通过 read 读取有效的受支持图片
 - **THEN** 遵循原生工具保存图片结果并向模型提供占位符和能力诊断，不能把结果展示为模型已看见图片；同一会话的新图片附件提交仍被拒绝
 
+#### Scenario: 刷新后图片能力变化
+- **WHEN** 用户添加图片后，受理前有效模型定义变为仅文本
+- **THEN** 两端同步新能力，服务端拒绝新的图片输入且保留草稿与附件，历史图片不变
+
 ### Requirement: 内置 provider 目录
 
-系统 SHALL 内置一个封闭的模型 provider 目录，包含 Pi 1.11.0 的原有 33 家及 Anthropic。仅 OpenAI、OpenRouter 和 Kimi For Coding 在 Key 之外支持 OAuth，Anthropic 仅接受保存的 API Key 和 ANTHROPIC_API_KEY；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，不引入外部模型目录；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
+系统 SHALL 内置一个封闭的模型 provider 目录，包含 Pi 1.11.0 的原有 33 家及 Anthropic。仅 OpenAI、OpenRouter 和 Kimi For Coding 在 Key 之外支持 OAuth，Anthropic 仅接受保存的 API Key 和 ANTHROPIC_API_KEY；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，仅允许经校验的 Pi 官方目录更新已有内置 provider 下的聊天模型，不得新增服务或更改其认证、路由和启用设置；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
 
 #### Scenario: 目录成员
 

@@ -731,11 +731,11 @@ export function projectChatView(
 	const agent = view.docs["pi.agent"] as AgentDocView | undefined;
 	const agentModel = agent?.model ?? null;
 
-	const contextWindow =
-		options.models?.find(
-			(m) =>
-				`${m.provider}/${m.modelId}` === (agentModel ? `${agentModel.provider}/${agentModel.modelId}` : modelLabel),
-		)?.contextWindow ?? 0;
+	const modelInfo = options.models?.find(
+		(m) => `${m.provider}/${m.modelId}` === (agentModel ? `${agentModel.provider}/${agentModel.modelId}` : modelLabel),
+	);
+	const contextWindow = modelInfo?.contextWindow ?? 0;
+	const requestedThinking = agent?.thinkingLevel ?? "off";
 	const tokens = contextTokens(view.entries);
 
 	// 先按 callId 收集工具结果（pi.tool-result entry），再按序展开条目。
@@ -976,7 +976,7 @@ export function projectChatView(
 		model: agentModel !== null ? `${agentModel.provider}/${agentModel.modelId}` : modelLabel,
 		agent: {
 			model: agentModel,
-			thinkingLevel: agent?.thinkingLevel ?? "off",
+			thinkingLevel: modelInfo?.thinkingLevelAdjustments?.[requestedThinking] ?? requestedThinking,
 		},
 		cwd: savedWorkspace(agent?.cwd),
 		busy: live.run !== undefined,

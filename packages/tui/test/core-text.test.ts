@@ -155,3 +155,10 @@ it("localizes every run failure reason core lists and shows an unknown one as it
 	expect(runFailureReason("model_error")).toBe("模型请求失败");
 	expect(runFailureReason("brand_new")).toBe("brand_new");
 });
+
+it("directs missing role models to role settings", () => {
+	setLanguage("zh");
+	const raw =
+		"PROVIDER_NOT_FOUND: kimi-coding/k3.2-flash named by this subagent role does not exist. Change the role's model in Web settings.";
+	expect(localizeError(raw)).toContain("Web 设置中更改该角色的模型");
+});

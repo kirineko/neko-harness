@@ -47,6 +47,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { agentChangeFor, agentSyncChange } from "./agent-change.ts";
 import { AgentFileSearch } from "./agent-file-search.ts";
+import { CatalogStore } from "./catalog-store.ts";
 import { CodemodeDoc, CodemodeSettingsDoc, createCodemodeRuntime } from "./codemode.ts";
 import {
 	CODEMODE_LIMITS,
@@ -123,6 +124,7 @@ import { McpManager, type McpTransportFactory } from "./mcp-manager.ts";
 import { createMcpExtension, createMcpToolSearchExtension } from "./mcp-tools.ts";
 import type { McpBeginSignInResult, McpServerConfigInput, McpSnapshot } from "./mcp-types.ts";
 import { ModelAuth, modelProvider } from "./model-auth.ts";
+import { ModelCatalog } from "./model-catalog.ts";
 import { ModelLogin } from "./model-login.ts";
 import { createModelQuota, type ModelQuotaService } from "./model-quota-service.ts";
 import { installedNetworkDispatcher, RoutingDispatcher } from "./network-dispatcher.ts";
@@ -280,6 +282,8 @@ export type NekoRuntimeOptions = {
 	readonly tavilyApiKey?: string;
 	readonly credentials?: CredentialStore;
 	readonly credentialsPath?: string;
+	readonly catalogTransport?: typeof fetch;
+	readonly catalogPath?: string;
 	/** Search provider used until the user saves a choice (config `webSearch.provider`); default "tavily". */
 	readonly searchProvider?: SearchProviderId;
 	/** Config-file context settings (compaction trigger, tool result pruning); saved UI values take precedence. */
@@ -775,6 +779,7 @@ export type NekoRuntime = {
 	setDefaultModel(ref: NekoModelRef | null): Promise<void>;
 	readonly modelLogin: ModelLogin;
 	readonly modelQuota: ModelQuotaService;
+	readonly modelCatalog: ModelCatalog;
 	credentialStatus(provider: string): Promise<CredentialStatus>;
 	/** Current global custom model providers snapshot (sensitive headers redacted; never contains API keys). */
 	customProvidersSnapshot(): CustomProvidersSnapshot;
@@ -893,18 +898,61 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		: credentials;
 	const modelAuth = new ModelAuth(credentials, effectiveCredentials);
 	const modelQuota = createModelQuota(modelAuth);
-	const modelLogin = new ModelLogin(modelAuth, undefined, modelQuota.authorizationChanged);
-	const models = createModels({ credentials: modelAuth.credentials });
 	const unmanagedProviderIds = new Set(providers.map((p) => p.id));
-	for (const provider of builtinProviders())
-		if (isModelProvider(provider.id)) {
-			models.setProvider(modelProvider(provider));
-		}
-	for (const provider of providers) models.setProvider(provider);
 	let enabled = new Set<string>(normalizeEnabledProviders(null));
 	const storagePath = options.storagePath ?? DEFAULT_STORAGE_PATH;
 	// Memory runtimes always get an isolated temp directory so tests never read or watch the developer's real ~/.neko.
 	const memMcpDir = options.storage === "memory" ? join(tmpdir(), `neko-mem-${randomUUID()}`) : undefined;
+	let modelInfoCache: NekoModelInfo[] | undefined;
+	let compactionFor: ReturnType<typeof createCompactionPolicy> | undefined;
+
+	const invalidateModels = () => {
+		modelInfoCache = undefined;
+		compactionFor = undefined;
+	};
+	const catalogStore = new CatalogStore(
+		options.catalogPath ?? join(memMcpDir ?? dirname(storagePath), "models-store.json"),
+	);
+	const models = createModels({ credentials: modelAuth.credentials, modelsStore: catalogStore });
+	const offline =
+		process.env.NEKO_MODEL_CATALOG_OFFLINE === "1" ||
+		(!options.catalogTransport && (!!memMcpDir || !installedNetworkDispatcher()));
+	const modelCatalog = new ModelCatalog(offline, async (id, signal) => {
+		const result = await models.refresh({ providers: [id], signal });
+		if (result.aborted || result.errors.size) throw new Error("catalog");
+	});
+	const managed = new Set<string>();
+	for (const provider of builtinProviders()) {
+		if (!isModelProvider(provider.id) || unmanagedProviderIds.has(provider.id)) continue;
+		managed.add(provider.id);
+		models.setProvider(
+			catalogStore.wrap(
+				modelProvider(provider),
+				(id) => {
+					invalidateModels();
+					modelCatalog.changed(id);
+				},
+				options.catalogTransport,
+			),
+		);
+	}
+	for (const provider of providers) models.setProvider(provider);
+	await catalogStore.load();
+	for (const id of managed) {
+		const entry = await catalogStore.read(id);
+		if (entry) {
+			await models.refresh({ providers: [id], allowNetwork: false });
+			modelCatalog.restore(id, entry.checkedAt, catalogStore.overridesSdk(entry) ? "cached" : "unchanged");
+		}
+	}
+	const configureCatalog = async (id: string) => {
+		if (managed.has(id))
+			await modelCatalog.configure(id, enabled.has(id), async () => Boolean(await models.checkAuth(id)));
+	};
+	const modelLogin = new ModelLogin(modelAuth, undefined, (id, oauth) => {
+		modelQuota.authorizationChanged(id, oauth);
+		void configureCatalog(id);
+	});
 	const customProviders = new CustomProviderManager(models, effectiveCredentials, {
 		configPath:
 			options.customProvidersPath ??
@@ -913,14 +961,22 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		...(options.customProvidersDiscoveryDeps ? { discoveryDeps: options.customProvidersDiscoveryDeps } : {}),
 	});
 	/** Built-in and custom providers need to exist, be enabled and hold credentials; code-injected providers are unmanaged. */
-	const guardProvider = async (ref: NekoModelRef | undefined): Promise<void> => {
+	const guardProvider = async (ref: NekoModelRef | undefined, fromRole = false): Promise<void> => {
 		if (!ref) return;
+		const missing = (name: string) =>
+			new Error(
+				fromRole
+					? `PROVIDER_NOT_FOUND: ${ref.provider}/${ref.modelId} named by this subagent role does not exist. Change the role's model in Web settings.`
+					: `PROVIDER_NOT_FOUND: ${name} is no longer configured. Switch model in /model or Web settings.`,
+			);
 		if (isModelProvider(ref.provider)) {
 			const spec = credentialProvider(ref.provider);
 			if (!enabled.has(ref.provider))
 				throw new Error(
 					`PROVIDER_DISABLED: ${spec.name} is not enabled. Enable it in /login or Web settings, or switch model.`,
 				);
+			if (!unmanagedProviderIds.has(ref.provider) && !models.getModel(ref.provider, ref.modelId))
+				throw missing(`${ref.provider}/${ref.modelId}`);
 			if (!(await models.checkAuth(ref.provider)))
 				throw new Error(
 					supportsModelLogin(ref.provider)
@@ -932,9 +988,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		if (unmanagedProviderIds.has(ref.provider)) return;
 		const custom = customProviders.getEntry(ref.provider);
 		if (!custom) {
-			throw new Error(
-				`PROVIDER_NOT_FOUND: ${ref.provider} is no longer configured. Switch model in /model or Web settings.`,
-			);
+			throw missing(ref.provider);
 		}
 		if (!custom.enabled) {
 			throw new Error(
@@ -942,9 +996,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			);
 		}
 		if (!models.getModel(ref.provider, ref.modelId)) {
-			throw new Error(
-				`PROVIDER_NOT_FOUND: ${custom.config.name}/${ref.modelId} is no longer configured. Switch model in /model or Web settings.`,
-			);
+			throw missing(`${custom.config.name}/${ref.modelId}`);
 		}
 		if (custom.config.auth !== "none" && !(await models.checkAuth(ref.provider))) {
 			throw new Error(`PROVIDER_KEY_REQUIRED: Configure a ${custom.config.name} API key in /login or Web settings.`);
@@ -957,15 +1009,15 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	};
 	const resolveLevelOrFallback = (ref: NekoModelRef, level: ModelThinkingLevel): ModelThinkingLevel => {
 		const info = models.getModel(ref.provider, ref.modelId);
-		return info ? clampThinkingLevel(info, level) : "off";
+		if (info) return clampThinkingLevel(info, level);
+		return managed.has(ref.provider) ? level : "off";
 	};
 
-	let modelInfoCache: NekoModelInfo[] | undefined;
-	let compactionFor: ReturnType<typeof createCompactionPolicy> | undefined;
-	const stopCustomProvidersCache = customProviders.subscribe(() => {
-		modelInfoCache = undefined;
-		compactionFor = undefined;
-	});
+	const effectiveThinking = (agent: Agent) =>
+		agent.model && managed.has(agent.model.provider)
+			? resolveLevelOrFallback(agent.model, agent.thinkingLevel)
+			: agent.thinkingLevel;
+	const stopCustomProvidersCache = customProviders.subscribe(invalidateModels);
 	// Open storage before starting filesystem watchers so a locked SQLite file fails cleanly without leaks.
 	const storage = options.storage === "memory" ? new MemoryStorage() : await openNekoSqliteStorage(storagePath);
 	const closeStorage = async () => {
@@ -990,7 +1042,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		if (custom) return custom.config.name;
 		return models.getProvider(providerId)?.name ?? providerId;
 	};
-	// Rebuilt whenever custom providers change; projections look a model up on every view update.
+	// Rebuilt whenever a model catalog changes; projections look a model up on every view update.
 	const allModels = (): NekoModelInfo[] => {
 		modelInfoCache ??= models.getModels().map((model) => ({
 			provider: model.provider,
@@ -1064,14 +1116,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				resourceSnapshots.stage(id, requestId, cwd, await loadResources(cwd));
 			},
 			resourceSnapshots.discard,
-			async (ref, fromRole) => {
-				await guardProvider(ref);
-				// The guard only checks the provider; a role can name a model that provider never had or has dropped.
-				if (fromRole && !unmanagedProviderIds.has(ref.provider) && !models.getModel(ref.provider, ref.modelId))
-					throw new Error(
-						`PROVIDER_NOT_FOUND: ${ref.provider}/${ref.modelId} named by this subagent role does not exist. Change the role's model in Web settings.`,
-					);
-			},
+			guardProvider,
 			() => openedHarness!,
 			async (id, round, outcome) =>
 				jobs.finishRound(
@@ -1278,7 +1323,10 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		rootConversation = await openedHarness.root(context, {
 			agent: {
 				model: rootModel,
-				thinkingLevel: resolveLevel(rootModel, options.thinkingLevel ?? "high"),
+				// A remote-only default may be absent until the first successful refresh.
+				thinkingLevel: managed.has(rootModel.provider)
+					? resolveLevelOrFallback(rootModel, options.thinkingLevel ?? "high")
+					: resolveLevel(rootModel, options.thinkingLevel ?? "high"),
 				cwd: defaultCwd,
 				...turnLimit,
 			},
@@ -1585,8 +1633,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	};
 	/** The agent configuration is a projection of the plan and codemode documents; repair it before anything depends on it. */
 	const syncAgent = async (target: Conversation, restoreDeferredTools?: readonly string[]) => {
+		const agent = await target.agent(context);
 		const change = agentSyncChange(
-			await target.agent(context),
+			agent,
 			{
 				plan: await plans.mode(target.id),
 				codemode: (await harness.snapshot(CodemodeDoc, target.id, context))?.mode ?? "off",
@@ -1594,7 +1643,10 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			},
 			restoreDeferredTools && restoreDeferredTools.length > 0 ? { restoreDeferredTools } : undefined,
 		);
-		if (change) await target.configure(change, context);
+		// A remote-only default may have become available since this conversation was created.
+		const thinkingLevel = effectiveThinking(agent);
+		if (thinkingLevel !== agent.thinkingLevel) await target.configure({ ...change, thinkingLevel }, context);
+		else if (change) await target.configure(change, context);
 	};
 	/**
 	 * Everything an input needs before it is admitted: skill expansion and its resource snapshot (staged under the
@@ -2177,7 +2229,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		const mode = (await codemodeState()).effective.mode;
 		const requestedThinking = createOptions?.thinkingLevel ?? options.thinkingLevel ?? "high";
 		const thinkingLevel =
-			!createOptions?.model && defaults.source === "saved"
+			!createOptions?.model && (defaults.source === "saved" || managed.has(effective.provider))
 				? resolveLevelOrFallback(effective, requestedThinking)
 				: resolveLevel(effective, requestedThinking);
 		const created = await harness.createConversation(
@@ -2392,6 +2444,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		await touchConversation(child.id);
 		return { session: makeSession(child), ...(restored ? { restored } : {}) };
 	};
+	for (const id of enabled) void configureCatalog(id);
 	computerUse.setStopConversationRun(async (id) => (await sessionFor(id)).abort());
 	return {
 		roles,
@@ -2552,6 +2605,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		},
 		modelLogin,
 		modelQuota,
+		modelCatalog,
 		async credentialStatus(provider) {
 			if (customProviders.has(provider)) {
 				return customProviders.credentialStatus(provider);
@@ -2660,6 +2714,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				throw new Error("Enter a valid API key.");
 			try {
 				await credentials.modify(id, async () => ({ type: "api_key", key: key.trim() }));
+				await configureCatalog(id);
 			} catch {
 				throw new Error("Cannot save API key.");
 			}
@@ -2668,6 +2723,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const id = customProviders.has(provider) ? provider : credentialProvider(provider).id;
 			try {
 				await credentials.delete(id);
+				await configureCatalog(id);
 			} catch {
 				throw new Error("Cannot remove API key.");
 			}
@@ -2718,6 +2774,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 				(await tx.doc(ProviderSettingsDoc, conversation.id)).enabled = list;
 			}, context);
 			enabled = new Set(list);
+			await configureCatalog(provider);
 		},
 		defaultModel: defaultModelState,
 		async setDefaultModel(ref) {
@@ -2737,7 +2794,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			const agent = await session.conversation.agent(context);
 			return {
 				...(agent.model !== undefined ? { model: agent.model } : {}),
-				thinkingLevel: agent.thinkingLevel,
+				thinkingLevel: effectiveThinking(agent),
 				cwd: savedWorkspace(agent.cwd),
 				extensions: agent.extensions.map((extension) => extension.name),
 			};
@@ -2768,6 +2825,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 		async close() {
 			// Stop MCP servers & loopback listeners, custom provider watcher and codemode workers before closing the Harness.
 			stopCustomProvidersCache();
+			modelCatalog.close();
 			modelLogin.close();
 			modelQuota.close();
 			customProviders.close();

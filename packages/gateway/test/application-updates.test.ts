@@ -73,7 +73,7 @@ it("rejects a gateway still on the previous application protocol before any mana
 	});
 	try {
 		await expect(connectTestWsClient(gateway)).rejects.toBeInstanceOf(ApplicationProtocolError);
-		expect(APPLICATION_PROTOCOL).toBe(24);
+		expect(APPLICATION_PROTOCOL).toBe(25);
 	} finally {
 		await gateway.close();
 		await rm(dir, { recursive: true, force: true });

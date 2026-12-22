@@ -50,6 +50,7 @@ export type NekoGatewayOptions = {
 	readonly worktreeDataDir?: string;
 	readonly apiKey?: string;
 	readonly credentialsPath?: string;
+	readonly catalogTransport?: typeof fetch;
 	/** 用户未保存选择时的搜索 provider；缺省读取配置 webSearch.provider，再回落 tavily。 */
 	readonly searchProvider?: SearchProviderId;
 	readonly permissionSettings?: PermissionSettings;
@@ -169,6 +170,7 @@ export async function startGateway(options: NekoGatewayOptions = {}): Promise<Ne
 	const openRuntime = (maintenanceReopen = false) =>
 		createNekoRuntime({
 			maintenanceReopen,
+			catalogTransport: options.catalogTransport,
 			context,
 			onReport: (error) => options.onError?.(error instanceof Error ? error : new Error(String(error))),
 			storage: options.storage ?? "sqlite",
