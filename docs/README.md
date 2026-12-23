@@ -12,6 +12,7 @@
 | [dev/model-login.md](dev/model-login.md) | 模型凭据与升级 | 中文 |
 | [dev/session-storage.md](dev/session-storage.md) | 会话存储维护与验证 | 中文 |
 | [dev/context-evaluation.md](dev/context-evaluation.md) | 压缩质量评测的运行方式、场景与基线 | 中文 |
+| [dev/harness-evaluation.md](dev/harness-evaluation.md) | Harness 端到端横向评测方案与竞品基线 | 中文 |
 | [dev/releasing.md](dev/releasing.md) | 发布流程与失败处理 | 中文 |
 | [ROADMAP.md](ROADMAP.md) | 演进路线图与优先级规划 | 中文 |
 | [releases/](releases/README.md) | 各版本发布说明（`vX.Y.Z.md`，同时是 GitHub Release 正文） | 中文 |
