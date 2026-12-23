@@ -42,6 +42,7 @@ sources:
 - 监听器先判 `call.kind === "value"`，再读 `value`、`ops`、`retired`。文档退役不结束 watch。`onCommits` 只见落盘数据；实时回答与工具进度看 watch。
 - 空闲判 `run === undefined`。`pi.live.runFailure` 到下次运行才清除；`continueRun()` 提交 `{ type: "continue" }`。新增原因同步 `run-failure.ts`、`core-ui-strings.json` 与三端字典。
 - `conversation.configure` 从下一次请求生效。压缩设置按 UI 保存值 > 配置文件 > 上游默认解析；`createCompactionPolicy` 按每个模型自己的窗口换算 `reserveTokens`，不按已启用服务筛选。`ContextPruner` 仅替换模型上下文中的旧工具结果，不改原条目、投影或统计。
+- 压缩后的恢复块由 `neko-task-context` 的 `beforeRequest` 接在摘要消息原文本段末尾，只存在于当次请求，不落库。按摘要消息的时间戳和正文定位对应的 `pi.compaction`（不能直接取最新条目，请求截止点之后可能又压缩过）；内容只取压缩头之前的用户原话和压缩条目时点的 `PlanDoc` / `TodosDoc`，两次压缩之间逐字不变以保住提示缓存。上限为 16000 字符与模型窗口 10% 的较小值；子 agent 会话不附加。
 - `Harness.open` 的 `identity` 与 Pi 保持一致，升级时核对 `request-identity.test.ts`。原生 `read` 遇不支持图片的模型时保留提示文本，附件校验不得放宽。
 
 ## Chord 与网关

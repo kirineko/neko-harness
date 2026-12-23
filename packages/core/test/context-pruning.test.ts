@@ -21,6 +21,7 @@ import { rm } from "../../../test/temp-dir.ts";
 import { ContextPruner, estimateTokens, PRUNE_ENTRY_KIND, planPrune, toolResultChars } from "../src/context-pruning.ts";
 import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
+import { historyItem } from "../src/session-history.ts";
 
 const result = (id: number, text: string, toolName = "big"): EntryRecord =>
 	({
@@ -57,11 +58,23 @@ it("plans only old, large, not yet replaced results", () => {
 	expect(message).toMatchObject({ role: "toolResult", toolCallId: "c1", toolName: "big", isError: false });
 	expect(message.details).toBeUndefined();
 	expect(toolResultChars(message)).toBeLessThan(200);
+	expect(text(message)).toContain('entryId=1 and role="tool"');
 
 	const withPrune = [...entries, { id: 5, kind: PRUNE_ENTRY_KIND, edits: plan.edits } as unknown as EntryRecord];
 	expect(planPrune(withPrune, { keepRecent: 1, minChars: 4000 })).toBeUndefined();
 	expect(planPrune(entries, { keepRecent: 10, minChars: 1 })).toBeUndefined();
 	expect(planPrune(entries, { keepRecent: 0, minChars: 1 })!.targets).toEqual([1, 2, 3, 4]);
+});
+
+it("does not point at history tool results, which cannot be read back", () => {
+	for (const toolName of ["search_history", "read_history"]) {
+		const entry = result(7, "x".repeat(5000), toolName);
+		expect(historyItem(entry, "tool")).toBeUndefined();
+		const plan = planPrune([entry], { keepRecent: 0, minChars: 1 })!;
+		const message = (plan.edits[0] as unknown as { messages: ToolResultMessage[] }).messages[0]!;
+		expect(text(message)).toContain("omitted from context");
+		expect(text(message)).not.toContain("entryId");
+	}
 });
 
 it("estimates tokens from DeepSeek's per-character ratios", () => {
@@ -124,6 +137,8 @@ it("prunes old tool results from the model context once, keeping history intact"
 	expect(new Set(targets).size).toBe(targets.length);
 	const original = entries.filter((entry) => entry.kind === "pi.tool-result");
 	expect(original.length).toBe(3);
+	expect(text(last[0]!)).toContain(`entryId=${original[0]!.id} `);
+	expect(historyItem(original[0]!, "tool")?.text).toHaveLength(40_000);
 	expect(original.every((entry) => toolResultChars(entry.model![0] as ToolResultMessage) === 40_000)).toBe(true);
 });
 

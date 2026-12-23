@@ -283,7 +283,7 @@ const SUMMARY_PREFIX =
 
 const SUMMARY_SUFFIX = "\n</summary>";
 
-function compactionSummary(text: string): string | undefined {
+export function compactionSummary(text: string): string | undefined {
 	if (!text.startsWith(SUMMARY_PREFIX) || !text.endsWith(SUMMARY_SUFFIX)) return undefined;
 	const body = text.slice(SUMMARY_PREFIX.length, -SUMMARY_SUFFIX.length);
 	return body.trim() ? body : undefined;

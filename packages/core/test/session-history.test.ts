@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { type EntryRecord, ToolResultEntry } from "@earendil-works/pi-durable";
@@ -380,3 +381,321 @@ it("uses the serialized byte budget for the entire neighborhood", async () => {
 		expect(Array.from(item.text + rest.history[0]!.text)).toHaveLength(10000);
 	}
 });
+
+const answered = (id: number, details: unknown) =>
+	({
+		id,
+		kind: "pi.tool-result",
+		model: [
+			{
+				role: "toolResult",
+				toolName: "ask_user",
+				toolCallId: "q",
+				timestamp: 0,
+				isError: false,
+				details,
+				content: [fauxText("answered")],
+			},
+		],
+	}) as unknown as EntryRecord;
+
+const question = { id: 1, question: "Scope?", multiple: false, options: [{ id: "a", label: "Core only" }] };
+
+const submitted = (id: number, version: string, plan: { title: string; steps: string[]; note: string }) =>
+	({
+		id,
+		kind: "pi.tool-result",
+		model: [
+			{
+				role: "toolResult",
+				toolName: "submit_plan",
+				toolCallId: "p",
+				timestamp: 0,
+				isError: false,
+				details: { version, ...plan },
+				content: [fauxText("submitted")],
+			},
+		],
+	}) as unknown as EntryRecord;
+
+const approval = (id: number, version: string) =>
+	input(id, "Execute the plan now", { planDecision: { version, kind: "approve", title: "t" } });
+
+it("treats plan feedback and answered questions as user words, never skipped cards or execution text", async () => {
+	const feedback = input(1, "wrapper", {
+		planDecision: { version: "1", kind: "revise", title: "t", feedback: "Keep the API" },
+	});
+	const reply = answered(2, {
+		...question,
+		status: "answered",
+		optionIds: ["a"],
+		labels: ["Core only"],
+		text: "No new deps",
+	});
+	for (const role of ["user", "all"] as const) {
+		expect(historyItem(feedback, role)).toEqual({
+			entryId: 1,
+			role: "user",
+			source: "plan_feedback",
+			text: "Keep the API",
+		});
+		expect(historyItem(reply, role)).toEqual({
+			entryId: 2,
+			role: "user",
+			source: "question_answer",
+			text: "Question: Scope?\nSelected: Core only\nReply: No new deps",
+		});
+	}
+	expect(historyItem(reply, "assistant")).toBeUndefined();
+	expect(historyItem(reply, "tool")).toMatchObject({ role: "tool", text: "answered" });
+	const ignored = [
+		answered(3, { ...question, status: "skipped" }),
+		answered(4, { ...question, status: "cancelled" }),
+		answered(5, undefined),
+		input(6, "wrapper", { planDecision: { version: "1", kind: "revise", title: "t" } }),
+		approval(7, "1"),
+	];
+	for (const entry of ignored)
+		for (const role of ["user", "all", "assistant", "plan"] as const) expect(historyItem(entry, role)).toBeUndefined();
+
+	const { reader } = fixture([
+		submitted(1, "other", { title: "Other", steps: ["x"], note: "" }),
+		approval(2, "missing"),
+		approval(3, "other"),
+	]);
+	const plans = await searchHistory(reader, { role: "plan" });
+	expect(plans).toEqual({
+		history: [
+			{
+				entryId: 3,
+				role: "plan",
+				title: "Other",
+				version: "other",
+				text: 'Approved plan "Other" (version other):\n1. x',
+			},
+		],
+		partial: false,
+	});
+	for (const role of ["user", "all"] as const)
+		expect(JSON.stringify(await searchHistory(reader, { query: "Execute", role }))).not.toContain("Execute");
+	await expect(readHistory(reader, { entryId: 2, role: "plan" })).rejects.toThrow("unavailable");
+});
+
+it("requires a query outside user and plan browsing and keeps every page within the limit", async () => {
+	const long = "\u0001".repeat(2000);
+	const entries = [
+		submitted(1, "v", {
+			title: "\u0001".repeat(120),
+			steps: Array.from({ length: 30 }, () => "s".repeat(500)),
+			note: "n".repeat(4000),
+		}),
+		approval(2, "v"),
+		...Array.from({ length: 6 }, (_, i) =>
+			answered(3 + i, {
+				...question,
+				question: long,
+				status: "answered",
+				optionIds: ["a"],
+				labels: [long],
+				text: long,
+			}),
+		),
+	];
+	const { reader } = fixture(entries);
+	for (const role of [undefined, "all", "assistant", "tool"] as const)
+		await expect(searchHistory(reader, role ? { role } : {})).rejects.toThrow("query is required");
+	const seen: number[] = [];
+	let beforeEntryId: number | undefined;
+	do {
+		const page = await searchHistory(reader, {
+			role: "user",
+			limit: 20,
+			...(beforeEntryId ? { beforeEntryId } : {}),
+		});
+		expect(page.history.length).toBeGreaterThan(0);
+		expect(JSON.stringify(page).length).toBeLessThanOrEqual(4000);
+		seen.push(...page.history.map((item) => item.entryId));
+		const next = "beforeEntryId" in page ? page.beforeEntryId : undefined;
+		if (next !== undefined && beforeEntryId !== undefined) expect(next).toBeLessThan(beforeEntryId);
+		beforeEntryId = next;
+	} while (beforeEntryId);
+	expect(seen).toEqual([8, 7, 6, 5, 4, 3]);
+	const plan = await searchHistory(reader, { role: "plan" });
+	expect(plan.history).toMatchObject([{ entryId: 2 }]);
+	expect(JSON.stringify(plan).length).toBeLessThanOrEqual(4000);
+});
+
+async function until<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+	const end = Date.now() + 10_000;
+	for (;;) {
+		const value = await read();
+		if (done(value)) return value;
+		if (Date.now() > end) throw new Error("Timed out");
+		await sleep(10);
+	}
+}
+
+it("browses the user's words and approved plans after two compactions and a restart", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-history-browse-"));
+	const faux = fauxProvider({ models: [{ id: "test", contextWindow: 1_000_000 }] });
+	const options = {
+		storage: "sqlite" as const,
+		storagePath: join(dir, "history.sqlite"),
+		cwd: dir,
+		promptHome: dir,
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "test" },
+	};
+	const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
+		fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
+	const note = "Keep the public API unchanged. ".repeat(120).trim();
+	try {
+		let forkId: number;
+		let version: string;
+		const writer = await createNekoRuntime(options);
+		try {
+			faux.setResponses([say("hi")]);
+			await writer.waitAnswer(await writer.submit("hello there"));
+			const answer = (await writer.conversation.entries({}, 16, undefined, writer.context)).items.find((e) =>
+				historyItem(e, "assistant"),
+			)!;
+			await writer.root.setPlanMode("plan");
+			faux.setResponses([
+				call("ask_user", { question: "Which package?" }),
+				call("submit_plan", { title: "Plan one", steps: ["Read"] }),
+				call("submit_plan", { title: "Plan two", steps: ["Read", "Edit"], note }),
+				say("Executing."),
+			]);
+			const job = await writer.submit("plan the change");
+			const [pending] = (
+				await until(
+					() => writer.root.questions(),
+					(q) => q.pending.length > 0,
+				)
+			).pending;
+			await writer.root.respondQuestion(pending!.id, pending!.version, {
+				kind: "answer",
+				text: "Do not add dependencies",
+			});
+			await writer.waitAnswer(job).catch(() => {});
+			const awaiting = async (title: string) =>
+				(
+					await until(
+						() => writer.root.plan(),
+						(v) => v.current?.status === "awaiting_approval" && v.current.title === title,
+					)
+				).current!;
+			const first = await awaiting("Plan one");
+			await writer.root.respondPlan(first.version, { kind: "revise", feedback: "Also add the edit step" });
+			const second = await awaiting("Plan two");
+			version = second.version;
+			await writer.root.respondPlan(second.version, { kind: "approve" });
+			await until(
+				async () => JSON.stringify((await writer.conversation.entries({}, 8, undefined, writer.context)).items),
+				(text) => text.includes("Executing."),
+			);
+			const fork = await writer.forkConversationAt(writer.root.id, { kind: "after", entryId: answer.id });
+			forkId = fork.session.id;
+			for (const name of ["first", "second"]) {
+				faux.setResponses([say("ok"), say("summary"), say("summary")]);
+				await writer.waitAnswer(await writer.submit(`${name} filler ${"a".repeat(90_000)}`));
+				await writer.waitAnswer(await writer.submit(`${name} filler ${"b".repeat(90_000)}`)).catch(() => {});
+				const previous = (await writer.root.compactionRecord())?.taskId;
+				faux.setResponses([say("summary"), say("summary")]);
+				await writer.root.compact();
+				await until(
+					() => writer.root.compactionRecord(),
+					(record) => record?.phase === "applied" && record.taskId !== previous,
+				);
+			}
+		} finally {
+			await writer.close();
+		}
+		const runtime = await createNekoRuntime(options);
+		try {
+			const reader = new HistoryReader(runtime.conversation, runtime.context);
+			const items: { entryId: number; text: string; source?: string }[] = [];
+			let beforeEntryId: number | undefined;
+			do {
+				const page = await searchHistory(reader, {
+					role: "user",
+					limit: 2,
+					...(beforeEntryId ? { beforeEntryId } : {}),
+				});
+				items.push(...page.history);
+				beforeEntryId = "beforeEntryId" in page ? page.beforeEntryId : undefined;
+			} while (beforeEntryId);
+			expect(new Set(items.map((item) => item.entryId)).size).toBe(items.length);
+			expect(items.map((item) => item.text.split("\n")[0]!.slice(0, 12))).toEqual([
+				"second fille",
+				"second fille",
+				"first filler",
+				"first filler",
+				"Also add the",
+				"Question: Wh",
+				"plan the cha",
+				"hello there",
+			]);
+			expect(items.map((item) => item.source)).toContain("plan_feedback");
+			expect(items.map((item) => item.source)).toContain("question_answer");
+			expect((await searchHistory(reader, { query: "add dependencies" })).history).toMatchObject([
+				{ source: "question_answer" },
+			]);
+			const plans = await searchHistory(reader, { role: "plan" });
+			expect(plans.history).toMatchObject([{ role: "plan", title: "Plan two", version }]);
+			const entryId = plans.history[0]!.entryId;
+			let offset = 0;
+			let restored = "";
+			for (;;) {
+				const page = await readHistory(reader, { entryId, role: "plan", offset, limit: 1000 });
+				restored += page.history[0]!.text;
+				if (page.nextOffset === undefined) break;
+				offset = page.nextOffset;
+			}
+			expect(restored).toBe(`Approved plan "Plan two" (version ${version}):\n1. Read\n2. Edit\n\nNotes: ${note}`);
+			for (const role of ["user", "all", "plan"] as const)
+				expect((await searchHistory(reader, { query: "Execute the plan", role })).history).toEqual([]);
+			const fork = (await runtime.harness.conversation(forkId as never, runtime.context))!;
+			const forked = new HistoryReader(fork, runtime.context);
+			expect((await searchHistory(forked, { role: "plan" })).history).toEqual([]);
+			expect((await searchHistory(forked, { role: "user" })).history.map((item) => item.text)).toEqual(["hello there"]);
+		} finally {
+			await runtime.close();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30_000);
+
+it("browses user words from a codemode script without a query", async () => {
+	const faux = fauxProvider();
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+		codemodeSettings: { mode: "on" },
+	});
+	try {
+		faux.setResponses([say("ok")]);
+		await runtime.waitAnswer(await runtime.submit("remember the tab width"));
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("codemode", {
+						code: 'return JSON.stringify(await tools.search_history({ role: "user" }));',
+					}),
+				],
+				{ stopReason: "toolUse" },
+			),
+			say("done"),
+		]);
+		await runtime.waitAnswer(await runtime.submit("look back"));
+		const result = (await runtime.conversation.entries({}, 8, undefined, runtime.context)).items
+			.flatMap((entry) => entry.model ?? [])
+			.find((message) => message.role === "toolResult");
+		expect(result).toMatchObject({ isError: false });
+		expect(JSON.stringify(result!.content)).toContain("remember the tab width");
+	} finally {
+		await runtime.close();
+	}
+}, 30_000);

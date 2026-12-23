@@ -176,6 +176,7 @@ import {
 	sendRound,
 	stopBackground,
 } from "./subagents.ts";
+import { createTaskContextExtension } from "./task-context.ts";
 import { createTodoExtension, TodosDoc } from "./todos.ts";
 import {
 	type ApprovalDecisionResult,
@@ -1088,6 +1089,7 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	registry.install(AgentFileSearch);
 	const history = createHistoryExtension(() => openedHarness!);
 	registry.install(history);
+	registry.install(createTaskContextExtension());
 	const tavily = createTavilyProvider(async () => {
 		const saved = await effectiveCredentials.read("tavily");
 		if (saved?.type === "api_key" && saved.key) return saved.key;

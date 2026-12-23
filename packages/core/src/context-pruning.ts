@@ -3,6 +3,7 @@ import type { Message, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ContextEdit, ConversationId, EntryRecord, Harness } from "@earendil-works/pi-durable";
 import { onCommits } from "./commits.ts";
 import type { EffectiveContextSettings } from "./context-settings.ts";
+import { isHistoryTool } from "./session-history.ts";
 
 /** Application entry that carries the context edits; invisible to every frontend. */
 export const PRUNE_ENTRY_KIND = "app.neko.context-prune";
@@ -46,14 +47,18 @@ export function toolResultTokens(message: ToolResultMessage): number {
 	return resultTexts(message).reduce((total, text) => total + estimateTokens(text), 0);
 }
 
-export function prunedPlaceholder(message: ToolResultMessage, chars: number): ToolResultMessage {
+export function prunedPlaceholder(message: ToolResultMessage, chars: number, entryId: number): ToolResultMessage {
 	const { details: _details, ...rest } = message;
+	// History tools cannot read their own results back, so pointing at the entry would always fail.
+	const hint = isHistoryTool(message.toolName)
+		? "Check saved history if available before repeating an action."
+		: `If read_history is available, call it with entryId=${entryId} and role="tool" before repeating the action.`;
 	return {
 		...rest,
 		content: [
 			{
 				type: "text",
-				text: `[Output of ${message.toolName} omitted from context to save space (${chars} characters). Check saved history if available before repeating an action.]`,
+				text: `[Output of ${message.toolName} omitted from context to save space (${chars} characters). ${hint}]`,
 			},
 		],
 	};
@@ -80,7 +85,7 @@ export function planPrune(
 		const message = entry.model[0];
 		const chars = toolResultChars(message);
 		if (chars < settings.minChars) continue;
-		const replacement: Message = prunedPlaceholder(message, chars);
+		const replacement: Message = prunedPlaceholder(message, chars, entry.id);
 		edits.push({ target: entry.id, action: "replace", messages: [replacement] });
 		targets.push(entry.id);
 		savedChars += chars;

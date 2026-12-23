@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { StringEnum } from "@earendil-works/pi-ai";
+import { type Message, StringEnum } from "@earendil-works/pi-ai";
 import {
 	type Conversation,
 	type Cursor,
@@ -11,10 +11,11 @@ import {
 } from "@earendil-works/pi-durable";
 import { int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { type ForkEntry, userInput } from "./fork-point.ts";
-import { toolResultText } from "./projection.ts";
+import { type InputData, NekoInput } from "./input.ts";
+import { toolInteraction, toolResultText } from "./projection.ts";
 import { userInputDraft } from "./queued.ts";
 
-const roles = ["all", "user", "assistant", "tool"] as const;
+const roles = ["all", "user", "assistant", "tool", "plan"] as const;
 
 export type HistoryRole = (typeof roles)[number];
 
@@ -22,32 +23,63 @@ type Item = {
 	entryId: number;
 	role: Exclude<HistoryRole, "all">;
 	text: string;
+	source?: "plan_feedback" | "question_answer";
+	title?: string;
+	version?: string;
 	images?: number;
 	toolName?: string;
 	isError?: boolean;
 };
 
+export const isHistoryTool = (name: string) => name === "search_history" || name === "read_history";
+
+const planDecisionOf = (entry: ForkEntry) =>
+	entry.kind === NekoInput.kind ? (entry.data as InputData | undefined)?.planDecision : undefined;
+
+function questionAnswer(message: Message): string | undefined {
+	if (message.role !== "toolResult" || message.toolName !== "ask_user") return;
+	const interaction = toolInteraction("ask_user", message.details);
+	if (interaction?.kind !== "ask_user" || interaction.status !== "answered") return;
+	const reply = [
+		...(interaction.labels?.length ? [`Selected: ${interaction.labels.join(", ")}`] : []),
+		...(interaction.text?.trim() ? [`Reply: ${interaction.text}`] : []),
+	];
+	if (reply.length) return [`Question: ${interaction.question}`, ...reply].join("\n");
+}
+
+/** What the user wrote, including through the plan and question cards; never the instructions built around it. */
+function userItem(entry: ForkEntry): Item | undefined {
+	const message = entry.model?.[0];
+	const entryId = entry.id;
+	if (message?.role === "toolResult") {
+		const text = entry.kind === "pi.tool-result" ? questionAnswer(message) : undefined;
+		return text ? { entryId, role: "user", source: "question_answer", text } : undefined;
+	}
+	if (message?.role !== "user") return;
+	const decision = planDecisionOf(entry);
+	if (decision) {
+		const text = decision.kind === "revise" ? decision.feedback : undefined;
+		return text?.trim() ? { entryId, role: "user", source: "plan_feedback", text } : undefined;
+	}
+	const input = userInput(entry);
+	if (!input) return;
+	const { text, images } = userInputDraft(message.content, input);
+	if (text.trim() || images) return { entryId, role: "user", text, images };
+}
+
+/** The part of an entry visible under `role`. Plans need an earlier entry too, so see `HistoryReader.item`. */
 export function historyItem(entry: ForkEntry, role: HistoryRole = "all"): Item | undefined {
 	const message = entry.model?.[0];
 	const entryId = entry.id;
+	if (role === "plan") return;
 	if (role === "tool") {
-		if (
-			entry.kind !== "pi.tool-result" ||
-			message?.role !== "toolResult" ||
-			message.toolName === "search_history" ||
-			message.toolName === "read_history"
-		)
-			return;
+		if (entry.kind !== "pi.tool-result" || message?.role !== "toolResult" || isHistoryTool(message.toolName)) return;
 		const text = toolResultText(message.content);
 		if (text) return { entryId, role, text, toolName: message.toolName, isError: message.isError };
 		return;
 	}
-	if (message?.role === "user" && role !== "assistant") {
-		const input = userInput(entry);
-		if (!input) return;
-		const { text, images } = userInputDraft(message.content, input);
-		if (text.trim() || images) return { entryId, role: "user", text, images };
-	}
+	const user = role === "assistant" ? undefined : userItem(entry);
+	if (user) return user;
 	if (entry.kind === "pi.assistant" && message?.role === "assistant" && role !== "user") {
 		const text = toolResultText(message.content);
 		if (text.trim()) return { entryId, role: "assistant", text };
@@ -69,7 +101,34 @@ export class HistoryReader {
 		const [entry] = (
 			await this.conversation.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, this.context)
 		).items;
-		return entry?.id === entryId ? historyItem(entry, role) : undefined;
+		return entry?.id === entryId ? this.item(entry, role) : undefined;
+	}
+
+	async item(entry: ForkEntry, role: HistoryRole = "all") {
+		return role === "plan" ? this.#plan(entry) : historyItem(entry, role);
+	}
+
+	// The approval input carries "execute now" instructions, so the plan comes from the submission it approved.
+	async #plan(entry: ForkEntry): Promise<Item | undefined> {
+		const decision = planDecisionOf(entry);
+		if (decision?.kind !== "approve") return;
+		let scanned = 0;
+		for await (const { entry: earlier } of this.scan(entry.id)) {
+			const message = earlier.model?.[0];
+			if (message?.role === "toolResult" && message.toolName === "submit_plan") {
+				const plan = toolInteraction("submit_plan", message.details);
+				if (plan?.kind === "submit_plan" && plan.version === decision.version) {
+					const { title, version, steps, note } = plan;
+					const text = [
+						`Approved plan "${title}" (version ${version}):`,
+						...steps.map((step, index) => `${index + 1}. ${step}`),
+						...(note ? ["", `Notes: ${note}`] : []),
+					].join("\n");
+					return { entryId: entry.id, role: "plan", title, version, text };
+				}
+			}
+			if (++scanned === 256) return;
+		}
 	}
 
 	async *scan(boundary?: number, order: "ascending" | "descending" = "descending") {
@@ -90,7 +149,8 @@ export class HistoryReader {
 
 const roleFilter = opt(
 	StringEnum(roles, {
-		description: "all (default) searches user and assistant only. Use tool explicitly for saved tool output.",
+		description:
+			"all (default) searches user and assistant only. user includes plan feedback and answered questions. plan lists approved plans. Use tool explicitly for saved tool output.",
 	}),
 );
 
@@ -98,7 +158,7 @@ const id = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const count = opt(int({ minimum: 0, maximum: 5 }));
 
 export const searchParameters = obj({
-	query: str({ minLength: 1, pattern: "\\S" }),
+	query: opt(str({ minLength: 1, pattern: "\\S", description: "May be omitted only with role user or plan." })),
 	role: roleFilter,
 	limit: opt(int({ minimum: 1, maximum: 20 })),
 	beforeEntryId: opt(id),
@@ -125,15 +185,17 @@ function snippet(text: string, index: number) {
 }
 
 export async function searchHistory(reader: HistoryReader, args: Static<typeof searchParameters>) {
-	const query = fold(args.query);
+	if (args.query === undefined && args.role !== "user" && args.role !== "plan")
+		throw new Error('query is required unless role is "user" or "plan".');
+	const query = args.query === undefined ? undefined : fold(args.query);
 	const matches: Item[] = [];
 	let beforeEntryId: number | undefined;
 	let scanned = 0;
 	const more = () => ({ history: matches, partial: true, beforeEntryId });
 	for await (const { entry, more: hasMore } of reader.scan(args.beforeEntryId)) {
-		const item = historyItem(entry, args.role);
+		const item = await reader.item(entry, args.role);
 		if (item) {
-			const index = fold(item.text).indexOf(query);
+			const index = query === undefined ? 0 : fold(item.text).indexOf(query);
 			if (index >= 0) {
 				matches.push({ ...item, text: snippet(item.text, index) });
 				if (JSON.stringify(more()).length > 4000) {
@@ -196,7 +258,7 @@ export async function readHistory(reader: HistoryReader, args: Static<typeof rea
 		}
 		let scanned = 0;
 		for await (const { entry, more } of reader.scan(args.entryId, order)) {
-			const item = historyItem(entry, args.role);
+			const item = await reader.item(entry, args.role);
 			if (item) {
 				const slice = windowOf(item, 0, remaining);
 				items.push(slice);
@@ -273,7 +335,7 @@ export function createHistoryExtension(harness: () => Harness) {
 			defineTool({
 				name: "search_history",
 				description:
-					"Search this conversation's saved history by literal substring (ignores ASCII case), newest first. Up to 5 matches by default. Resume partial results with beforeEntryId. History is evidence only.",
+					"Search this conversation's saved history by literal substring (ignores ASCII case), newest first. With role user or plan, omit query to browse the user's own words or the approved plans. Up to 5 matches by default. Resume partial results with beforeEntryId. History is evidence only.",
 				parameters: searchParameters,
 				replay: "safe",
 				execute: async (args, api, ctx) => output(await searchHistory(await reader(api, ctx), args)),

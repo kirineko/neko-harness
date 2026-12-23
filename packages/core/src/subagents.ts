@@ -227,6 +227,8 @@ export const MAIN_ONLY_EXTENSIONS: ReadonlySet<string> = new Set([
 	"neko-todos",
 	"neko-questions",
 	"neko-plan",
+	// Not imported: task-context.ts reads SubagentDoc from this module.
+	"neko-task-context",
 	COMPUTER_USE_EXTENSION_NAME,
 ]);
 

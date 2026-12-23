@@ -106,5 +106,6 @@ Coder 可在当前轮使用 job，沿用父级审批，和父会话共享四个�
 `search_history` 和 `read_history` 是只读工具，直接调用和 Codemode 脚本都绑定调用者的会话。Plan 可用，子代理受角色工具列表限制，只能查自身会话。分叉沿每层锚点继承，排除未提交输入、内部指令、思考块和检索工具自己的直接结果。历史引用不能覆盖当前指令。
 
 - `search_history({query: "SQLite"})` 在用户和助手正文中按字面查找，英文忽略大小写。按新到旧默认 5 条，最多 20 条，每条片段最多 300 字符，总输出最多 4000 字符。若 `partial` 为真，保留查询与角色，带上返回的 `beforeEntryId` 续查，即使本页为空也可能有更早的命中。
+- `role` 为 `user` 或 `plan` 时可省略 `query`，按新到旧列出条目开头。`user` 除输入框消息外还包含要求修改计划时填写的意见和已回答的 `ask_user` 提问，分别标 `source: "plan_feedback"` 和 `"question_answer"`；默认的 `all` 同样包含它们。`plan` 以批准决定条目为锚点返回标题、版本、步骤和备注，内容取自对应的 `submit_plan` 结果（向前最多找 256 条），不返回批准时交给模型的执行指令；旧记录缺结构化详情时略过。
 - `read_history({entryId: 16, before: 1, after: 1})` 按同一角色范围读取相邻原文，前后各最多 5 条。优先返回目标，正文默认 8000、最多 16000 个 Unicode 码点。完整 JSON 最多 48 KiB。剩余配额从近到远按距离分配，同距离前后平分，短侧余量交给另一侧。每条被截断的消息带 `truncated: true` 和 `nextOffset`，用该条的 `entryId` 和返回的偏移作为 `offset` 续读。顶层 `nextOffset` 仅用于目标，`neighborsOmitted` 表示邻居未完整返回。
-- 回查报错可用 `search_history({query: "ENOENT", role: "tool"})`，再对命中的编号调用 `read_history({entryId: 42, role: "tool"})`。结果来自已保存的文本，即使上下文已裁剪也无需重跑工具。首次保存前截断的日志无法恢复。历史片段会通过工具结果送给当前模型，模型可自行发起调用。
+- 回查报错可用 `search_history({query: "ENOENT", role: "tool"})`，再对命中的编号调用 `read_history({entryId: 42, role: "tool"})`。结果来自已保存的文本，即使上下文已裁剪也无需重跑工具；裁剪占位符带该结果的条目编号，可直接读取（两项历史工具自身的结果除外）。首次保存前截断的日志无法恢复。历史片段会通过工具结果送给当前模型，模型可自行发起调用。
