@@ -10,17 +10,20 @@ import {
 	type ConversationId,
 	defineDoc,
 	defineExtension,
+	defineTool,
 	LiveDoc,
 	type SubmissionId,
 	type TaskId,
 	wrapTool,
 } from "@earendil-works/pi-durable";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
+import { obj } from "@earendil-works/pi-schema";
 import { expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
 import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
+import { HistoryReader, readHistory, searchHistory } from "../src/session-history.ts";
 import { TodosDoc } from "../src/todos.ts";
 
 it("resumes generation, compaction and approval state from a Pi 1.8 SQLite backup", async () => {
@@ -191,6 +194,9 @@ it.each(["allow_once", "deny"] as const)(
 			try {
 				for (const { session, id, viaCodemode } of parked) {
 					const target = (await restarted.getConversation(session as ConversationId))!;
+					expect((await target.conversation.agent(restarted.context)).tools.map((t) => t.name)).toEqual(
+						expect.arrayContaining(["search_history", "read_history"]),
+					);
 					expect(await target.approvals()).toMatchObject([
 						{ id, status: viaCodemode ? "cancelled" : decision === "allow_once" ? "allowed" : "denied" },
 					]);
@@ -376,3 +382,110 @@ it.each(["allow_once", "deny"] as const)(
 	},
 	20000,
 );
+
+it("recovers original IDs and pruned evidence through two compactions, restart and fork", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "neko-history-"));
+	const storagePath = join(dir, "state.sqlite");
+	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });
+	const failed = vi.fn(async () => ({ isError: true, output: [fauxText(`ENOENT ${"q".repeat(40000)}`)] }));
+	const probe = defineExtension({
+		name: "history-probe",
+		tools: [defineTool({ name: "fail_probe", description: "fixture", parameters: obj({}), execute: failed })],
+	});
+	const open = () =>
+		createNekoRuntime({
+			storagePath,
+			cwd: dir,
+			promptHome: dir,
+			credentials: new InMemoryCredentialStore(),
+			providers: [faux.provider],
+			extensions: [probe],
+			model: { provider: "faux", modelId: "compact" },
+			contextSettings: {
+				pruning: { enabled: true, triggerPercent: 1, keepRecent: 0, minSavePercent: 1, minChars: 1000 },
+			},
+		});
+	try {
+		await writeFile(
+			storagePath,
+			gunzipSync(await readFile(new URL("fixtures/pi-1.9.1-tools.sqlite.gz", import.meta.url))),
+		);
+		relocateParkedWorkspace(storagePath, await realpath(dir));
+		faux.setResponses(Array.from({ length: 20 }, () => fauxAssistantMessage("ok")));
+		const runtime = await open();
+		let toolId: number, originalId: number;
+		try {
+			const pending = parked[0]!;
+			const other = parked[1]!;
+			const sibling = (await runtime.getConversation(other.session as ConversationId))!;
+			await sibling.waitAnswer((await runtime.harness.submission(other.submission as SubmissionId, runtime.context))!);
+			await runtime.root.decideApproval({ id: pending.id, version: pending.version, decision: "deny" });
+			await runtime.waitAnswer(
+				(await runtime.harness.submission(pending.submission as SubmissionId, runtime.context))!,
+			);
+			faux.setResponses([
+				fauxAssistantMessage([fauxToolCall("fail_probe", {})], { stopReason: "toolUse" }),
+				...Array.from({ length: 20 }, () => fauxAssistantMessage("ok")),
+			]);
+			await runtime.waitAnswer(await runtime.submit("Use Redis"));
+			await runtime.waitAnswer(await runtime.submit("Correction: SQLite only"));
+			const reader = new HistoryReader(runtime.conversation, runtime.context);
+			originalId = (await searchHistory(reader, { query: "Use Redis" })).history[0]!.entryId;
+			toolId = (await searchHistory(reader, { query: "ENOENT", role: "tool" })).history[0]!.entryId;
+			await expect
+				.poll(async () =>
+					(await runtime.conversation.context(runtime.context)).entries.some((e) =>
+						e.edits?.some((edit) => edit.target === toolId),
+					),
+				)
+				.toBe(true);
+			for (let round = 0; round < 2; round++) {
+				for (const ch of ["a", "b"]) await runtime.waitAnswer(await runtime.submit(ch.repeat(90000)));
+				const last = await runtime.root.compactionRecord();
+				await runtime.root.compact();
+				await expect
+					.poll(async () => {
+						const current = await runtime.root.compactionRecord();
+						return current?.taskId !== last?.taskId && current?.phase === "applied";
+					})
+					.toBe(true);
+			}
+		} finally {
+			await runtime.close();
+		}
+		const restarted = await open();
+		try {
+			const fork = await restarted.forkConversation(restarted.root.id);
+			const reader = new HistoryReader(fork.conversation, restarted.context);
+			expect(await reader.lookup(12)).toMatchObject({ text: "completed" });
+			expect(await reader.lookup(originalId)).toMatchObject({ role: "user", text: "Use Redis" });
+			expect((await searchHistory(reader, { query: "SQLite only" })).history).toHaveLength(1);
+			expect(await reader.lookup(toolId)).toBeUndefined();
+			expect((await readHistory(reader, { entryId: toolId, role: "tool", limit: 6 })).history[0]).toMatchObject({
+				text: "ENOENT",
+				isError: true,
+			});
+			faux.setResponses([
+				fauxAssistantMessage([fauxToolCall("read_history", { entryId: toolId, role: "tool", limit: 6 })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("checked"),
+			]);
+			await fork.waitAnswer(await fork.submit("Check the earlier error"));
+			const entries = await fork.conversation.entries({}, 10, undefined, restarted.context);
+			expect(
+				entries.items.some(
+					(e) =>
+						e.model?.[0]?.role === "toolResult" &&
+						e.model[0].toolName === "read_history" &&
+						JSON.stringify(e.model[0].content).includes("ENOENT"),
+				),
+			).toBe(true);
+			expect(failed).toHaveBeenCalledTimes(1);
+		} finally {
+			await restarted.close();
+		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}, 30000);

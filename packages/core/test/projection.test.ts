@@ -466,3 +466,11 @@ it("shows the query in search_text summaries", () => {
 	const summary = summarizeToolCall("search_text", { path: "src", query: "needle" });
 	expect(summary.args).toBe("src needle");
 });
+
+it("summarizes history scope without embedding results", () => {
+	expect(summarizeToolCall("search_history", { role: "tool", query: "ENOENT" }).args).toBe("tool ENOENT");
+	expect(summarizeToolCall("search_history", {}).args).toBe("");
+	expect(summarizeToolCall("search_history", { role: "tool" }).args).toBe("tool");
+	expect(summarizeToolCall("read_history", {}).args).toBe("");
+	expect(summarizeToolCall("read_history", { entryId: 42 }).args).toBe("#42");
+});

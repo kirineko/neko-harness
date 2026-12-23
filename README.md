@@ -89,7 +89,8 @@ Set `NEKO_MODEL_CATALOG_OFFLINE=1` before starting the gateway to stop catalog r
 ### Context and export
 
 - `/compact` compacts the conversation and accepts optional instructions. Automatic compaction follows pi-durable's native policy — it triggers close to the model window; tune the trigger percentage, the keep-recent budget and on/off in TUI `/context`, in web **Settings → Context**, or in the config file (`context.compaction`). A value saved in the UI wins over the config file.
-- Tool result pruning is off by default. With `context.pruning` enabled, old tool results become placeholders in the model context once usage crosses a threshold; the transcript, projections and exports keep the originals, and the model re-runs a tool when it needs the data again. `/context` and the settings page expose the knobs.
+- The assistant can use `search_history` and `read_history` to check earlier messages, including those summarized during compaction. A fork inherits history only up to its branch point. To inspect saved tool output, the assistant must specify `role: "tool"` on each call. Retrieved excerpts go to the current model. Text discarded before storage cannot be recovered.
+- Tool result pruning is off by default. With `context.pruning` enabled, old tool results become placeholders in the model context once usage crosses a threshold; the transcript, projections and exports keep the originals. `/context` and the settings page expose the knobs.
 - Copy and export: the web UI copies an answer without its reasoning and exports Markdown, HTML or JSON from the top bar (thinking included on request). TUI: `/copy` and `/export [path] [--thinking]`; without a path the file goes into the workspace, and an existing file is never overwritten.
 
 ### Agent capabilities

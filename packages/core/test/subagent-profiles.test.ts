@@ -99,7 +99,9 @@ it("scopes profiles, requires trust for exact content and isolates role prompts"
 		expect(inputs[1]).toContain(profile.prompt);
 		const [round] = await listDelegations(runtime.harness, runtime.root.id, runtime.context);
 		const child = await runtime.harness.conversation(round!.childId as never, runtime.context);
-		expect((await child!.agent(runtime.context)).tools.map((t) => t.name)).not.toContain("job");
+		const agent = await child!.agent(runtime.context);
+		for (const name of ["job", "search_history", "read_history"])
+			expect([...agent.tools, ...agent.callable].map((t) => t.name)).not.toContain(name);
 		await writeFile(join(cwd, ".agents/agents/bad.md"), "invalid");
 		await appendFile(join(cwd, ".agents/agents/tester.md"), "changed");
 		expect((await project()).trusted).toBe(false);

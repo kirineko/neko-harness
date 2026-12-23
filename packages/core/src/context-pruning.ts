@@ -53,7 +53,7 @@ export function prunedPlaceholder(message: ToolResultMessage, chars: number): To
 		content: [
 			{
 				type: "text",
-				text: `[Output of ${message.toolName} omitted from context to save space (${chars} characters). Run the tool again if the content is needed.]`,
+				text: `[Output of ${message.toolName} omitted from context to save space (${chars} characters). Check saved history if available before repeating an action.]`,
 			},
 		],
 	};

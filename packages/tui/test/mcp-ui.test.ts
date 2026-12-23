@@ -230,3 +230,23 @@ it("formats mcp__* and tool_search tool cards cleanly in TUI", () => {
 	expect(searchText).toContain("tool_search");
 	expect(searchText).toContain("github issues");
 });
+
+it("labels and sanitizes conversation history", () => {
+	const card = new ToolExecutionComponent({
+		name: "search_history",
+		summary: "old\ntext",
+		detail: null,
+		phase: "done",
+		isError: false,
+		output: null,
+		result: "old",
+		durationMs: 50,
+		note: null,
+		diff: null,
+		diffAdded: null,
+		diffRemoved: null,
+	});
+	const rendered = card.render(100).map(stripTerminalSequences).join("\n");
+	expect(rendered).toMatch(/Session history|会话历史/);
+	expect(rendered).not.toContain("old\ntext");
+});

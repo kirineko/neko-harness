@@ -458,3 +458,37 @@ it("archives by cascading cancellation and retains consumed child usage exactly 
 		await runtime.close();
 	}
 }, 30000);
+
+it.each(["plan", "explore", "coder"])("limits %s history to the child's own conversation", async (type) => {
+	const faux = fauxProvider();
+	const runtime = await createNekoRuntime({
+		storage: "memory",
+		providers: [faux.provider],
+		model: { provider: "faux", modelId: "faux-1" },
+	});
+	try {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("subagent", { type, title: "check", task: "Inspect" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage([fauxToolCall("search_history", { query: "private-marker" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("child done"),
+			fauxAssistantMessage("done"),
+		]);
+		await runtime.waitAnswer(await runtime.submit("private-marker"));
+		const [round] = await listDelegations(runtime.harness, runtime.root.id, runtime.context);
+		const child = await runtime.harness.conversation(round!.childId as never, runtime.context);
+		expect((await child!.agent(runtime.context)).tools.map((t) => t.name)).toEqual(
+			expect.arrayContaining(["read_history", "search_history"]),
+		);
+		const entries = await child!.entries({}, 30, undefined, runtime.context);
+		const message = entries.items.flatMap((e) => e.model ?? []).find((m) => m.role === "toolResult");
+		expect(message).toMatchObject({
+			toolName: "search_history",
+			isError: false,
+			content: [{ text: JSON.stringify({ history: [], partial: false }) }],
+		});
+	} finally {
+		await runtime.close();
+	}
+});

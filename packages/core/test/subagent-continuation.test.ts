@@ -7,6 +7,7 @@ import { type ConversationId, UsageDoc } from "@earendil-works/pi-durable";
 import { expect, it } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { rm } from "../../../test/temp-dir.ts";
+import { enabledTools } from "../src/agent-change.ts";
 import { onCommits } from "../src/commits.ts";
 import { InMemoryCredentialStore } from "../src/credentials.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
@@ -486,3 +487,106 @@ it("resumes durable cancellation after restart and releases the identity only af
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 15000);
+
+it.each(["off", "only", "restricted"] as const)(
+	"restores pre-history SQLite child tools on continue (%s)",
+	async (mode) => {
+		const dir = await mkdtemp(join(tmpdir(), "history-child-"));
+		const faux = fauxProvider();
+		const open = () =>
+			createNekoRuntime({
+				...options(faux),
+				storage: "sqlite",
+				storagePath: join(dir, "state.sqlite"),
+				cwd: dir,
+				promptHome: dir,
+				codemodeSettings: { mode: mode === "restricted" ? "on" : mode },
+			});
+		try {
+			const first = await open();
+			let childId: ConversationId, agentId: string, parentEntry: number;
+			try {
+				const type = mode === "restricted" ? "user:limited" : "explore";
+				if (mode === "restricted")
+					await first.roles.change(
+						{
+							action: "save",
+							version: "",
+							id: type,
+							profile: {
+								base: "explore",
+								description: "limited",
+								enabled: true,
+								prompt: "check",
+								tools: ["codemode", "read"],
+							},
+						},
+						dir,
+					);
+				faux.setResponses([
+					call({ type, title: "start", task: "inspect" }),
+					fauxAssistantMessage("old evidence"),
+					fauxAssistantMessage("ok"),
+				]);
+				await first.waitAnswer(await first.submit("private parent input"));
+				parentEntry = (await first.conversation.entries({}, 30, undefined, first.context)).items.find(
+					(e) => e.kind === "app.neko.input",
+				)!.id;
+				const [round] = await listDelegations(first.harness, first.root.id, first.context);
+				childId = round!.childId as ConversationId;
+				agentId = round!.agentId!;
+				const child = (await first.harness.conversation(childId, first.context))!;
+				const agent = await child.agent(first.context);
+				// Recreate the fixed extension and tool lists saved by 0.8.3.
+				await child.configure(
+					{
+						extensions: agent.extensions.filter((e) => e.name !== "neko-session-history"),
+						tools: enabledTools(agent).filter((t) => !t.name.endsWith("_history")),
+					},
+					first.context,
+				);
+				expect(enabledTools(await child.agent(first.context)).some((t) => t.name === "read_history")).toBe(false);
+			} finally {
+				await first.close();
+			}
+			const runtime = await open();
+			try {
+				const child = (await runtime.harness.conversation(childId, runtime.context))!;
+				const agent = await child.agent(runtime.context);
+				for (const name of ["search_history", "read_history"]) {
+					expect(enabledTools(agent).some((t) => t.name === name)).toBe(mode !== "restricted");
+					expect(agent.tools.some((t) => t.name === name)).toBe(mode === "off");
+				}
+				const probe =
+					mode === "off"
+						? fauxToolCall("read_history", { entryId: parentEntry })
+						: fauxToolCall("codemode", {
+								code:
+									mode === "restricted"
+										? 'try { await tools.search_history({query:"evidence"}); return "leaked"; } catch { return "blocked"; }'
+										: 'return await tools.search_history({query:"old evidence"});',
+							});
+				faux.setResponses([
+					call({ action: "continue", agentId, title: "again", task: "verify" }),
+					fauxAssistantMessage([probe], { stopReason: "toolUse" }),
+					fauxAssistantMessage("done"),
+					fauxAssistantMessage("ok"),
+				]);
+				await runtime.waitAnswer(await runtime.submit("continue"));
+				const message = (await child.entries({}, 20, undefined, runtime.context)).items
+					.flatMap((e) => e.model ?? [])
+					.find((m) => m.role === "toolResult");
+				const output = JSON.stringify(message?.content);
+				expect(output).toContain(
+					{ off: "History entry unavailable", restricted: "blocked", only: "old evidence" }[mode],
+				);
+				expect(output).not.toContain("private parent input");
+			} finally {
+				await runtime.close();
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+	20000,
+);

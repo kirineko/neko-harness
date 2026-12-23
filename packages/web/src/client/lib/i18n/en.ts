@@ -498,6 +498,7 @@ export const en: { readonly [K in keyof typeof zh]: string } = {
 	"mcp.deleted": "Deleted",
 	"mcp.offline": "Gateway not ready; MCP settings cannot be modified right now",
 	"tool.mcpBadge": "MCP",
+	"tool.historyBadge": "Session history",
 	"tool.searchBadge": "Tool search",
 
 	"settings.mobile.title": "Mobile pairing",

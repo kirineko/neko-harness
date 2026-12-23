@@ -92,6 +92,8 @@
 		{ "term": "tool_search", "kind": "tool" },
 		{ "term": "find_files", "kind": "tool" },
 		{ "term": "search_text", "kind": "tool" },
+		{ "term": "search_history", "kind": "tool" },
+		{ "term": "read_history", "kind": "tool" },
 		{ "term": "web_search", "kind": "tool" },
 		{ "term": "web_extract", "kind": "tool" },
 		{ "term": "cua__list_apps", "kind": "tool" },

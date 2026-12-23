@@ -171,3 +171,13 @@ it("leaves the rules byte-for-byte unchanged when codemode is off", async () => 
 	const same = await renderAll(home, workspace, tools, [...tools].reverse());
 	expect(same.out.rules).toBe(off.out.rules);
 });
+
+it("describes history scope only for enabled tools including script calls", async () => {
+	const cwd = directory();
+	const rules = async (names: string[]) => (await renderAll(cwd, cwd, ["codemode"], ["codemode", ...names])).out.rules!;
+	const search = await rules(["search_history"]);
+	for (const term of ["partial", 'role="tool"', "current instructions"]) expect(search).toContain(term);
+	expect(search).not.toContain("read_history");
+	expect(await rules(["read_history"])).toContain("nextOffset");
+	expect(await rules([])).not.toMatch(/search_history|read_history/);
+});

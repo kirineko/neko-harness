@@ -1468,24 +1468,32 @@ export async function listSubagents(harness: Harness, parent: ConversationId, co
 	return summarizeSubagents(rounds, (await harness.snapshot(SubagentsDoc, parent, context))?.items);
 }
 
-/** Startup repair: a subagent that somehow lists a main-only tool loses it, whatever its stored configuration says. */
-export async function removeMainOnlyTools(harness: Harness, ids: ConversationId[], context: Context) {
+/** Older children persisted fixed lists. Preserve their original role restrictions and model visibility. */
+export async function reconcileSubagentTools(
+	harness: Harness,
+	history: Extension,
+	ids: ConversationId[],
+	context: Context,
+) {
 	for (const id of ids) {
-		if (!(await harness.snapshot(SubagentDoc, id, context))?.role) continue;
+		const info = await harness.snapshot(SubagentDoc, id, context);
+		if (!info?.role) continue;
 		const agent = await (await harness.conversation(id, context))!.agent(context);
 		const enabled = enabledTools(agent);
-		const hasDisallowedTool = enabled.some((t) => MAIN_ONLY_TOOLS.has(t.name) || isComputerUseToolName(t.name));
-		const hasDisallowedExt = agent.extensions.some((e) => MAIN_ONLY_EXTENSIONS.has(e.name));
-		if (!hasDisallowedTool && !hasDisallowedExt) continue;
+		const tools = enabled.filter((t) => !MAIN_ONLY_TOOLS.has(t.name) && !isComputerUseToolName(t.name));
+		const extensions = agent.extensions.filter((e) => !MAIN_ONLY_EXTENSIONS.has(e.name));
+		const additions = history.tools?.filter((t) => !info.allowed || info.allowed.includes(t.name)) ?? [];
+		for (const tool of additions) if (!tools.some((t) => t.name === tool.name)) tools.push(tool);
+		if (additions.length && !extensions.some((e) => e.name === history.name)) extensions.push(history);
+		const toolsChanged = tools.length !== enabled.length || tools.some((t, i) => t !== enabled[i]);
+		const extensionsChanged =
+			extensions.length !== agent.extensions.length || extensions.some((e, i) => e !== agent.extensions[i]);
+		if (!toolsChanged && !extensionsChanged) continue;
 		await harness.commit(
 			(tx) =>
 				configure(tx, id, {
-					...(hasDisallowedTool
-						? { tools: enabled.filter((t) => !MAIN_ONLY_TOOLS.has(t.name) && !isComputerUseToolName(t.name)) }
-						: {}),
-					...(hasDisallowedExt
-						? { extensions: agent.extensions.filter((e) => !MAIN_ONLY_EXTENSIONS.has(e.name)) }
-						: {}),
+					...(toolsChanged ? { tools } : {}),
+					...(extensionsChanged ? { extensions } : {}),
 				}),
 			context,
 		);

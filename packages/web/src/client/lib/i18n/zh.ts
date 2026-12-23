@@ -479,6 +479,7 @@ export const zh = {
 	"mcp.deleted": "已删除",
 	"mcp.offline": "网关未就绪，暂时无法修改 MCP 配置",
 	"tool.mcpBadge": "MCP",
+	"tool.historyBadge": "会话历史",
 	"tool.searchBadge": "工具检索",
 
 	"settings.mobile.title": "手机配对",

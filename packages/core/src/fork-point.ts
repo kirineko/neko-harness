@@ -27,7 +27,7 @@ export type ForkEntry = {
 const invalid = () => new Error(FORK_POINT_INVALID);
 
 /** The input data of an entry a user typed; job reports, plan decisions and sub-agent rounds are not user input. */
-function userInput(entry: ForkEntry): InputData | undefined {
+export function userInput(entry: ForkEntry): InputData | undefined {
 	if (entry.kind !== NekoInput.kind || entry.model?.[0]?.role !== "user") return undefined;
 	const data = entry.data as InputData | undefined;
 	if (!data || data.subagentReport || data.jobReport || data.planDecision || data.subagentRoundId) return undefined;

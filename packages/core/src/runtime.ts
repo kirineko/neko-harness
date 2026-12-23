@@ -161,6 +161,7 @@ import {
 	type SearchProviderId,
 	type SearchSettings,
 } from "./search-providers.ts";
+import { createHistoryExtension } from "./session-history.ts";
 import { mergeUsage, SessionMetadataDoc, SessionMetadataManager } from "./session-metadata.ts";
 import { RoleStore } from "./subagent-profiles.ts";
 import { subagentUsageTotals, subtractSubagentUsage } from "./subagent-usage.ts";
@@ -169,8 +170,8 @@ import {
 	createSubagentExtension,
 	DelegationsDoc,
 	installSubagentCoordinator,
+	reconcileSubagentTools,
 	refreshDelegations,
-	removeMainOnlyTools,
 	SubagentsDoc,
 	sendRound,
 	stopBackground,
@@ -1085,6 +1086,8 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 	registry.install(ImageDetails);
 	registry.install(createComputerUseScreenshotsExtension());
 	registry.install(AgentFileSearch);
+	const history = createHistoryExtension(() => openedHarness!);
+	registry.install(history);
 	const tavily = createTavilyProvider(async () => {
 		const saved = await effectiveCredentials.read("tavily");
 		if (saved?.type === "api_key" && saved.key) return saved.key;
@@ -1294,8 +1297,9 @@ export async function createNekoRuntime(options: NekoRuntimeOptions = {}): Promi
 			existing.map((r) => r.id),
 			context,
 		);
-		await removeMainOnlyTools(
+		await reconcileSubagentTools(
 			openedHarness,
+			history,
 			existing.map((r) => r.id),
 			context,
 		);

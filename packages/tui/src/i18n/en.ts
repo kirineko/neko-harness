@@ -214,6 +214,7 @@ export const en: Record<MessageKey, string> = {
 	"tool.planSuperseded": "Superseded",
 	"tool.planSubmitted": "Plan submitted",
 	"tool.todos": "Todos {completed}/{total}",
+	"tool.historyBadge": "Session history",
 	"tool.running": "Running...",
 	"tool.failed": "Failed",
 	"tool.argumentsHeader": "---- Arguments ----",

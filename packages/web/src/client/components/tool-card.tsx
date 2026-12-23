@@ -97,6 +97,7 @@ function DefaultToolCard(props: ToolCardProps) {
 		showDetail || props.output != null || props.result != null || props.note != null || props.diff != null;
 
 	const mcp = parseMcpToolName(props.name);
+	const history = props.name === "read_history" || props.name === "search_history";
 	const displayName = mcp ? `${mcp.server} / ${mcp.tool}` : props.name;
 	const displaySummary = (() => {
 		if (!mcp) return props.summary;
@@ -117,16 +118,16 @@ function DefaultToolCard(props: ToolCardProps) {
 				className="focus-neko flex w-full items-center gap-2 px-3 py-2 text-left"
 			>
 				<span className="text-tianyi-500">
-					<Icon name={mcp ? "plug" : props.name === "tool_search" ? "search" : "bolt"} size={14} />
+					<Icon name={mcp ? "plug" : history || props.name === "tool_search" ? "search" : "bolt"} size={14} />
 				</span>
 				{mcp && (
 					<span className="rounded-full bg-tianyi-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-tianyi-800">
 						{t("tool.mcpBadge")}
 					</span>
 				)}
-				{props.name === "tool_search" && (
+				{(history || props.name === "tool_search") && (
 					<span className="rounded-full bg-tianyi-50 px-1.5 py-0.5 text-[10px] font-semibold text-tianyi-800">
-						{t("tool.searchBadge")}
+						{history ? t("tool.historyBadge") : t("tool.searchBadge")}
 					</span>
 				)}
 				<span className="font-mono text-sm font-semibold text-tianyi-800">{displayName}</span>

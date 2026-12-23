@@ -524,3 +524,27 @@ it("does not count the time a script waits for a tool as computation", async () 
 		await runtime.close();
 	}
 }, 30_000);
+
+it.each(["off", "on", "only"] as const)("keeps history bounded in plan and %s mode", async (mode) => {
+	const faux = fauxProvider();
+	const runtime = await open(faux, mode);
+	try {
+		await runtime.root.setPlanMode("plan");
+		const names = await toolNames(runtime);
+		for (const name of ["search_history", "read_history"]) expect(names.includes(name)).toBe(mode !== "only");
+		faux.setResponses([
+			call(
+				mode === "off" ? "search_history" : "codemode",
+				mode === "off" ? { query: "needle" } : { code: 'return await tools.search_history({query:"needle"});' },
+			),
+			fauxAssistantMessage("done"),
+		]);
+		await runtime.waitAnswer(await runtime.submit(`needle${"a".repeat(6000)}`));
+		const message = (await toolResults(runtime))[0]!;
+		expect(resultText(message)).toContain("needle");
+		expect(resultText(message).length).toBeLessThanOrEqual(4000);
+		expect(message.isError).toBe(false);
+	} finally {
+		await runtime.close();
+	}
+});

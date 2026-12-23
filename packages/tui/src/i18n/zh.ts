@@ -213,6 +213,7 @@ export const zh = {
 	"tool.planSuperseded": "已被取代",
 	"tool.planSubmitted": "计划已提交",
 	"tool.todos": "待办 {completed}/{total}",
+	"tool.historyBadge": "会话历史",
 	"tool.running": "运行中...",
 	"tool.failed": "失败",
 	"tool.argumentsHeader": "---- 参数 ----",

@@ -324,6 +324,8 @@ it("preselects the base role's tools and saves only a narrowed selection", async
 			"read",
 			"find_files",
 			"search_text",
+			"search_history",
+			"read_history",
 			"web_search",
 			"web_extract",
 			"codemode",
@@ -340,7 +342,16 @@ it("preselects the base role's tools and saves only a narrowed selection", async
 			base.value = "plan";
 			base.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
 		});
-		expect(checked()).toEqual(["read", "find_files", "search_text", "web_search", "web_extract", "codemode"]);
+		expect(checked()).toEqual([
+			"read",
+			"find_files",
+			"search_text",
+			"search_history",
+			"read_history",
+			"web_search",
+			"web_extract",
+			"codemode",
+		]);
 		expect(boxes().map((b) => b.parentElement!.textContent)).not.toContain("edit");
 		await act(async () => {
 			boxes()
@@ -349,7 +360,7 @@ it("preselects the base role's tools and saves only a narrowed selection", async
 		});
 		expect(await submit("reader")).toMatchObject({
 			base: "plan",
-			tools: ["read", "find_files", "search_text", "web_search", "web_extract"],
+			tools: ["read", "find_files", "search_text", "search_history", "read_history", "web_search", "web_extract"],
 		});
 
 		await open();

@@ -543,6 +543,15 @@ export function summarizeToolCall(name: string, args: unknown): ToolSummary {
 		}
 		case "subagent":
 			return summarizeSubagentCall(record);
+		case "search_history":
+		case "read_history": {
+			const id = typeof record.entryId === "number" ? `#${record.entryId}` : "";
+			const locator = name === "search_history" ? record.query : id;
+			return {
+				args: truncateMiddle([record.role, locator].filter(Boolean).join(" ").replace(/\s+/g, " "), 100),
+				detail: JSON.stringify(args, null, 2),
+			};
+		}
 		case "find_files":
 		case "search_text":
 			return {

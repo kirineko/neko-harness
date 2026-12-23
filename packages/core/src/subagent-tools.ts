@@ -13,6 +13,8 @@ export const SUBAGENT_READ_TOOLS: readonly string[] = [
 	"read",
 	"find_files",
 	"search_text",
+	"search_history",
+	"read_history",
 	"web_search",
 	"web_extract",
 	CODEMODE_NAME,

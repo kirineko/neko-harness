@@ -109,3 +109,18 @@ it("formats mcp__* and tool_search tool cards with clean titles and badges", () 
 	expect(searchHtml).toContain("tool_search");
 	expect(searchHtml).toContain("github issues");
 });
+
+it("labels saved history on the generic card", () => {
+	const html = renderToStaticMarkup(
+		React.createElement(ToolCard, {
+			name: "read_history",
+			summary: "#42",
+			detail: null,
+			phase: "done",
+			isError: false,
+			result: "old",
+		}),
+	);
+	expect(html).toMatch(/Session history|会话历史/);
+	expect(html).toContain("#42");
+});

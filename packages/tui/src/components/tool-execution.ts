@@ -244,7 +244,9 @@ export class ToolExecutionComponent extends Container {
 		const state = this.#state;
 		const mcp = parseMcpToolName(state.name);
 		// Question, todo, plan, codemode and MCP text comes from the model or external servers: never render raw control sequences.
+		const history = state.name === "read_history" || state.name === "search_history";
 		const plain =
+			history ||
 			state.name === "ask_user" ||
 			state.name === "todo" ||
 			state.name === "submit_plan" ||
@@ -260,7 +262,7 @@ export class ToolExecutionComponent extends Container {
 			return state.summary;
 		})();
 		const parts = [
-			`${theme.toolTitle(title)}`,
+			theme.toolTitle(history ? `${title} · ${t("tool.historyBadge")}` : title),
 			theme.dim((plain ? plainLine(rawSummary) : rawSummary) + diffCountSuffix(state)),
 			this.#statusLine(state.phase),
 		];
