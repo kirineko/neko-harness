@@ -15,7 +15,7 @@ it("shares a local catalog before attach and restores it on reconnect without ex
 		...builtinProviders()
 			.find((p) => p.id === provider)!
 			.getModels()[0],
-		id: "k3.2-flash",
+		id: "test-remote-flash",
 	};
 	const transport = vi
 		.fn<typeof fetch>()
@@ -76,11 +76,11 @@ it("shares a local catalog before attach and restores it on reconnect without ex
 it("takes two clients through discovery, inference, offline restart and delisting", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "catalog-flow-"));
 	const provider = "kimi-coding";
-	const ref = { provider, modelId: "k3.2-flash" };
+	const ref = { provider, modelId: "test-remote-flash" };
 	const base = builtinProviders()
 		.find((p) => p.id === provider)!
 		.getModels()[0]!;
-	const flash = { ...base, id: ref.modelId, name: "Kimi K3.2 Flash" };
+	const flash = { ...base, id: ref.modelId, name: "Test Remote Flash" };
 	const headers = { "last-modified": new Date(getBuiltinModelDataGeneratedAt()! + 5000).toUTCString() };
 	const transport = vi
 		.fn<typeof fetch>()

@@ -129,7 +129,13 @@ it("marks a zero exit exited and a timeout failed with its reason", () =>
 			await until(async () => (await runtime.root.jobs()).find((j) => j.jobId === timeoutId)?.status === "failed");
 			const jobs = await runtime.root.jobs();
 			expect(jobs.find((j) => j.jobId === exitedId)).toMatchObject({ status: "exited", exitCode: 0 });
-			expect(jobs.find((j) => j.jobId === timeoutId)).toMatchObject({ status: "failed", reason: "timeout" });
+			expect(jobs.find((j) => j.jobId === timeoutId)).toMatchObject({
+				status: "failed",
+				reason: "timeout",
+				exitCode: null,
+			});
+			await until(async () => (await reports(runtime)).length === 1);
+			expect(JSON.stringify(await reports(runtime))).not.toContain("shell exited");
 		} finally {
 			await runtime.close();
 		}
@@ -921,3 +927,65 @@ it("reports a shell that cannot start through the helper as could not start", ()
 		},
 		{ status: () => ({ kind: "found", path: "/nonexistent/bash", source: "config" }) },
 	));
+
+// Pi finishes after 100 ms of post-exit silence. Wait for the first write in this test's private cwd.
+const lingeringOutput = (code: number) => {
+	const script = [
+		'process.stdout.write("tick\\n", () => require("node:fs").writeFileSync("ticker.ready", ""));',
+		'setInterval(() => console.log("tick"), 20);',
+		"setTimeout(() => process.exit(), 5000);",
+	].join("");
+	return `${shellPath(process.execPath)} -e ${quoteShell(script)} & while [ ! -f ticker.ready ]; do sleep 0.02; done; exit ${code}`;
+};
+
+it.each([
+	[0, 5],
+	[7, 0],
+] as const)(
+	"keeps job timeout failure when shell exited %i (waitSeconds %i)",
+	(code, waitSeconds) =>
+		withDir(async (dir) => {
+			const command = lingeringOutput(code);
+			const runtime = await open(dir, [
+				call({ action: "start", command, timeout: 2, waitSeconds }),
+				answer("ok"),
+				answer("reported"),
+			]);
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				if (!waitSeconds) await until(async () => (await reports(runtime)).length === 1);
+				const [job] = await runtime.root.jobs();
+				expect(job).toMatchObject({ status: "failed", reason: "timeout", exitCode: null });
+				const completed = await reports(runtime);
+				expect(completed).toHaveLength(waitSeconds ? 0 : 1);
+				const description = waitSeconds ? (await toolTexts(runtime))[0] : JSON.stringify(completed[0]);
+				expect(description).toContain("timed out after 2 seconds");
+				expect(description).toMatch(new RegExp(`shell exited with code ${code} after [0-9]+ ms`));
+			} finally {
+				await runtime.close();
+			}
+		}),
+	20000,
+);
+
+it(
+	"includes the prior shell exit in foreground Bash timeout errors",
+	() =>
+		withDir(async (dir) => {
+			const runtime = await open(dir, [
+				fauxAssistantMessage([fauxToolCall("bash", { command: lingeringOutput(5), timeout: 2 })], {
+					stopReason: "toolUse",
+				}),
+				answer("ok"),
+			]);
+			try {
+				await runtime.waitAnswer(await runtime.submit("go"));
+				const [text] = await toolTexts(runtime);
+				expect(text).toContain("timed out");
+				expect(text).toContain("shell exited with code 5 after");
+			} finally {
+				await runtime.close();
+			}
+		}),
+	15000,
+);

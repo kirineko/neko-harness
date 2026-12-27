@@ -22,7 +22,7 @@
 
 ### Requirement: 模型目录与切换
 
-系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.11.0 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，仅允许通过内置模型目录校验的 Pi 官方聊天模型更新参与能力计算，客户端不得自行扩展强度选项或改写 Pi 换算结果。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
+系统 SHALL 提供可用模型列表（含上下文窗口、价格、支持的能力、思考强度及所属 provider 显示名称），并允许按会话切换模型与 thinking level。列表 SHALL 仅包含已启用内置 provider 与已启用自定义 provider 的模型，并标明各模型所属 provider 是否已具备可用凭据（含自定义无密钥模式）；切换 MUST 仅允许切到已启用且已注册 provider 的已知模型。内置模型的能力列表及不支持强度的调整 MUST 遵循已安装 Pi 1.12.0 的约定，自定义模型遵循其声明能力与 Pi 换算规则，TUI/Web MUST 使用同一能力数据，仅允许通过内置模型目录校验的 Pi 官方聊天模型更新参与能力计算，客户端不得自行扩展强度选项或改写 Pi 换算结果。模型引用 SHALL 以 provider 与模型 id 共同标识，模型 id 可含 `/`（如 OpenRouter 或自定义代理）。切换模型后，系统 MUST 沿用 Pi 的历史转换，不把先前模型的思考内容作为新模型的可见回答文本发送，也不改写持久历史。
 
 #### Scenario: 会话级切换模型
 
@@ -31,7 +31,7 @@
 
 #### Scenario: 已锁定 Pi 的能力
 
-- **WHEN** 使用未叠加更新的 Pi 1.11.0 内置 DeepSeek 模型目录
+- **WHEN** 使用未叠加更新的 Pi 1.12.0 内置 DeepSeek 模型目录
 - **THEN** Flash 可选 off/low/high/max，Pro 可选 off/high/max；两端不提供 minimal/medium/xhigh
 
 #### Scenario: 切换到不支持当前强度的模型
@@ -62,15 +62,15 @@
 #### Scenario: 内置 OpenAI 模型随目录更新
 
 - **WHEN** 已启用 OpenAI 且无远端覆盖，客户端获取可选模型
-- **THEN** 列表包含 openai/gpt-6.3-astra，窗口、价格与能力按 Pi 1.11.0 目录投影，可用状态仍取决于凭据
+- **THEN** 列表包含 openai/gpt-6.3-astra，窗口、价格与能力按 Pi 1.12.0 目录投影，可用状态仍取决于凭据
 
 #### Scenario: Qwen Token Plan 关闭思考
 
 - **WHEN** 用户为支持关闭思考的 Qwen Token Plan qwen3.8-flash 选择 off 并提交请求
-- **THEN** 有效强度保持 off，模型请求按 Pi 1.11.0 映射关闭思考，不自动提升到 low
+- **THEN** 有效强度保持 off，模型请求按 Pi 1.12.0 映射关闭思考，不自动提升到 low
 
 #### Scenario: 新增 Kimi Coding 模型
-- **WHEN** Pi 1.11.0 的有效更新提供 `kimi-coding/k3.2-flash`，窗口为 1048576，支持 low、high、max
+- **WHEN** 未叠加远端更新的 Pi 1.12.0 内置目录提供 `kimi-coding/k3.2-flash`，窗口为 1048576，支持 low、high、max
 - **THEN** 两端显示相同窗口和三档强度，可切换并设为默认；后续请求以 `k3.2-flash` 和所选有效强度走既有 Kimi Coding 认证与端点，压缩策略按新窗口计算
 
 ### Requirement: 用户级凭据管理
@@ -175,7 +175,7 @@
 
 ### Requirement: 内置 provider 目录
 
-系统 SHALL 内置一个封闭的模型 provider 目录，包含 Pi 1.11.0 的原有 33 家及 Anthropic。仅 OpenAI、OpenRouter 和 Kimi For Coding 在 Key 之外支持 OAuth，Anthropic 仅接受保存的 API Key 和 ANTHROPIC_API_KEY；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，仅允许经校验的 Pi 官方目录更新已有内置 provider 下的聊天模型，不得新增服务或更改其认证、路由和启用设置；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
+系统 SHALL 内置一个封闭的模型 provider 目录，包含 Pi 1.12.0 的原有 33 家及 Anthropic。仅 OpenAI、OpenRouter 和 Kimi For Coding 在 Key 之外支持 OAuth，Anthropic 仅接受保存的 API Key 和 ANTHROPIC_API_KEY；未在内置目录且未通过自定义 provider 配置注册的 provider MUST NOT 可被启用、配置或选用。内置目录成员由 Pi 的内置 provider 决定，仅允许经校验的 Pi 官方目录更新已有内置 provider 下的聊天模型，不得新增服务或更改其认证、路由和启用设置；自定义 provider 独立于内置目录管理且不得覆盖内置目录成员。
 
 #### Scenario: 目录成员
 

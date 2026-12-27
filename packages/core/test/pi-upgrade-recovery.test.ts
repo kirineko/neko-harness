@@ -232,8 +232,8 @@ const parkedOn110 = {
 
 // Same relocation as above. Approvals bind the physical cwd or target into their digest, checked before replacing;
 // the "@notes.txt" one moves too, so that only the changed path semantics can refuse it.
-function relocate110(storagePath: string, cwd: string) {
-	const original = "/private/tmp/neko-pi110";
+function relocateApprovals(storagePath: string, cwd: string, version: "110" | "111") {
+	const original = version === "110" ? "/private/tmp/neko-pi110" : "/private/tmp/neko-pi111-Q7zfjM";
 	const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 	const bash = (command: string, path: string) => sha256(JSON.stringify(["bash", command, path, null]));
 	const write = (target: string) => sha256(JSON.stringify(["write", target, sha256("from 1.10")]));
@@ -245,8 +245,10 @@ function relocate110(storagePath: string, cwd: string) {
 		const replace = (from: string, to: string) =>
 			update.run(JSON.stringify(from), JSON.stringify(to), JSON.stringify(from)).changes;
 		expect(replace(original, cwd)).toBeGreaterThan(0);
-		for (const command of ["node -p 2", "node -p 3"])
-			expect(replace(bash(command, original), bash(command, cwd))).toBe(1);
+		const commands = version === "110" ? [2, 3] : [1, 2, 3, 4];
+		for (const command of commands.map((n) => "node -p " + n))
+			expect(replace(bash(command, original), bash(command, cwd))).toBe(command === "node -p 1" ? 2 : 1);
+		if (version === "111") return;
 		for (const name of ["notes.txt", "kept.txt"])
 			expect(replace(write(`${original}/${name}`), write(join(cwd, name)))).toBe(1);
 	} finally {
@@ -278,7 +280,7 @@ it("decides approvals parked by Pi 1.10.0 once, and refuses one whose path now m
 			storagePath,
 			gunzipSync(await readFile(new URL("fixtures/pi-1.10.0-approvals.sqlite.gz", import.meta.url))),
 		);
-		relocate110(storagePath, cwd);
+		relocateApprovals(storagePath, cwd, "110");
 		let runtime = await open();
 		try {
 			for (const { session, id, version } of Object.values(parkedOn110)) {
@@ -489,3 +491,87 @@ it("recovers original IDs and pruned evidence through two compactions, restart a
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 30000);
+
+// Pi 1.11.0 fixture: Date.now fixed at 1700000000000, empty promptHome and in-memory credentials,
+// faux/compact (1M context), ask mode, Codemode on. Session 1 asks for node -p 2. In 19 and 47,
+// scripts with timeout_ms 30000 ran node -p 1 once and await approval for node -p 3 and 4.
+// In 74, two 90k character turns followed by manual compact and a faux 503 parked a 60s retry.
+// Close, replace the checkout prefix with an equal-length placeholder, then gzip the SQLite file.
+const fixture111 = new URL("fixtures/pi-1.11.0.sqlite.gz", import.meta.url);
+
+it.each([false, true])(
+	"resumes Pi 1.11 approvals and compaction at their original deadlines (expired=%s)",
+	async (expired) => {
+		const dir = await mkdtemp(join(tmpdir(), "neko-111-"));
+		const cwd = await realpath(dir);
+		const storagePath = join(dir, "state.sqlite");
+		const commands: string[] = [];
+		const start = 1700000000000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start + (expired ? 30001 : 10000));
+		const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });
+		const budgets: unknown[] = [];
+		const open = () =>
+			createNekoRuntime({
+				storagePath,
+				cwd,
+				promptHome: cwd,
+				credentials: new InMemoryCredentialStore(),
+				providers: [faux.provider],
+				extensions: [executionProbe(commands)],
+				model: { provider: "faux", modelId: "compact" },
+				permissionSettings: { defaultMode: "ask" },
+			});
+		try {
+			await writeFile(storagePath, gunzipSync(await readFile(fixture111)));
+			relocateApprovals(storagePath, cwd, "111");
+			faux.setResponses(Array.from({ length: 8 }, () => fauxAssistantMessage("resumed")));
+			const runtime = await open();
+			try {
+				expect(
+					(await runtime.harness.snapshot(LiveDoc, 74 as ConversationId, runtime.context))?.compactions?.[0]?.retry?.at,
+				).toBe(start + 60000);
+				for (const [session, submission] of [
+					[1, 13],
+					[19, 29],
+					[47, 57],
+				] as const) {
+					const target = (await runtime.getConversation(session as ConversationId))!;
+					if (expired && session !== 1) {
+						await expect.poll(async () => (await target.approvals()).at(-1)?.status).toBe("cancelled");
+					} else {
+						const approval = (await target.approvals()).at(-1)!;
+						expect(approval.status).toBe("pending");
+						await target.decideApproval({
+							id: approval.id,
+							version: approval.version,
+							decision: session === 47 ? "deny" : "allow_once",
+						});
+					}
+					await target.waitAnswer((await runtime.harness.submission(submission as SubmissionId, runtime.context))!);
+				}
+				expect(commands).toEqual(expired ? ["node -p 2"] : ["node -p 2", "node -p 3"]);
+			} finally {
+				await runtime.close();
+			}
+			clock.mockReturnValue(start + 60001);
+			faux.setResponses([
+				(_, opts) => {
+					budgets.push(opts?.maxTokens);
+					return fauxAssistantMessage("summary");
+				},
+			]);
+			const restarted = await open();
+			try {
+				const session = (await restarted.getConversation(74 as ConversationId))!;
+				await expect.poll(() => session.compactionRecord()).toMatchObject({ phase: "applied" });
+				expect(budgets).toEqual([undefined]);
+			} finally {
+				await restarted.close();
+			}
+		} finally {
+			clock.mockRestore();
+			await rm(dir, { recursive: true, force: true });
+		}
+	},
+	30000,
+);

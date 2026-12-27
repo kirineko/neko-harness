@@ -11,6 +11,7 @@ import {
 	type ToolExecutionApi,
 	type Tx,
 } from "@earendil-works/pi-durable";
+import type { ExecutionError } from "@earendil-works/pi-durable/env";
 import { bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { type JobReportMeta, NekoInput } from "./input.ts";
 import { JobLogStore } from "./job-logs.ts";
@@ -65,6 +66,7 @@ class JobEntry {
 
 	/** Set synchronously with the decision not to report, so `start` knows to wait for that exit. */
 	suppressReport = false;
+	shellExit?: ExecutionError["exited"];
 	readonly exited: Promise<void>;
 	#resolve!: () => void;
 
@@ -114,7 +116,12 @@ export class JobRegistry {
 	}
 }
 
-type Outcome = { status: Exclude<JobStatus, "running">; exitCode: number | null; reason?: JobReason };
+type Outcome = {
+	status: Exclude<JobStatus, "running">;
+	exitCode: number | null;
+	reason?: JobReason;
+	shellExit?: ExecutionError["exited"];
+};
 type Tail = { text: string; totalBytes: number };
 
 const statusWord: Record<JobStatus, string> = {
@@ -125,10 +132,16 @@ const statusWord: Record<JobStatus, string> = {
 	lost: "lost",
 };
 
-const describe = (job: JobRecord) => {
+const describe = (job: JobRecord, shellExit?: ExecutionError["exited"]) => {
 	const parts: string[] = [statusWord[job.status]];
 	if (job.exitCode !== null) parts.push(`exit code ${job.exitCode}`);
-	if (job.reason === "timeout") parts.push(`timed out after ${job.timeoutSeconds} seconds`);
+	if (job.reason === "timeout") {
+		parts.push(`timed out after ${job.timeoutSeconds} seconds`);
+		if (shellExit)
+			parts.push(
+				`shell exited with code ${shellExit.exitCode} after ${Math.round(shellExit.afterMs)} ms while background processes kept the output open`,
+			);
+	}
 	if (job.reason === "spawn-error") parts.push("could not start");
 	if (job.reason === "restart") parts.push("the process was lost when the gateway restarted and was not re-run");
 	if (job.reason === "connection-lost")
@@ -136,10 +149,10 @@ const describe = (job: JobRecord) => {
 	return parts.join(", ");
 };
 
-function reportText(job: JobRecord, tail: string): string {
+function reportText(job: JobRecord, tail: string, shellExit?: ExecutionError["exited"]): string {
 	const body = reportTail(tail);
 	return [
-		`[Background job ${job.jobId} "${job.title}" ${describe(job)}]`,
+		`[Background job ${job.jobId} "${job.title}" ${describe(job, shellExit)}]`,
 		`Command: ${job.command}`,
 		body
 			? `Last output (use the job tool's output action with jobId "${job.jobId}" for more):\n${body}`
@@ -196,7 +209,7 @@ async function settleJob(
 	delete job.handoff;
 	// A user stop is reported because the model may not know; the model's own stop and an archive are not.
 	if (!quiet && (job.status !== "stopped" || job.stopOrigin === "user")) {
-		const text = reportText(job, tail.text);
+		const text = reportText(job, tail.text, outcome.shellExit);
 		if (job.roundId || coalesceMs <= 0) {
 			job.reporterId = await tx.createTask(
 				reporter,
@@ -524,7 +537,7 @@ export class JobManager {
 									exitCode: result.value.exitCode,
 								};
 							else if (result.error.code === "timeout")
-								outcome = { status: "failed", exitCode: null, reason: "timeout" };
+								outcome = { status: "failed", exitCode: null, reason: "timeout", shellExit: result.error.exited };
 							else if (result.error.code === "aborted")
 								outcome = { status: "stopped", exitCode: null, reason: "aborted" };
 							else {
@@ -547,7 +560,10 @@ export class JobManager {
 							throw ctx.abortSignal?.reason ?? new Error("Job runner interrupted by shutdown");
 						}
 						const quiet = entry.windowOpen;
-						if (quiet) entry.suppressReport = true;
+						if (quiet) {
+							entry.suppressReport = true;
+							entry.shellExit = outcome.shellExit;
+						}
 						const tail = { text: entry.buffer.tail(), totalBytes: entry.buffer.totalBytes };
 						let droppedIds: string[] = [];
 						await runtime.commit(async (tx) => {
@@ -852,7 +868,7 @@ export class JobManager {
 		if (live.suppressReport) await live.exited;
 		const job = (await io.state())?.items.find((item) => item.jobId === created.jobId) ?? created;
 		const read = live.buffer.read();
-		return this.#render(job, read.text, read.offset, read.dropped);
+		return this.#render(job, read.text, read.offset, read.dropped, { shellExit: live.shellExit });
 	}
 
 	/** Explicitly restart an existing terminal/lost job under a fresh jobId owned by the parent session. */
@@ -873,8 +889,14 @@ export class JobManager {
 		return summarizeJobRecord(created, 0);
 	}
 
-	#render(job: JobRecord, text: string, offset: number, dropped: number, filtered = false) {
-		const lines = [`Job ${job.jobId} ${describe(job)}.`, `Title: ${job.title}`, `Command: ${job.command}`];
+	#render(
+		job: JobRecord,
+		text: string,
+		offset: number,
+		dropped: number,
+		{ filtered, shellExit }: { filtered?: boolean; shellExit?: ExecutionError["exited"] } = {},
+	) {
+		const lines = [`Job ${job.jobId} ${describe(job, shellExit)}.`, `Title: ${job.title}`, `Command: ${job.command}`];
 		if (job.cwd) lines.push(`Cwd: ${job.cwd}`);
 		if (dropped > 0) lines.push(`(${dropped} bytes of earlier output were dropped)`);
 		lines.push(
@@ -952,7 +974,7 @@ export class JobManager {
 			if (bounded.length < filtered.length) {
 				dropped += Buffer.byteLength(filtered, "utf8") - Buffer.byteLength(bounded, "utf8");
 			}
-			return this.#render(job, bounded, output.offset, dropped, Boolean(pattern));
+			return this.#render(job, bounded, output.offset, dropped, { filtered: Boolean(pattern) });
 		}
 
 		return this.#render(job, output.text, output.offset, output.dropped);

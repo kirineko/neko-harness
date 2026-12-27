@@ -38,7 +38,24 @@ it("uses only the versioned public URL through gateway fetch and never retries d
 
 const kimi = builtinProviders().find((p) => p.id === "kimi-coding")!;
 const base = kimi.getModels()[0]!;
-const flash = { ...base, id: "k3.2-flash", name: "Kimi K3.2 Flash" };
+const flash = { ...base, id: "test-remote-flash", name: "Test Remote Flash" };
+
+it("offers built-in Kimi K3.2 Flash without a catalog update", async () => {
+	const runtime = await createNekoRuntime({ storage: "memory", credentials: new InMemoryCredentialStore() });
+	try {
+		await runtime.setProviderEnabled(kimi.id, true);
+		expect(await runtime.listSelectableModels()).toContainEqual(
+			expect.objectContaining({
+				provider: kimi.id,
+				modelId: "k3.2-flash",
+				contextWindow: 1048576,
+				supportedThinkingLevels: ["low", "high", "max"],
+			}),
+		);
+	} finally {
+		await runtime.close();
+	}
+});
 
 it("filters non-chat entries before checking chat IDs and preserves only trusted SDK headers", () => {
 	const classifier = { type: "classifier", id: flash.id };
@@ -453,13 +470,13 @@ it("rebuilds compression thresholds and admits a role using the newly discovered
 		.mockImplementation(
 			async () =>
 				new Response(
-					'data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"k3.2-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+					'data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"test-remote-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
 					{ headers: { "content-type": "text/event-stream" } },
 				),
 		);
 	try {
 		if (!settings || typeof settings === "function") throw new Error("missing settings");
-		const key = "kimi-coding/k3.2-flash";
+		const key = "kimi-coding/test-remote-flash";
 		expect(settings.compaction?.modelOverrides?.[key]).toBeUndefined();
 		await runtime.setProviderEnabled("kimi-coding", true);
 		await runtime.saveCredential("kimi-coding", "fixture");

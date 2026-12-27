@@ -26,6 +26,7 @@ sources:
 - 全局模式按保存值 > 配置 > `off` 解析。创建会话时固化到 `app.neko.codemode`；修改只影响新会话，子 agent 继承父会话模式。
 - 嵌套 `edit` / `write` 没有独立 toolCall，`nestedChangeWraps` 记录成功调用供 `ChangeTracker` 合并。`CodemodeView` 限制调用数和预览长度，导出保留脚本与调用列表。
 - `MAIN_ONLY_TOOLS` 在子 agent 创建和启动修复时生效，执行端仍须校验角色。脚本调用不跳过权限检查。`only` 模式的子 agent 额外保留 `report_progress`，与主 agent 的 `codemode`、`todo` 同样属于不经脚本的工具。
+- Pi 1.12.0 中，脚本调用 Bash 默认可读取 1 MiB 结构化输出，超限保留首尾。完整输出不可读时退回保留尾部，`truncated` 表示脚本实际收到的内容有省略。模型直接调用仍受 2,000 行和 50 KB 的限制，进度窗口不扩大。包装器应透传 `caller`，若转换输出须清除 `outputWindow`，避免脚本取回转换前的内容。
 - 嵌套调用等待审批时整段脚本停放（`ToolPark`），不占 worker 名额。`WorkerLimiter` 只让新脚本最多排队 `waitMs`（60 秒）；被唤醒的脚本无超时排队、可停止，因为已执行的嵌套调用已经生效，报“未运行”会误导模型。停放期间 `// @options: {"timeout_ms": …}` 期限仍生效，到期后结束脚本并取消关联审批。
 - 脚本内的 `Date.now()` 不前进，忙等永远不会结束。`CODEMODE_LIMITS.spinMs`（30 秒，`runtime.ts` 的 `codemodeLimits.spinMs` 可调）是空转看门狗：脚本连续计算这么久既不调用工具也不等待时终止，并提示改用带 `waitSeconds` 的 job `output`。
 
@@ -43,6 +44,7 @@ sources:
 ## 命令执行
 
 - `bash`、`job`、子 agent 和 git 都经 `WorkspaceFiles.env(cwd)` 的 `exec` 运行。`win32` 上它是 `DaemonCommandsExecutionEnv`，命令由 pi-env 辅助进程放进各自的 job object，超时、停止、中止、`cleanup` 和关闭会结束整棵进程树（`taskkill /T` 漏掉父进程已退出的后代）；正常结束后仍在运行的后代保留。其他平台仍由 Node 直接启动。
+- Bash 和 job 可能在主进程退出后仍等待子进程关闭输出管道。超时时若执行环境提供主进程退出码与耗时，Bash 错误、job 启动窗口内的结果或异步完成报告会附上这些信息。job 仍为 failed，原因 timeout，任务退出码为空。缺少退出信息时只报告超时。
 - 已知例外（Windows 实测，pi-env 1.11.0）：经 bash 用 Microsoft Store 版 `pwsh` 的 `Start-Process` 启动的进程，在超时、停止、中止和网关关闭后仍会残留。`powershell.exe` 的 `Start-Process` 和前台 `pwsh` 子进程能正常结束；非 Store 版 `pwsh` 未测。
 - 命令与文件搜索各用一个 `Connection`。文件搜索在启动超时或协议不支持时会丢弃自己的连接，共用会连带结束运行中的命令。
 - 网关关闭时，命令连接要等 `harness.close` 中止并收完运行中的命令后才关闭；提前关闭会把它们记成结果未知。关闭连接前还会中止其余未返回的命令（如 git）。pi-env 1.11 的普通取消请求在一秒内未收到应答也会返回。关闭期间，对已发出的命令改用 `Connection.kill`，按请求 ID 和会话终止进程树，等待原请求返回或连接丢失，避免在辅助进程创建进程时断开连接而留下挂起进程。网关被强杀或辅助进程异常退出时无法避免这种残留（Windows 实测强杀网关可复现）。

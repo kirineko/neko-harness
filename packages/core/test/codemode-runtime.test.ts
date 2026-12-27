@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterEach, expect, it } from "vitest";
+import { err, FileError } from "@earendil-works/pi-durable/env";
+import { LocalExecutionEnv } from "@earendil-works/pi-env";
+import { afterEach, expect, it, vi } from "vitest";
 import { fauxProvider } from "../../../test/faux.ts";
 import { removeDirSync } from "../../../test/temp-dir.ts";
 import { CodemodeDoc } from "../src/codemode.ts";
@@ -548,3 +550,48 @@ it.each(["off", "on", "only"] as const)("keeps history bounded in plan and %s mo
 		await runtime.close();
 	}
 });
+
+it.each([
+	[100 * 1024, false],
+	[1024 * 1024, false],
+	[1024 * 1024 + 1024, false],
+	[100 * 1024, true],
+] as const)(
+	"bounds nested Bash output separately from direct output (%i bytes, missing=%s)",
+	async (size, missing) => {
+		const faux = fauxProvider();
+		const runtime = await open(faux, "on", { permissionSettings: { defaultMode: "yolo" } });
+		const command = `node -e 'process.stdout.write("HEAD"+"x".repeat(${size}-8)+"TAIL")'`;
+		const read = missing
+			? vi
+					.spyOn(LocalExecutionEnv.prototype, "openBinaryReader")
+					.mockResolvedValue(err(new FileError("not_found", "missing")))
+			: undefined;
+		faux.setResponses([
+			call("bash", { command }),
+			call("codemode", {
+				code: `
+ const {output,truncated}=await tools.bash({command:${JSON.stringify(command)}});
+ return [output.startsWith("HEAD"),output.endsWith("TAIL"),truncated,output.includes("bytes omitted"),output.length===${size}].join(",");
+ `,
+			}),
+			fauxAssistantMessage("done"),
+		]);
+		try {
+			await runtime.waitAnswer(await runtime.submit("go"));
+			const [direct, nested] = await toolResults(runtime);
+			const text = resultText(direct as never);
+			expect(text).not.toContain("HEAD");
+			expect(text).toContain("TAIL");
+			expect(text.length).toBeLessThan(53000);
+			const over = size > 1024 * 1024;
+			expect(resultText(nested as never)).toContain(
+				[!missing, true, missing || over, over, !missing && !over].join(","),
+			);
+		} finally {
+			read?.mockRestore();
+			await runtime.close();
+		}
+	},
+	30000,
+);

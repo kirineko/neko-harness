@@ -7,10 +7,11 @@ import { projectChatView } from "../src/projection.ts";
 import { createNekoRuntime } from "../src/runtime.ts";
 
 it("uses native compaction, distinguishes no-op and applied, preserves recency", async () => {
-	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000 }] });
+	const faux = fauxProvider({ models: [{ id: "compact", contextWindow: 1000000, reasoning: true, maxTokens: 32768 }] });
 	faux.setResponses(Array.from({ length: 12 }, () => fauxAssistantMessage([fauxText("Summary or answer")])));
 	const runtime = await createNekoRuntime({
 		storage: "memory",
+		thinkingLevel: "high",
 		model: { provider: "faux", modelId: "compact" },
 		providers: [faux.provider],
 	});
@@ -31,8 +32,16 @@ it("uses native compaction, distinguishes no-op and applied, preserves recency",
 		await runtime.waitAnswer(await runtime.submit(`first ${"a".repeat(90000)}`));
 		await runtime.waitAnswer(await runtime.submit(`second ${"b".repeat(90000)}`));
 		const before = (await runtime.listConversations())[0]!;
+		const budgets: unknown[] = [];
+		faux.setResponses([
+			(_, options) => {
+				budgets.push({ reasoning: options?.reasoning, maxTokens: options?.maxTokens });
+				return fauxAssistantMessage("Summary or answer");
+			},
+		]);
 		await Promise.all([runtime.root.compact("Keep the task"), runtime.root.compact("Keep the task")]);
 		await result("applied");
+		expect(budgets).toEqual([{ reasoning: "high", maxTokens: undefined }]);
 		const history = await runtime.follow();
 		const items = projectChatView(history.value, "faux/compact").items;
 		history.dispose();

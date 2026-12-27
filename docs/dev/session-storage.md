@@ -1,11 +1,18 @@
 # 会话存储维护
 
-Pi Durable 1.11.0 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
+Pi Durable 1.12.0 的公开存储接口没有整会话删除操作。维护只支持默认无前缀的 SQLite schema v3。版本、表、列或触发器与预期不符时停止维护。升级依赖须复查迁移、记录编码、文档种类和初始化流程，在临时库执行 `pnpm test packages/core/test/session-storage.test.ts`。
 
 - `conversations.record.parent` 指向分叉来源与锚点，`owner_conversation_id`、`owner_task_id` 指向子代理的委派方。两类关系分别检查，不能仅根据普通会话列表判断。
 - `entries`、`tasks`、`submissions` 按 conversation_id 归属。文档按 scope_kind 和 owner_id 区分 session、conversation 和 task，document_revisions 通过 document_id 依附文档。修订可能是增量，不能将最后一行当作完整值。
 - `record_ids` 登记各记录类型，`durable_metadata` 维护 next_id 和 next_seq。不得回退计数器。保留根 ID 1、全局设置和目录文档。全局子代理槽位使用 session 作用域。
 - 写维护须先阻止新请求、排空任务并关闭运行时，再在独占维护期间复核 schema 和引用。删除使用一个事务，压缩独立执行。重开失败时应报告提交状态，禁止自动重试删除。勿直接操作正在使用的库。
+
+## 从 Pi 1.11.0 升级到 1.12.0
+
+1. 停止网关和其他写入进程，备份整个数据目录（含 SQLite 辅助文件和本地凭据），保留原访问权限。
+2. 同步升级网关和本地客户端。SQLite 仍为 schema v3，记录编码、初始化、工具和脚本任务版本不变，无需手动迁移。
+3. 先在副本上检查旧会话、普通审批和可重放脚本的嵌套审批。脚本期限与压缩重试沿用原到期时间，已超时脚本取消关联审批。恢复后的摘要由模型提供方确定输出预算。
+4. 回退时停止新版，另存当前目录，恢复升级前的完整备份和旧版程序。备份后的进度不会自动合并。
 
 ## 从 Pi 1.10.0 升级到 1.11.0
 

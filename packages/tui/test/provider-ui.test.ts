@@ -475,7 +475,7 @@ it("updates the picker on catalog revisions and ignores an older response", asyn
 				list: async () =>
 					catalog.watchable.value.revision === 2
 						? slow.promise
-						: [model("kimi-coding", catalog.watchable.value.revision === 1 ? "k3" : "k3.2-flash")],
+						: [model("kimi-coding", catalog.watchable.value.revision === 1 ? "k3" : "test-remote-flash")],
 			},
 		},
 		current,
@@ -490,7 +490,7 @@ it("updates the picker on catalog revisions and ignores an older response", asyn
 		await tick();
 		slow.resolve([]);
 		await tick();
-		expect(text(panel)).toContain("k3.2-flash");
+		expect(text(panel)).toContain("test-remote-flash");
 	} finally {
 		stop();
 	}
